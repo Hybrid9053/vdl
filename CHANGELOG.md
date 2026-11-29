@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.1
+- Fix: videos with several audio languages (e.g. YouTube Shorts with an
+  original track plus auto-dubs) failed on Android with
+  "Requested format is not available"
+- Android now picks the **original-language** audio instead of an auto-dub
+
 ## 2.0.0
 - New graphical app (Kivy) for **Android** and desktop
 - About screen with author credits (GitHub, LinkedIn)

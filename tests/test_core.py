@@ -77,6 +77,26 @@ class ChooseFormats(unittest.TestCase):
         self.assertEqual(core.choose_formats(formats, "720", can_mux=False), ("single", "sd"))
 
 
+class MultiLanguageAudio(unittest.TestCase):
+    """YouTube video with the original Swahili audio + an English auto-dub."""
+
+    def formats(self):
+        en = fmt("140", ext="m4a", a="mp4a.40.2", tbr=129.509)
+        en["language_preference"] = -1
+        sw = fmt("140", ext="m4a", a="mp4a.40.2", tbr=129.508)
+        sw["language_preference"] = 10
+        return [en, sw, fmt("136", 720, v="avc1.64001F")]
+
+    def test_duplicate_ids_become_unique(self):
+        ids = [f["format_id"] for f in core.make_format_ids_unique(self.formats())]
+        self.assertEqual(ids, ["140-0", "140-1", "136"])
+
+    def test_original_language_preferred_over_dub(self):
+        formats = core.make_format_ids_unique(self.formats())
+        self.assertEqual(core.choose_formats(formats, "best", can_mux=True), ("mux", "136", "140-1"))
+        self.assertEqual(core.choose_formats(formats, "audio", can_mux=True), ("single", "140-1"))
+
+
 class JobStatus(unittest.TestCase):
     def test_status_texts(self):
         job = core.Job(1, "https://x")

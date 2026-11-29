@@ -25,7 +25,7 @@ import traceback
 import yt_dlp
 from yt_dlp.utils import DownloadCancelled, determine_ext, determine_protocol
 
-__version__ = "2.0.0"
+__version__ = "2.0.1"
 AUTHOR = "Ibrahim Abdalla Sharif"
 GITHUB_URL = "https://github.com/Hybrid9053"
 LINKEDIN_URL = "https://www.linkedin.com/in/ibrahimabdallasharif/"
@@ -466,6 +466,7 @@ class DownloadManager:
             if f.get("url"):
                 f.setdefault("protocol", determine_protocol(f))
                 f.setdefault("ext", determine_ext(f["url"]))
+        make_format_ids_unique(formats)
         plan = choose_formats(formats, self.quality, can_mux=IS_ANDROID)
 
         if plan[0] == "mux":
@@ -498,6 +499,25 @@ class DownloadManager:
             raise
 
 
+def make_format_ids_unique(formats):
+    """
+    Videos with several audio languages (e.g. an original track plus YouTube
+    auto-dubs) list the same format_id more than once. yt-dlp renames those
+    while processing, so an id like "140" would no longer exist. Give the
+    duplicates unique ids ourselves ("140-0", "140-1") so they can be selected.
+    """
+    counts = {}
+    for f in formats:
+        counts[f.get("format_id")] = counts.get(f.get("format_id"), 0) + 1
+    seen = {}
+    for f in formats:
+        fid = f.get("format_id")
+        if counts.get(fid, 0) > 1:
+            f["format_id"] = f"{fid}-{seen.get(fid, 0)}"
+            seen[fid] = seen.get(fid, 0) + 1
+    return formats
+
+
 def choose_formats(formats, quality, can_mux):
     """
     Pick what to download when ffmpeg is NOT available.
@@ -514,12 +534,18 @@ def choose_formats(formats, quality, can_mux):
     def bitrate(f):
         return f.get("tbr") or f.get("abr") or f.get("vbr") or 0
 
+    def audio_rank(f):
+        # Original language first (YouTube marks it with a high
+        # language_preference; auto-dubbed tracks are negative), then quality.
+        pref = f.get("language_preference")
+        return (pref if pref is not None else 0, bitrate(f))
+
     audio = [f for f in formats if f.get("vcodec") == "none" and f.get("acodec") not in (None, "none")]
     m4a = [f for f in audio if f.get("ext") == "m4a" and f.get("protocol") in direct
            and "-drc" not in str(f.get("format_id"))]
 
     if quality == "audio":
-        best = max(m4a or audio, key=bitrate, default=None)
+        best = max(m4a or audio, key=audio_rank, default=None)
         return ("single", best["format_id"] if best else "bestaudio/best")
 
     limit = QUALITIES[quality][1] or 100000
@@ -531,7 +557,7 @@ def choose_formats(formats, quality, can_mux):
            and f.get("protocol") in direct]
     best_prog = max(progressive, key=lambda f: (height(f), bitrate(f)), default=None)
     best_avc = max(avc, key=lambda f: (height(f), bitrate(f)), default=None)
-    best_m4a = max(m4a, key=bitrate, default=None)
+    best_m4a = max(m4a, key=audio_rank, default=None)
 
     if can_mux and best_avc and best_m4a and height(best_avc) > height(best_prog or {}):
         return ("mux", best_avc["format_id"], best_m4a["format_id"])
