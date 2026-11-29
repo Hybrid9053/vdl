@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Prepare python-for-android for VDL's multi-architecture APK build.
+# Buildozer reuses an existing checkout as long as the URL/branch match, so we
+# clone it ourselves (if needed) and patch it before running buildozer.
+#
+# Fix 1 - build venv: when one APK is built for several CPU types, p4a
+#   re-creates its venv on top of the previous one, leaving a broken pip:
+#     ImportError: cannot import name 'capture_logging' ...
+#   -> create the venv with --clear.
+#
+# Fix 2 - Android wheels: p4a resolves dependencies for the Android platform
+#   (e.g. charset_normalizer-...-android_24_arm64_v8a.whl) but installs them
+#   without the platform tags, so pip refuses them:
+#     ERROR: ...android_24_arm64_v8a.whl is not a supported wheel on this platform.
+#   -> pass the same --platform tags to the install step.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+P4A_DIR=".buildozer/android/platform/python-for-android"
+if [ ! -d "$P4A_DIR/.git" ]; then
+  mkdir -p "$(dirname "$P4A_DIR")"
+  git clone --depth 1 -b master --single-branch \
+    https://github.com/kivy/python-for-android.git "$P4A_DIR"
+fi
+
+python3 - "$P4A_DIR/pythonforandroid/build.py" <<'PY'
+import sys
+
+path = sys.argv[1]
+src = open(path).read()
+
+fixes = [
+    ("venv --clear",
+     "shprint(host_python, '-m', 'venv', 'venv')",
+     "shprint(host_python, '-m', 'venv', '--clear', 'venv')"),
+    ("android wheel platform tags",
+     """                "install -v --target '{0}' --no-deps -r requirements.txt"
+            ).format(ctx.get_site_packages_dir(arch).replace("'", "'\\"'\\"'")),""",
+     """                "install -v --target '{0}' --no-deps -r requirements.txt {1}"
+            ).format(ctx.get_site_packages_dir(arch).replace("'", "'\\"'\\"'"),
+                     " ".join("--platform=" + t for t in
+                              PyProjectRecipe.get_wheel_platform_tags(arch.arch, ctx))),  # vdl-patch"""),
+]
+
+changed = False
+for name, old, new in fixes:
+    if new in src:
+        print(f"p4a fix already applied: {name}")
+    elif old in src:
+        src = src.replace(old, new)
+        changed = True
+        print(f"p4a fix applied: {name}")
+    else:
+        print(f"p4a fix NOT applied (upstream code changed): {name}", file=sys.stderr)
+if changed:
+    open(path, "w").write(src)
+PY

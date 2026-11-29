@@ -181,6 +181,7 @@ vdl/
 ├── android_muxer.py     # Merges video+audio on Android with MediaMuxer (no ffmpeg)
 ├── buildozer.spec       # Android build configuration
 ├── build-apk.sh         # Local signed release build (Docker)
+├── tools/patch_p4a.sh   # Fixes two python-for-android bugs in multi-CPU builds
 ├── android_res/         # Android manifest extras (Share-menu intent filter)
 ├── assets/              # App icon and splash screen
 ├── tests/               # Offline unit tests

@@ -21,6 +21,7 @@ export P4A_RELEASE_KEYALIAS_PASSWD="$(prop keyPassword)"
 VERSION="$(sed -nE 's/^__version__ = "(.*)"/\1/p' vdl_core.py)"
 
 mkdir -p "$HOME/.buildozer" dist
+tools/patch_p4a.sh
 docker run --rm \
   -v "$HOME/.buildozer":/home/user/.buildozer \
   -v "$PWD":/home/user/hostcwd \
