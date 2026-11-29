@@ -29,7 +29,7 @@ from yt_dlp.utils import DownloadCancelled, determine_ext, determine_protocol
 
 import vdl_torrent
 
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 AUTHOR = "Ibrahim Abdalla Sharif"
 GITHUB_URL = "https://github.com/Hybrid9053"
 LINKEDIN_URL = "https://www.linkedin.com/in/ibrahimabdallasharif/"
@@ -41,7 +41,7 @@ FFMPEG = None if IS_ANDROID or os.environ.get("VDL_NO_FFMPEG") else shutil.which
 ARIA2 = None if IS_ANDROID else shutil.which("aria2c")
 JS_RUNTIME = None if IS_ANDROID else (shutil.which("deno") or shutil.which("node"))
 
-URL_RE = re.compile(r"(?:https?://|magnet:\?)[^\s<>\"']+", re.I)
+URL_RE = re.compile(r"(?:https?://|magnet:\?)[^\s<>\"']+|file://[^\s<>\"']+?\.torrent\b", re.I)
 YOUTUBE_RE = re.compile(r"(youtube\.com|youtu\.be)", re.I)
 PLAYLIST_HINT_RE = re.compile(r"([?&]list=|/playlist|/channel/|/@|/c/|/user/|/sets/|/album)", re.I)
 
@@ -74,7 +74,7 @@ QUEUED, WORKING, MERGING, DONE, FAILED, SKIPPED, CANCELLED = (
 
 # --------------------------------------------------------------------------- helpers
 def extract_urls(text):
-    """Return every http(s) and magnet link found in text, in order, without duplicates."""
+    """Return every http(s), magnet and local .torrent link in text, in order, without duplicates."""
     seen, urls = set(), []
     for u in URL_RE.findall(text or ""):
         u = u.rstrip(").,;]")
@@ -562,8 +562,25 @@ class DownloadManager:
 
     def _download_torrent(self, job):
         """Download a magnet link or .torrent through aria2, with live progress."""
+        for attempt in range(5):
+            options = {}
+            if attempt:
+                # A name can be taken even when no file is visible (e.g. left by an
+                # earlier install on Android): use a numbered folder instead.
+                name = job.title if not job.title.lower().startswith("magnet:") else "torrent"
+                name = re.sub(r'[\\/:*?"<>|]+', "_", name).strip(" ._")[:80] or "torrent"
+                options["dir"] = os.path.join(self.output_dir, f"{name} ({attempt})")
+            try:
+                return self._torrent_attempt(job, options)
+            except RuntimeError as e:
+                if "File exists" not in str(e) and "EEXIST" not in str(e):
+                    raise
+                self._log(f"[{job.idx}] name already taken, saving in a numbered folder")
+        raise RuntimeError("could not find a free name to save the torrent")
+
+    def _torrent_attempt(self, job, options):
         aria2 = self._get_aria2()
-        gid = aria2.add(job.url)
+        gid = aria2.add(job.url, options)
         job.note = "Getting torrent info from peers..."
         self.on_update(job)
         status = {}

@@ -29,7 +29,7 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
   - streaming formats (HLS/DASH) download their pieces **in parallel**
   - **Turbo mode** (optional): splits big YouTube files into parallel byte-range pieces, which helps when a site slows down single connections
   - [aria2c](https://aria2.github.io/) with 16 connections is used on desktop when installed
-- **Torrents**: paste **magnet links** or links to **.torrent** files, powered by aria2. Downloads stop when they finish (no seeding)
+- **Torrents**: tap a **magnet link** in your browser (VDL opens and starts it, like a torrent app), open a **.torrent** file, or paste either. Powered by aria2. Downloads stop when they finish (no seeding)
 - **Quality choice**: Best, 1080p, 720p, 480p or Audio only
 - **Works on 1000+ sites**: YouTube, TikTok, Instagram, Facebook, X/Twitter, Vimeo, Dailymotion, SoundCloud… (everything [yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md))
 - **Playlists**: optionally expand a playlist link into all of its videos

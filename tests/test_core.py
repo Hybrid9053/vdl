@@ -143,6 +143,15 @@ class Torrents(unittest.TestCase):
         text = f"get this {self.MAGNET} and https://youtu.be/abc"
         self.assertEqual(core.extract_urls(text), [self.MAGNET, "https://youtu.be/abc"])
 
+    def test_local_torrent_files(self):
+        import vdl_torrent
+        link = "file:///data/user/0/org.vdlapp.vdl/files/torrents/My%20File.torrent"
+        self.assertTrue(vdl_torrent.is_torrent_link(link))
+        self.assertEqual(vdl_torrent.local_torrent_path(link),
+                         "/data/user/0/org.vdlapp.vdl/files/torrents/My File.torrent")
+        self.assertIsNone(vdl_torrent.local_torrent_path(self.MAGNET))
+        self.assertEqual(core.extract_urls(f"open {link} now"), [link])
+
     def test_output_path(self):
         import vdl_torrent
         st = {"dir": "/d", "bittorrent": {"info": {"name": "Movie"}}, "files": [{"path": "/d/Movie/a.mkv"}]}

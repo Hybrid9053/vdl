@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.1
+- Tapping a **magnet link** in Chrome or any app now opens VDL and starts the
+  download right away (VDL registers as a magnet / .torrent handler)
+- Opening a downloaded **.torrent file** starts it in VDL
+
 ## 2.1.0
 - **Much smaller Android app**: one APK per CPU type (arm64 / armv7 / x86_64)
   instead of one for all, unused files removed, yt-dlp shipped as a single zip.

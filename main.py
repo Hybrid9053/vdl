@@ -458,14 +458,63 @@ def android_keep_screen_on(on):
         pass
 
 
-def android_shared_text(intent):
-    """Text sent to VDL with Android's Share menu (e.g. from the YouTube app)."""
+def android_intent_links(intent):
+    """
+    Links handed to VDL by Android. Returns (text, start_now):
+      * Share menu (SEND): the shared text; the user starts it themselves.
+      * A tapped magnet link (VIEW magnet:...): start right away, like a torrent app.
+      * An opened .torrent file (VIEW content://...): copied into the app's
+        private storage and started right away.
+    """
     try:
-        if intent is not None and intent.getAction() == "android.intent.action.SEND":
-            return intent.getStringExtra("android.intent.extra.TEXT") or ""
-    except Exception:
-        pass
-    return ""
+        if intent is None:
+            return "", False
+        action = intent.getAction()
+        if action == "android.intent.action.SEND":
+            return intent.getStringExtra("android.intent.extra.TEXT") or "", False
+        if action == "android.intent.action.VIEW":
+            data = intent.getDataString() or ""
+            if data.lower().startswith(("magnet:", "http://", "https://")):
+                return data, True
+            uri = intent.getData()
+            if uri is not None and uri.getScheme() in ("content", "file"):
+                path = android_copy_torrent(uri)
+                if path:
+                    from urllib.parse import quote
+                    return "file://" + quote(path), True
+    except Exception as e:
+        print("VDL: could not read the link from Android:", e)
+    return "", False
+
+
+def android_copy_torrent(uri):
+    """Copy a .torrent file Android gave us (content:// URI) into private storage."""
+    from jnius import autoclass
+    activity = autoclass("org.kivy.android.PythonActivity").mActivity
+    resolver = activity.getContentResolver()
+    name = "download.torrent"
+    cursor = resolver.query(uri, None, None, None, None)
+    if cursor is not None:
+        try:
+            column = cursor.getColumnIndex("_display_name")
+            if column >= 0 and cursor.moveToFirst():
+                name = cursor.getString(column) or name
+        finally:
+            cursor.close()
+    pfd = resolver.openFileDescriptor(uri, "r")
+    with os.fdopen(pfd.detachFd(), "rb") as fh:
+        data = fh.read(20 * 1024 * 1024)
+    if not data.startswith(b"d"):              # torrent files are bencoded dictionaries
+        return None
+    safe = "".join(c for c in os.path.basename(name) if c not in '\\/:*?"<>|') or "download"
+    if not safe.lower().endswith(".torrent"):
+        safe += ".torrent"
+    folder = os.path.join(activity.getFilesDir().getAbsolutePath(), "torrents")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, safe)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    return path
 
 
 def open_url(url):
@@ -610,13 +659,14 @@ class Root(BoxLayout):
             self.summary = ""
 
     # ----- downloading
-    def toggle_download(self):
+    def toggle_download(self, only=None):
+        """Start (or cancel) downloads. `only`: download just these links."""
         if self.running:
             if self.manager:
                 self.manager.cancel()
             self.summary = "Cancelling..."
             return
-        urls = self.urls()
+        urls = core.extract_urls(" ".join(only)) if only else self.urls()
         if not urls:
             self.summary = "[color=#F59E0B]Paste at least one video link first.[/color]"
             return
@@ -706,9 +756,16 @@ class VDLApp(App):
 
     @mainthread
     def _on_new_intent(self, intent):
-        text = android_shared_text(intent)
-        if text:
-            self.root_widget.add_text(text)
+        text, start_now = android_intent_links(intent)
+        if not text:
+            return
+        root = self.root_widget
+        root.add_text(text)
+        if start_now:
+            if root.running:
+                root.summary = "Added - tap DOWNLOAD ALL again when the current downloads finish"
+            else:
+                root.toggle_download(only=[text])
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ import sys
 import threading
 import time
 import xmlrpc.client
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 IS_ANDROID = hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ
 MIN_ANDROID_API = 28      # the official aria2 Android build needs Android 9+
@@ -46,6 +46,14 @@ def is_torrent_link(url):
     if u.lower().startswith("magnet:?"):
         return True
     return urlparse(u).path.lower().endswith(".torrent")
+
+
+def local_torrent_path(uri):
+    """Path of a local .torrent file given as file:///path/x.torrent, else None."""
+    u = (uri or "").strip()
+    if u.lower().startswith("file://") and u.lower().endswith(".torrent"):
+        return unquote(urlparse(u).path)
+    return None
 
 
 def _android_context():
@@ -168,8 +176,13 @@ class Aria2:
         except OSError:
             return "no log"
 
-    def add(self, uri):
-        return self._call("addUri", [uri], {})
+    def add(self, uri, options=None):
+        options = options or {}
+        path = local_torrent_path(uri)
+        if path:                               # a .torrent file on this device
+            with open(path, "rb") as fh:
+                return self._call("addTorrent", xmlrpc.client.Binary(fh.read()), [], options)
+        return self._call("addUri", [uri], options)
 
     def status(self, gid):
         return self._call("tellStatus", gid, STATUS_KEYS)
