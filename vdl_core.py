@@ -26,6 +26,10 @@ import yt_dlp
 from yt_dlp.utils import DownloadCancelled, determine_ext, determine_protocol
 
 __version__ = "2.0.0"
+AUTHOR = "Ibrahim Abdalla Sharif"
+GITHUB_URL = "https://github.com/Hybrid9053"
+LINKEDIN_URL = "https://www.linkedin.com/in/ibrahimabdallasharif/"
+REPO_URL = "https://github.com/Hybrid9053/vdl"
 
 IS_ANDROID = hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ
 FFMPEG = None if IS_ANDROID or os.environ.get("VDL_NO_FFMPEG") else shutil.which("ffmpeg")

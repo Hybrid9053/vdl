@@ -2,6 +2,7 @@
 
 ## 2.0.0
 - New graphical app (Kivy) for **Android** and desktop
+- About screen with author credits (GitHub, LinkedIn)
 - Android: up to 1080p without ffmpeg using the built-in MediaMuxer
 - Android: share links to VDL from any app (Share menu)
 - Shared download engine (`vdl_core.py`) used by the app and the CLI

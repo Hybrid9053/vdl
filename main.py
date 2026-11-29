@@ -21,6 +21,7 @@ from kivy.properties import (BooleanProperty, ListProperty, NumericProperty,  # 
 from kivy.storage.jsonstore import JsonStore  # noqa: E402
 from kivy.uix.boxlayout import BoxLayout  # noqa: E402
 from kivy.uix.button import Button  # noqa: E402
+from kivy.uix.modalview import ModalView  # noqa: E402
 from kivy.utils import get_color_from_hex as hexc  # noqa: E402
 
 import vdl_core as core  # noqa: E402
@@ -123,6 +124,94 @@ KV = """
         size_hint_y: None
         height: dp(20)
 
+<AboutView>:
+    size_hint: 0.92, None
+    height: dp(560)
+    background: ''
+    background_color: 0, 0, 0, 0
+    overlay_color: 0, 0, 0, 0.75
+    BoxLayout:
+        orientation: 'vertical'
+        padding: dp(20)
+        spacing: dp(10)
+        canvas.before:
+            Color:
+                rgba: hexc('#1A1D24')
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(18)]
+        Image:
+            source: 'assets/icon.png'
+            size_hint_y: None
+            height: dp(76)
+        Label:
+            text: 'VDL - Fast Video Downloader'
+            bold: True
+            font_size: '18sp'
+            color: hexc('#F3F4F6')
+            size_hint_y: None
+            height: dp(26)
+        Label:
+            text: 'Version ' + root.version
+            font_size: '13sp'
+            color: hexc('#9CA3AF')
+            size_hint_y: None
+            height: dp(18)
+        Widget:
+            size_hint_y: None
+            height: dp(4)
+        Label:
+            text: 'Made by'
+            font_size: '13sp'
+            color: hexc('#9CA3AF')
+            size_hint_y: None
+            height: dp(18)
+        Label:
+            text: root.author
+            bold: True
+            font_size: '20sp'
+            color: hexc('#A78BFA')
+            size_hint_y: None
+            height: dp(30)
+        Label:
+            text: 'Follow me for updates and new projects'
+            font_size: '13sp'
+            color: hexc('#D1D5DB')
+            size_hint_y: None
+            height: dp(20)
+        FlatButton:
+            text: 'GitHub  -  @Hybrid9053'
+            bg: hexc('#2D333B')
+            size_hint_y: None
+            height: dp(48)
+            on_release: root.visit(root.github)
+        FlatButton:
+            text: 'LinkedIn  -  Ibrahim Abdalla Sharif'
+            bg: hexc('#0A66C2')
+            size_hint_y: None
+            height: dp(48)
+            on_release: root.visit(root.linkedin)
+        FlatButton:
+            text: 'Source code & new versions'
+            bg: hexc('#3B2F75')
+            size_hint_y: None
+            height: dp(48)
+            on_release: root.visit(root.repo)
+        Label:
+            text: 'Free & open source (MIT) - powered by yt-dlp and Kivy.\\nOnly download videos you have the right to save.'
+            font_size: '11sp'
+            color: hexc('#6B7280')
+            halign: 'center'
+            text_size: self.width, None
+            size_hint_y: None
+            height: dp(34)
+        FlatButton:
+            text: 'Close'
+            size_hint_y: None
+            height: dp(44)
+            on_release: root.dismiss()
+
 <Root>:
     orientation: 'vertical'
     padding: dp(14), dp(14), dp(14), dp(10)
@@ -152,6 +241,12 @@ KV = """
             text_size: self.size
             halign: 'left'
             valign: 'middle'
+        FlatButton:
+            text: 'About'
+            font_size: '13sp'
+            size_hint_x: None
+            width: dp(72)
+            on_release: root.show_about()
 
     TextInput:
         id: links
@@ -222,6 +317,7 @@ KV = """
         text_size: self.size
         halign: 'left'
         valign: 'middle'
+        shorten: True
 
     ScrollView:
         do_scroll_x: False
@@ -232,6 +328,13 @@ KV = """
             spacing: dp(8)
             size_hint_y: None
             height: self.minimum_height
+
+    Label:
+        text: 'Made by ' + root.author + '  -  tap About to follow'
+        font_size: '11sp'
+        color: hexc('#7C5CFF')
+        size_hint_y: None
+        height: dp(16)
 
     BoxLayout:
         size_hint_y: None
@@ -339,7 +442,35 @@ def android_shared_text(intent):
     return ""
 
 
+def open_url(url):
+    """Open a link in the browser (Android intent or desktop web browser)."""
+    if core.IS_ANDROID:
+        try:
+            from jnius import autoclass
+            Intent = autoclass("android.content.Intent")
+            Uri = autoclass("android.net.Uri")
+            intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            autoclass("org.kivy.android.PythonActivity").mActivity.startActivity(intent)
+        except Exception:
+            pass
+    else:
+        import webbrowser
+        webbrowser.open(url)
+
+
 # --------------------------------------------------------------------------- widgets
+class AboutView(ModalView):
+    version = StringProperty(core.__version__)
+    author = StringProperty(core.AUTHOR)
+    github = StringProperty(core.GITHUB_URL)
+    linkedin = StringProperty(core.LINKEDIN_URL)
+    repo = StringProperty(core.REPO_URL)
+
+    def visit(self, url):
+        open_url(url)
+
+
 class FlatButton(Button):
     bg = ListProperty(hexc("#262A33"))
 
@@ -352,6 +483,7 @@ class JobCard(BoxLayout):
 
 
 class Root(BoxLayout):
+    author = StringProperty(core.AUTHOR)
     count_text = StringProperty("No links yet")
     summary = StringProperty("")
     folder = StringProperty("")
@@ -377,7 +509,7 @@ class Root(BoxLayout):
         self._finished = False
         self._refresh_event = None
         self.folder = self.default_folder()
-        self.summary = f"Engine: {core.engine_description()}"
+        self.summary = "Ready - paste links, then tap DOWNLOAD ALL"
         self._loading = False
 
     # ----- settings / folders
@@ -400,6 +532,9 @@ class Root(BoxLayout):
             subprocess.Popen(["open", self.folder])
         else:
             subprocess.Popen(["xdg-open", self.folder])
+
+    def show_about(self):
+        AboutView().open()
 
     # ----- links box
     def urls(self):

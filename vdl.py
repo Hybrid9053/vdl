@@ -101,7 +101,9 @@ class ConsoleReporter:
 
 
 def main():
-    p = argparse.ArgumentParser(prog="vdl", description="Fast multi-video downloader (yt-dlp based)")
+    p = argparse.ArgumentParser(prog="vdl", description="Fast multi-video downloader (yt-dlp based)",
+                                formatter_class=argparse.RawTextHelpFormatter,
+                                epilog=f"Made by {core.AUTHOR} - {core.GITHUB_URL} - {core.LINKEDIN_URL}")
     p.add_argument("urls", nargs="*", help="video links")
     p.add_argument("-f", "--file", help="text file containing links")
     p.add_argument("-o", "--output", default=os.path.expanduser("~/Downloads/Videos"),
@@ -114,11 +116,14 @@ def main():
     p.add_argument("--no-archive", dest="archive", action="store_false",
                    help="download again even if a video was downloaded before")
     p.add_argument("-V", "--version", action="version",
-                   version=f"vdl {core.__version__} (yt-dlp {yt_dlp.version.__version__})")
+                   version=f"vdl {core.__version__} (yt-dlp {yt_dlp.version.__version__})\n"
+                           f"Made by {core.AUTHOR}\nGitHub:   {core.GITHUB_URL}\n"
+                           f"LinkedIn: {core.LINKEDIN_URL}\nSource:   {core.REPO_URL}")
     args = p.parse_args()
 
     print(f"\n{B}{G}=== VDL - Fast Video Downloader {core.__version__} ==={N}"
-          f"  (yt-dlp {yt_dlp.version.__version__})\n")
+          f"  (yt-dlp {yt_dlp.version.__version__})")
+    print(f"{C}Made by {core.AUTHOR}  |  GitHub: {core.GITHUB_URL}  |  LinkedIn: {core.LINKEDIN_URL}{N}\n")
 
     urls = []
     if args.file:

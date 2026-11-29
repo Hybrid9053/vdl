@@ -7,6 +7,8 @@
 **Paste many video links → download them all at once, fast.**
 Android app · Desktop app · Command line
 
+Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasharif/)** ([@Hybrid9053](https://github.com/Hybrid9053))
+
 [![Tests](https://github.com/Hybrid9053/vdl/actions/workflows/tests.yml/badge.svg)](https://github.com/Hybrid9053/vdl/actions/workflows/tests.yml)
 [![Build APK](https://github.com/Hybrid9053/vdl/actions/workflows/build-apk.yml/badge.svg)](https://github.com/Hybrid9053/vdl/actions/workflows/build-apk.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-purple.svg)](LICENSE)
@@ -35,6 +37,7 @@ Android app · Desktop app · Command line
   - files are saved to `Download/VDL` and show up in your Gallery
 - **Resume and skip**: interrupted downloads resume; videos you already downloaded are skipped
 - **Live progress**: per-video progress bars with speed and ETA
+- **About screen** with the author's GitHub and LinkedIn links
 
 ## Download the Android app
 
@@ -169,6 +172,26 @@ python3 -m unittest discover -s tests -v
 
 VDL is a tool for downloading content **you have the right to download**: your own uploads, public-domain and Creative Commons videos, or anything the owner allows. Respect copyright and each website's terms of service. The authors are not responsible for misuse.
 
+## Author
+
+<table>
+<tr>
+<td><img src="https://github.com/Hybrid9053.png" width="90" alt="Ibrahim Abdalla Sharif"></td>
+<td>
+
+**Ibrahim Abdalla Sharif**<br>
+Creator and maintainer of VDL
+
+[![GitHub](https://img.shields.io/badge/GitHub-Hybrid9053-181717?logo=github)](https://github.com/Hybrid9053)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-Ibrahim%20Abdalla%20Sharif-0A66C2?logo=linkedin)](https://www.linkedin.com/in/ibrahimabdallasharif/)
+
+If VDL is useful to you, please ⭐ star the repo and follow me for updates.
+</td>
+</tr>
+</table>
+
+The app's **About** screen also links to these profiles.
+
 ## Credits
 
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp): the extraction and download engine
@@ -177,4 +200,4 @@ VDL is a tool for downloading content **you have the right to download**: your o
 
 ## License
 
-[MIT](LICENSE) © 2026 Hybrid9053
+[MIT](LICENSE) © 2026 [Ibrahim Abdalla Sharif](https://github.com/Hybrid9053)
