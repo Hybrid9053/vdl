@@ -1,0 +1,532 @@
+"""
+main.py - VDL graphical app (Kivy). Runs on Android (built with buildozer)
+and on desktop (Linux / Windows / macOS):  python3 main.py
+"""
+
+import os
+import subprocess
+import sys
+
+os.environ.setdefault("KIVY_NO_ARGS", "1")
+os.environ.setdefault("KIVY_LOG_MODE", "PYTHON")
+
+from kivy.app import App  # noqa: E402
+from kivy.clock import Clock, mainthread  # noqa: E402
+from kivy.core.clipboard import Clipboard  # noqa: E402
+from kivy.core.window import Window  # noqa: E402
+from kivy.lang import Builder  # noqa: E402
+from kivy.metrics import dp  # noqa: E402
+from kivy.properties import (BooleanProperty, ListProperty, NumericProperty,  # noqa: E402
+                             StringProperty)
+from kivy.storage.jsonstore import JsonStore  # noqa: E402
+from kivy.uix.boxlayout import BoxLayout  # noqa: E402
+from kivy.uix.button import Button  # noqa: E402
+from kivy.utils import get_color_from_hex as hexc  # noqa: E402
+
+import vdl_core as core  # noqa: E402
+
+COLORS = {
+    core.QUEUED: "#6B7280", core.WORKING: "#7C5CFF", core.MERGING: "#F59E0B",
+    core.DONE: "#22C55E", core.FAILED: "#EF4444", core.SKIPPED: "#9CA3AF",
+    core.CANCELLED: "#9CA3AF",
+}
+QUALITY_LABELS = {v[0]: k for k, v in core.QUALITIES.items()}
+PARALLEL_LABELS = {f"{n} at a time": n for n in (1, 2, 3, 4, 5)}
+
+KV = """
+#:import hexc kivy.utils.get_color_from_hex
+
+<FlatButton>:
+    background_normal: ''
+    background_down: ''
+    background_color: 0, 0, 0, 0
+    color: hexc('#F3F4F6')
+    font_size: '15sp'
+    bold: True
+    canvas.before:
+        Color:
+            rgba: self.bg if self.state == 'normal' else [c * 0.75 for c in self.bg[:3]] + [1]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(10)]
+
+<Option@SpinnerOption>:
+    background_normal: ''
+    background_color: hexc('#262A33')
+    color: hexc('#F3F4F6')
+    height: dp(46)
+    font_size: '15sp'
+
+<FlatSpinner@Spinner>:
+    option_cls: 'Option'
+    background_normal: ''
+    background_down: ''
+    background_color: 0, 0, 0, 0
+    color: hexc('#F3F4F6')
+    font_size: '14sp'
+    canvas.before:
+        Color:
+            rgba: hexc('#262A33')
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(10)]
+
+<JobCard>:
+    orientation: 'vertical'
+    size_hint_y: None
+    height: dp(78)
+    padding: dp(12), dp(8)
+    spacing: dp(4)
+    canvas.before:
+        Color:
+            rgba: hexc('#1A1D24')
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(12)]
+    Label:
+        text: root.title
+        bold: True
+        font_size: '14sp'
+        color: hexc('#F3F4F6')
+        text_size: self.width, None
+        shorten: True
+        shorten_from: 'right'
+        halign: 'left'
+        size_hint_y: None
+        height: dp(22)
+    Widget:
+        size_hint_y: None
+        height: dp(6)
+        canvas:
+            Color:
+                rgba: hexc('#2D313B')
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(3)]
+            Color:
+                rgba: root.color
+            RoundedRectangle:
+                pos: self.pos
+                size: self.width * root.progress, self.height
+                radius: [dp(3)]
+    Label:
+        text: root.status
+        font_size: '12sp'
+        color: root.color if root.color[0] > 0.8 else hexc('#9CA3AF')
+        text_size: self.width, None
+        shorten: True
+        halign: 'left'
+        size_hint_y: None
+        height: dp(20)
+
+<Root>:
+    orientation: 'vertical'
+    padding: dp(14), dp(14), dp(14), dp(10)
+    spacing: dp(10)
+    canvas.before:
+        Color:
+            rgba: hexc('#0F1115')
+        Rectangle:
+            pos: self.pos
+            size: self.size
+
+    BoxLayout:
+        size_hint_y: None
+        height: dp(44)
+        spacing: dp(8)
+        Label:
+            text: 'VDL'
+            font_size: '26sp'
+            bold: True
+            color: hexc('#7C5CFF')
+            size_hint_x: None
+            width: self.texture_size[0]
+        Label:
+            text: 'Fast Video Downloader'
+            font_size: '15sp'
+            color: hexc('#9CA3AF')
+            text_size: self.size
+            halign: 'left'
+            valign: 'middle'
+
+    TextInput:
+        id: links
+        hint_text: 'Paste video links here - one per line, as many as you want.\\n(YouTube, TikTok, Instagram, Facebook, X, Vimeo and 1000+ sites)'
+        size_hint_y: None
+        height: dp(130)
+        font_size: '14sp'
+        padding: dp(10), dp(10)
+        background_normal: ''
+        background_active: ''
+        background_color: hexc('#1A1D24')
+        foreground_color: hexc('#F3F4F6')
+        hint_text_color: hexc('#6B7280')
+        cursor_color: hexc('#7C5CFF')
+        on_text: root.update_count()
+
+    BoxLayout:
+        size_hint_y: None
+        height: dp(44)
+        spacing: dp(8)
+        FlatButton:
+            text: 'Paste'
+            on_release: root.paste()
+        FlatButton:
+            text: 'Clear'
+            on_release: root.clear_links()
+        Label:
+            text: root.count_text
+            color: hexc('#9CA3AF')
+            font_size: '14sp'
+
+    BoxLayout:
+        size_hint_y: None
+        height: dp(44)
+        spacing: dp(8)
+        FlatSpinner:
+            id: quality
+            text: root.quality_label
+            values: root.quality_values
+            on_text: root.save_settings()
+        FlatSpinner:
+            id: parallel
+            text: root.parallel_label
+            values: root.parallel_values
+            on_text: root.save_settings()
+        FlatButton:
+            id: playlist
+            text: 'Playlists: ON' if root.playlist else 'Playlists: OFF'
+            bg: hexc('#3B2F75') if root.playlist else hexc('#262A33')
+            font_size: '13sp'
+            on_release: root.playlist = not root.playlist; root.save_settings()
+
+    FlatButton:
+        text: 'CANCEL' if root.running else 'DOWNLOAD ALL'
+        bg: hexc('#DC2626') if root.running else hexc('#7C5CFF')
+        size_hint_y: None
+        height: dp(54)
+        font_size: '18sp'
+        on_release: root.toggle_download()
+
+    Label:
+        text: root.summary
+        markup: True
+        color: hexc('#D1D5DB')
+        font_size: '13sp'
+        size_hint_y: None
+        height: dp(22)
+        text_size: self.size
+        halign: 'left'
+        valign: 'middle'
+
+    ScrollView:
+        do_scroll_x: False
+        bar_width: dp(4)
+        GridLayout:
+            id: job_list
+            cols: 1
+            spacing: dp(8)
+            size_hint_y: None
+            height: self.minimum_height
+
+    BoxLayout:
+        size_hint_y: None
+        height: dp(36)
+        spacing: dp(8)
+        Label:
+            text: 'Saving to: ' + root.folder
+            font_size: '11sp'
+            color: hexc('#6B7280')
+            text_size: self.size
+            halign: 'left'
+            valign: 'middle'
+            shorten: True
+            shorten_from: 'left'
+        FlatButton:
+            text: 'Open folder'
+            font_size: '12sp'
+            size_hint_x: None
+            width: dp(100) if root.can_open_folder else 0
+            opacity: 1 if root.can_open_folder else 0
+            disabled: not root.can_open_folder
+            on_release: root.open_folder()
+"""
+
+
+# --------------------------------------------------------------------------- std streams
+class _SafeStream:
+    """
+    Kivy replaces sys.stdout/sys.stderr with objects whose `.buffer` is a str.
+    yt-dlp writes warnings to `stream.buffer`, which then crashes downloads with
+    "'str' object has no attribute 'write'". This wrapper has no `.buffer`.
+    """
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, text):
+        try:
+            return self._stream.write(text)
+        except Exception:
+            return 0
+
+    def flush(self):
+        try:
+            self._stream.flush()
+        except Exception:
+            pass
+
+    def isatty(self):
+        return False
+
+
+def fix_std_streams():
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name)
+        if stream is None:                                   # e.g. pythonw on Windows
+            setattr(sys, name, _SafeStream(open(os.devnull, "w")))
+        elif isinstance(getattr(stream, "buffer", None), str):
+            setattr(sys, name, _SafeStream(stream))
+
+
+# --------------------------------------------------------------------------- android helpers
+def android_output_dir():
+    """Public Download/VDL folder, or the app's own folder if that is not writable."""
+    from jnius import autoclass
+    try:
+        from android.storage import primary_external_storage_path
+        folder = os.path.join(primary_external_storage_path(), "Download", "VDL")
+        os.makedirs(folder, exist_ok=True)
+        test = os.path.join(folder, ".vdl_write_test")
+        with open(test, "w") as fh:
+            fh.write("ok")
+        os.remove(test)
+        return folder
+    except Exception:
+        activity = autoclass("org.kivy.android.PythonActivity").mActivity
+        return activity.getExternalFilesDir(None).getAbsolutePath()
+
+
+def android_keep_screen_on(on):
+    try:
+        from android.runnable import run_on_ui_thread
+        from jnius import autoclass
+
+        @run_on_ui_thread
+        def apply():
+            window = autoclass("org.kivy.android.PythonActivity").mActivity.getWindow()
+            flag = autoclass("android.view.WindowManager$LayoutParams").FLAG_KEEP_SCREEN_ON
+            if on:
+                window.addFlags(flag)
+            else:
+                window.clearFlags(flag)
+        apply()
+    except Exception:
+        pass
+
+
+def android_shared_text(intent):
+    """Text sent to VDL with Android's Share menu (e.g. from the YouTube app)."""
+    try:
+        if intent is not None and intent.getAction() == "android.intent.action.SEND":
+            return intent.getStringExtra("android.intent.extra.TEXT") or ""
+    except Exception:
+        pass
+    return ""
+
+
+# --------------------------------------------------------------------------- widgets
+class FlatButton(Button):
+    bg = ListProperty(hexc("#262A33"))
+
+
+class JobCard(BoxLayout):
+    title = StringProperty("")
+    status = StringProperty("")
+    progress = NumericProperty(0)
+    color = ListProperty(hexc("#6B7280"))
+
+
+class Root(BoxLayout):
+    count_text = StringProperty("No links yet")
+    summary = StringProperty("")
+    folder = StringProperty("")
+    running = BooleanProperty(False)
+    playlist = BooleanProperty(False)
+    can_open_folder = BooleanProperty(not core.IS_ANDROID)
+    quality_values = ListProperty(list(QUALITY_LABELS))
+    parallel_values = ListProperty(list(PARALLEL_LABELS))
+    quality_label = StringProperty("Best available")
+    parallel_label = StringProperty("3 at a time")
+
+    def __init__(self, store, **kw):
+        self.store = store
+        self._loading = True
+        if store.exists("settings"):
+            s = store.get("settings")
+            self.quality_label = s.get("quality", self.quality_label)
+            self.parallel_label = s.get("parallel", self.parallel_label)
+            self.playlist = s.get("playlist", False)
+        super().__init__(**kw)
+        self.manager = None
+        self.cards = {}
+        self._finished = False
+        self._refresh_event = None
+        self.folder = self.default_folder()
+        self.summary = f"Engine: {core.engine_description()}"
+        self._loading = False
+
+    # ----- settings / folders
+    def default_folder(self):
+        if core.IS_ANDROID:
+            return android_output_dir()
+        return os.path.expanduser(os.path.join("~", "Downloads", "Videos"))
+
+    def save_settings(self):
+        if self._loading or not hasattr(self, "ids") or "quality" not in self.ids:
+            return
+        self.store.put("settings", quality=self.ids.quality.text,
+                       parallel=self.ids.parallel.text, playlist=self.playlist)
+
+    def open_folder(self):
+        os.makedirs(self.folder, exist_ok=True)
+        if sys.platform.startswith("win"):
+            os.startfile(self.folder)  # noqa: S606
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", self.folder])
+        else:
+            subprocess.Popen(["xdg-open", self.folder])
+
+    # ----- links box
+    def urls(self):
+        return core.extract_urls(self.ids.links.text)
+
+    def update_count(self):
+        n = len(self.urls())
+        self.count_text = "No links yet" if not n else f"{n} link{'s' if n != 1 else ''} ready"
+
+    def add_text(self, text):
+        box = self.ids.links
+        if box.text and not box.text.endswith("\n"):
+            box.text += "\n"
+        box.text += text.strip() + "\n"
+
+    def paste(self):
+        self.add_text(Clipboard.paste() or "")
+
+    def clear_links(self):
+        if not self.running:
+            self.ids.links.text = ""
+            self.ids.job_list.clear_widgets()
+            self.cards.clear()
+            self.summary = ""
+
+    # ----- downloading
+    def toggle_download(self):
+        if self.running:
+            if self.manager:
+                self.manager.cancel()
+            self.summary = "Cancelling..."
+            return
+        urls = self.urls()
+        if not urls:
+            self.summary = "[color=#F59E0B]Paste at least one video link first.[/color]"
+            return
+        self.ids.job_list.clear_widgets()
+        self.cards.clear()
+        self.folder = self.default_folder()
+        quality = QUALITY_LABELS.get(self.ids.quality.text, "best")
+        jobs = PARALLEL_LABELS.get(self.ids.parallel.text, 3)
+        fix_std_streams()
+        self.manager = core.DownloadManager(
+            self.folder, quality=quality, jobs=jobs, playlist=self.playlist,
+            on_finish=self._on_finish, on_log=lambda m: None)
+        self._finished = False
+        self.running = True
+        if core.IS_ANDROID:
+            android_keep_screen_on(True)
+        self.manager.start(urls)
+        self._refresh_event = Clock.schedule_interval(self._refresh, 0.4)
+
+    def _on_finish(self, jobs):          # worker thread
+        self._finished = True
+
+    def _refresh(self, dt):
+        if not self.manager:
+            return
+        jobs = list(self.manager.all_jobs)
+        for job in jobs:
+            card = self.cards.get(job.idx)
+            if card is None:
+                card = self.cards[job.idx] = JobCard()
+                self.ids.job_list.add_widget(card)
+            card.title = f"{job.idx}. {job.title}"
+            card.status = job.status_text()
+            card.color = hexc(COLORS.get(job.status, "#6B7280"))
+            if job.status in (core.DONE, core.SKIPPED):
+                card.progress = 1
+            elif job.status == core.WORKING:
+                card.progress = job.percent / 100.0
+        done = sum(j.status == core.DONE for j in jobs)
+        failed = sum(j.status == core.FAILED for j in jobs)
+        skipped = sum(j.status == core.SKIPPED for j in jobs)
+        active = sum(j.status in (core.WORKING, core.MERGING) for j in jobs)
+        speed = sum((j.speed or 0) for j in jobs if j.status == core.WORKING)
+        if self._finished:
+            self._refresh_event.cancel()
+            self.running = False
+            if core.IS_ANDROID:
+                android_keep_screen_on(False)
+            self.summary = (f"[b]Finished:[/b] [color=#22C55E]{done} downloaded[/color]  "
+                            f"[color=#9CA3AF]{skipped} skipped[/color]  [color=#EF4444]{failed} failed[/color]")
+        else:
+            self.summary = (f"{done}/{len(jobs)} done  -  {active} downloading  -  "
+                            f"[b]{core.human_size(speed)}/s[/b]")
+
+
+class VDLApp(App):
+    title = "VDL - Fast Video Downloader"
+    icon = "assets/icon.png"
+
+    def build(self):
+        fix_std_streams()
+        Window.clearcolor = hexc("#0F1115")
+        Window.softinput_mode = "below_target"
+        Builder.load_string(KV)
+        store = JsonStore(os.path.join(self.user_data_dir, "settings.json"))
+        self.root_widget = Root(store)
+        if core.IS_ANDROID:
+            self._setup_android()
+        return self.root_widget
+
+    def _setup_android(self):
+        from android import activity
+        from jnius import autoclass
+        sdk_int = autoclass("android.os.Build$VERSION").SDK_INT
+        if sdk_int < 30:   # Android 10 and older need storage permission for Download/
+            from android.permissions import Permission, request_permissions
+            request_permissions([Permission.WRITE_EXTERNAL_STORAGE, Permission.READ_EXTERNAL_STORAGE],
+                                lambda *a: self._refresh_folder())
+        activity.bind(on_new_intent=self._on_new_intent)
+        start_intent = autoclass("org.kivy.android.PythonActivity").mActivity.getIntent()
+        Clock.schedule_once(lambda dt: self._on_new_intent(start_intent), 0.5)
+
+    @mainthread
+    def _refresh_folder(self):
+        self.root_widget.folder = self.root_widget.default_folder()
+
+    @mainthread
+    def _on_new_intent(self, intent):
+        text = android_shared_text(intent)
+        if text:
+            self.root_widget.add_text(text)
+
+
+if __name__ == "__main__":
+    if not core.IS_ANDROID:
+        Window.size = (dp(420), dp(820))
+    VDLApp().run()

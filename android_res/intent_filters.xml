@@ -1,0 +1,6 @@
+<!-- Lets users share a link to VDL from YouTube, Chrome, TikTok, etc. -->
+<intent-filter>
+    <action android:name="android.intent.action.SEND" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <data android:mimeType="text/plain" />
+</intent-filter>

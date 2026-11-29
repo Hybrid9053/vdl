@@ -1,0 +1,13 @@
+# Changelog
+
+## 2.0.0
+- New graphical app (Kivy) for **Android** and desktop
+- Android: up to 1080p without ffmpeg using the built-in MediaMuxer
+- Android: share links to VDL from any app (Share menu)
+- Shared download engine (`vdl_core.py`) used by the app and the CLI
+- Playlist links are expanded into one download per video
+- Already-downloaded videos are skipped (`.downloaded.txt` archive)
+- GitHub Actions: unit tests and automatic APK builds/releases
+
+## 1.0.0
+- Command-line downloader: parallel videos, parallel chunks, aria2c support

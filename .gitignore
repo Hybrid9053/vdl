@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Buildozer / Android build output
+.buildozer/
+bin/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Downloads & partial files (if you test inside the repo)
+*.part
+*.ytdl
+*.aria2
+.downloaded.txt
+downloads/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
