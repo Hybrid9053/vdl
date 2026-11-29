@@ -22,10 +22,14 @@ import threading
 import time
 import traceback
 
+from urllib.parse import urlparse
+
 import yt_dlp
 from yt_dlp.utils import DownloadCancelled, determine_ext, determine_protocol
 
-__version__ = "2.0.1"
+import vdl_torrent
+
+__version__ = "2.1.0"
 AUTHOR = "Ibrahim Abdalla Sharif"
 GITHUB_URL = "https://github.com/Hybrid9053"
 LINKEDIN_URL = "https://www.linkedin.com/in/ibrahimabdallasharif/"
@@ -37,7 +41,7 @@ FFMPEG = None if IS_ANDROID or os.environ.get("VDL_NO_FFMPEG") else shutil.which
 ARIA2 = None if IS_ANDROID else shutil.which("aria2c")
 JS_RUNTIME = None if IS_ANDROID else (shutil.which("deno") or shutil.which("node"))
 
-URL_RE = re.compile(r"https?://[^\s<>\"']+")
+URL_RE = re.compile(r"(?:https?://|magnet:\?)[^\s<>\"']+", re.I)
 YOUTUBE_RE = re.compile(r"(youtube\.com|youtu\.be)", re.I)
 PLAYLIST_HINT_RE = re.compile(r"([?&]list=|/playlist|/channel/|/@|/c/|/user/|/sets/|/album)", re.I)
 
@@ -52,11 +56,16 @@ QUALITIES = {
 
 DESKTOP_FORMATS = {
     "best": "bestvideo*+bestaudio/best",
-    "1080": "bestvideo*[height<=1080]+bestaudio/best[height<=1080]/best",
-    "720": "bestvideo*[height<=720]+bestaudio/best[height<=720]/best",
-    "480": "bestvideo*[height<=480]+bestaudio/best[height<=480]/best",
+    "1080": "bestvideo*+bestaudio/best",   # resolution is limited with format_sort "res"
+    "720": "bestvideo*+bestaudio/best",
+    "480": "bestvideo*+bestaudio/best",
     "audio": "bestaudio/best",
 }
+
+# Turbo mode: split big YouTube files into byte-range pieces downloaded in
+# parallel. Helps when a site slows down each single connection; on a line that
+# is already saturated it can be slightly slower, so it is off by default.
+TURBO_CHUNK = 4 * 1024 * 1024
 
 # Job states
 QUEUED, WORKING, MERGING, DONE, FAILED, SKIPPED, CANCELLED = (
@@ -65,7 +74,7 @@ QUEUED, WORKING, MERGING, DONE, FAILED, SKIPPED, CANCELLED = (
 
 # --------------------------------------------------------------------------- helpers
 def extract_urls(text):
-    """Return every http(s) link found in text, in order, without duplicates."""
+    """Return every http(s) and magnet link found in text, in order, without duplicates."""
     seen, urls = set(), []
     for u in URL_RE.findall(text or ""):
         u = u.rstrip(").,;]")
@@ -86,6 +95,14 @@ def human_size(n):
     return f"{n:.1f} TB"
 
 
+def path_size(path):
+    """Size of a file, or of everything inside a folder (multi-file torrents)."""
+    if os.path.isdir(path):
+        return sum(os.path.getsize(os.path.join(root, f))
+                   for root, _, files in os.walk(path) for f in files)
+    return os.path.getsize(path)
+
+
 def human_time(s):
     if s is None:
         return "?"
@@ -95,6 +112,29 @@ def human_time(s):
     if s >= 60:
         return f"{s // 60}m{s % 60:02d}s"
     return f"{s}s"
+
+
+def apply_turbo(info, chunk=TURBO_CHUNK):
+    """
+    Turn every large single-file YouTube format into a list of byte-range
+    pieces (the `range=` URL parameter YouTube already supports), so yt-dlp's
+    fragment downloader fetches them over several connections at once.
+    The resulting file is byte-for-byte identical.
+    """
+    for f in info.get("formats") or []:
+        url, size = f.get("url"), f.get("filesize")
+        if not url or not size or size < 3 * chunk or f.get("fragments"):
+            continue
+        if (f.get("protocol") or determine_protocol(f)) not in ("https", "http"):
+            continue
+        if not urlparse(url).netloc.endswith("googlevideo.com"):
+            continue
+        sep = "&" if "?" in url else "?"
+        f["fragments"] = [{"url": f"{url}{sep}range={start}-{min(start + chunk, size) - 1}"}
+                          for start in range(0, size, chunk)]
+        f["protocol"] = "http_dash_segments"
+        f.pop("downloader_options", None)
+    return info
 
 
 def engine_description(use_aria2=True, fragments=8):
@@ -117,11 +157,26 @@ def version_tuple(version):
     return tuple(int(n) for n in re.findall(r"\d+", version or "")[:3])
 
 
-def check_for_update(timeout=6, current=None):
+def pick_apk(assets, abi=None):
+    """
+    Choose the right APK from a release: the one for this phone's CPU type
+    (e.g. VDL-v2.1.0-arm64-v8a.apk), else the universal "all-devices" APK,
+    else any APK.
+    """
+    apks = [a for a in assets or [] if str(a.get("name", "")).endswith(".apk")]
+    for wanted in ([f"-{abi}.apk"] if abi else []) + ["-all-devices.apk"]:
+        for a in apks:
+            if a["name"].endswith(wanted):
+                return a.get("browser_download_url")
+    return apks[0].get("browser_download_url") if apks else None
+
+
+def check_for_update(timeout=6, current=None, abi=None):
     """
     Ask GitHub for the latest VDL release. Returns a dict
     {"version", "page_url", "apk_url"} when it is newer than this copy,
     otherwise None (also when offline). Only api.github.com is contacted.
+    abi: this phone's CPU type, to pick the smallest matching APK.
     """
     import json
     import ssl
@@ -145,8 +200,7 @@ def check_for_update(timeout=6, current=None):
         return None
     if version_tuple(tag) <= version_tuple(current):
         return None
-    apk = next((a.get("browser_download_url") for a in data.get("assets") or []
-                if str(a.get("name", "")).endswith(".apk")), None)
+    apk = pick_apk(data.get("assets"), abi)
     return {"version": tag.lstrip("vV"),
             "page_url": data.get("html_url") or f"{REPO_URL}/releases/latest",
             "apk_url": apk}
@@ -164,6 +218,10 @@ class Job:
         self.phase = ""          # "video" / "audio" when downloading in two parts
         self.note = "Getting video info..."
         self.external = False    # True when aria2c downloads it (no live progress)
+        self.torrent = vdl_torrent.is_torrent_link(url)
+        self.peers = 0
+        if self.torrent:
+            self.note = "Starting torrent..."
         self.percent = 0.0
         self.downloaded = 0
         self.total = 0
@@ -189,12 +247,13 @@ class Job:
                 return phase + self.note
             if not self.total:
                 return f"{phase}{human_size(self.downloaded)}  {human_size(self.speed)}/s"
+            peers = f"  -  {self.peers} peers" if self.torrent else ""
             return (f"{phase}{self.percent:.0f}%  {human_size(self.downloaded)} / {human_size(self.total)}"
-                    f"  -  {human_size(self.speed)}/s  -  ETA {human_time(self.eta)}")
+                    f"  -  {human_size(self.speed)}/s  -  ETA {human_time(self.eta)}{peers}")
         if self.status == MERGING:
             return "Merging video and audio..."
         if self.status == DONE:
-            size = human_size(os.path.getsize(self.filepath)) if self.filepath and os.path.exists(self.filepath) else ""
+            size = human_size(path_size(self.filepath)) if self.filepath and os.path.exists(self.filepath) else ""
             return f"Done in {human_time(self.elapsed)}  {size}".strip()
         if self.status == SKIPPED:
             return "Already downloaded - skipped"
@@ -236,7 +295,8 @@ class DownloadManager:
     """
 
     def __init__(self, output_dir, quality="best", jobs=3, fragments=8, playlist=False,
-                 use_aria2=True, on_update=None, on_log=None, on_finish=None, archive=True):
+                 use_aria2=True, on_update=None, on_log=None, on_finish=None, archive=True,
+                 turbo=False, state_dir=None):
         if quality not in QUALITIES:
             raise ValueError(f"unknown quality {quality!r}")
         self.output_dir = os.path.abspath(os.path.expanduser(output_dir))
@@ -246,6 +306,10 @@ class DownloadManager:
         self.playlist = playlist
         self.use_aria2 = use_aria2
         self.archive = archive
+        self.turbo = turbo
+        self.state_dir = state_dir or os.path.join(self.output_dir, ".vdl")
+        self._aria2 = None
+        self._aria2_lock = threading.Lock()
         self.on_update = on_update or (lambda job: None)
         self.on_log = on_log or (lambda msg: None)
         self.on_finish = on_finish or (lambda jobs: None)
@@ -270,7 +334,7 @@ class DownloadManager:
         for url in urls:
             if self._cancel.is_set():
                 break
-            if PLAYLIST_HINT_RE.search(url):
+            if not vdl_torrent.is_torrent_link(url) and PLAYLIST_HINT_RE.search(url):
                 for entry in self._expand_playlist(url):
                     self._add_job(entry)
             else:
@@ -279,6 +343,8 @@ class DownloadManager:
             self._queue.put(None)
         for w in workers:
             w.join()
+        if self._aria2:
+            self._aria2.stop()
         self.on_finish(self.all_jobs)
         return self.all_jobs
 
@@ -383,6 +449,10 @@ class DownloadManager:
         job.status, job.started = WORKING, time.time()
         self.on_update(job)
         try:
+            if job.torrent:
+                job.filepath = self._download_torrent(job)
+                job.status = DONE
+                return
             base = self._base_opts(job)
             # Extract WITHOUT processing: an unprocessed result can be downloaded
             # later with any format (a processed one gets HTTP 403 from YouTube).
@@ -403,12 +473,9 @@ class DownloadManager:
                 job.status, job.error = SKIPPED, None
                 job.title = f"{job.title} (playlist - added its videos)"
                 return
-            archive = os.path.join(self.output_dir, ".downloaded.txt")
-            if self.archive:
-                with yt_dlp.YoutubeDL({"download_archive": archive, "quiet": True}) as ydl:
-                    if ydl.in_download_archive(info):
-                        job.status = SKIPPED
-                        return
+            if self.archive and self._archive_has(info):
+                job.status = SKIPPED
+                return
             job.note = "Downloading with aria2c (16 connections)..." if job.external else "Starting download..."
             self.on_update(job)
 
@@ -418,13 +485,13 @@ class DownloadManager:
                 job.filepath = self._download_without_ffmpeg(job, base, info)
 
             if self.archive:
-                with yt_dlp.YoutubeDL({"download_archive": archive, "quiet": True}) as ydl:
-                    ydl.record_download_archive(info)
+                self._archive_add(info)
             job.status = DONE
             if IS_ANDROID and job.filepath:
                 _android_scan_file(job.filepath)
         except DownloadCancelled:
             job.status = CANCELLED
+            job.error = None
         except Exception as e:
             if os.environ.get("VDL_DEBUG"):
                 traceback.print_exc()
@@ -446,10 +513,95 @@ class DownloadManager:
         if outtmpl:
             opts["outtmpl"] = outtmpl
         opts.update(extra or {})
+        info = copy.deepcopy(info)
+        if self.turbo:
+            apply_turbo(info)
         with yt_dlp.YoutubeDL(opts) as ydl:
-            result = ydl.process_ie_result(copy.deepcopy(info), download=True)
+            result = ydl.process_ie_result(info, download=True)
         downloads = result.get("requested_downloads") or [{}]
         return downloads[-1].get("filepath") or result.get("filepath")
+
+    # ----- "already downloaded" list
+    @property
+    def archive_path(self):
+        # On Android it lives in the app's private storage: files an earlier
+        # install left in Download/ can't be written after a reinstall.
+        folder = self.state_dir if IS_ANDROID else self.output_dir
+        return os.path.join(folder, ".downloaded.txt")
+
+    def _archive_has(self, info):
+        try:
+            with yt_dlp.YoutubeDL({"download_archive": self.archive_path, "quiet": True}) as ydl:
+                return ydl.in_download_archive(info)
+        except Exception:          # never let the list break a download
+            return False
+
+    def _archive_add(self, info):
+        try:
+            os.makedirs(os.path.dirname(self.archive_path), exist_ok=True)
+            with yt_dlp.YoutubeDL({"download_archive": self.archive_path, "quiet": True}) as ydl:
+                ydl.record_download_archive(info)
+        except Exception as e:
+            self._log(f"Could not update the downloaded-videos list: {e}")
+
+    def _get_aria2(self):
+        with self._aria2_lock:
+            if self._aria2 is None:
+                binary, reason = vdl_torrent.find_aria2()
+                if not binary:
+                    raise RuntimeError(reason)
+                try:
+                    import certifi
+                    ca_file = certifi.where()
+                except ImportError:
+                    ca_file = None
+                aria2 = vdl_torrent.Aria2(binary, self.output_dir, self.state_dir, ca_file)
+                aria2.start()
+                self._aria2 = aria2
+            return self._aria2
+
+    def _download_torrent(self, job):
+        """Download a magnet link or .torrent through aria2, with live progress."""
+        aria2 = self._get_aria2()
+        gid = aria2.add(job.url)
+        job.note = "Getting torrent info from peers..."
+        self.on_update(job)
+        status = {}
+        while True:
+            if self._cancel.is_set():
+                aria2.remove(gid)
+                raise DownloadCancelled("cancelled by user")
+            status = aria2.status(gid)
+            state = status.get("status")
+            if state == "complete":
+                followed = status.get("followedBy") or []
+                if followed:              # magnet metadata done -> the real download
+                    gid = followed[0]
+                    continue
+                break
+            if state in ("error", "removed"):
+                raise RuntimeError(status.get("errorMessage") or f"torrent failed ({state})")
+            name = vdl_torrent.torrent_name(status)
+            if name:
+                job.title = name
+            job.total = int(status.get("totalLength") or 0)
+            job.downloaded = int(status.get("completedLength") or 0)
+            job.speed = int(status.get("downloadSpeed") or 0)
+            job.peers = int(status.get("connections") or 0)
+            job.percent = job.downloaded * 100 / job.total if job.total else 0
+            job.eta = (job.total - job.downloaded) / job.speed if job.speed and job.total else None
+            if not job.downloaded:
+                job.note = (f"Connecting to peers ({job.peers})..." if name
+                            else "Getting torrent info from peers...")
+            self.on_update(job)
+            time.sleep(1)
+        job.title = vdl_torrent.torrent_name(status) or job.title
+        path = vdl_torrent.output_path(status)
+        if IS_ANDROID:
+            for f in status.get("files") or []:
+                if f.get("path"):
+                    _android_scan_file(f["path"])
+        return path
 
     def _download_with_ffmpeg(self, job, base, info):
         extra = {}
@@ -458,6 +610,10 @@ class DownloadManager:
                                         "preferredcodec": "mp3", "preferredquality": "192"}]
         else:
             extra["merge_output_format"] = "mp4"
+            limit = QUALITIES[self.quality][1]
+            if isinstance(limit, int):
+                # "res" = the SHORTER side, so a portrait 720x1280 Short counts as 720p
+                extra["format_sort"] = [f"res:{limit}"]
         return self._run_format(base, info, DESKTOP_FORMATS[self.quality], extra=extra)
 
     def _download_without_ffmpeg(self, job, base, info):
@@ -478,9 +634,7 @@ class DownloadManager:
             apath = self._run_format(base, info, audio_id, part_tmpl)
             job.phase, job.status = "", MERGING
             self.on_update(job)
-            final = re.sub(r"\.part-[^.]+\.mp4$", ".mp4", vpath)
-            from android_muxer import mux
-            mux(vpath, apath, final)
+            final = merge_to_free_name(vpath, apath, re.sub(r"\.part-[^.]+\.mp4$", ".mp4", vpath))
             for p in (vpath, apath):
                 try:
                     os.remove(p)
@@ -497,6 +651,29 @@ class DownloadManager:
                          + ("no H.264 + AAC pair was found to merge on Android"
                             if IS_ANDROID else "install ffmpeg to download it"))
             raise
+
+
+def merge_to_free_name(video_path, audio_path, final, mux=None):
+    """
+    Merge into `final`, or "name (1).mp4", "name (2).mp4"... if that name is
+    taken. On Android a name can be taken even when no file is visible (e.g. a
+    file left by an earlier install), so creation errors also try the next name.
+    """
+    if mux is None:
+        from android_muxer import mux
+    base, ext = os.path.splitext(final)
+    for n in range(20):
+        target = final if n == 0 else f"{base} ({n}){ext}"
+        if os.path.exists(target):
+            continue
+        try:
+            mux(video_path, audio_path, target)
+            return target
+        except Exception as e:
+            if "EEXIST" in str(e) or "File exists" in str(e) or "EACCES" in str(e):
+                continue
+            raise
+    raise RuntimeError("could not find a free file name to save the video")
 
 
 def make_format_ids_unique(formats):
@@ -529,7 +706,9 @@ def choose_formats(formats, quality, can_mux):
     direct = ("https", "http")
 
     def height(f):
-        return f.get("height") or 0
+        # Resolution class = the shorter side, so portrait 720x1280 counts as 720p
+        sides = [v for v in (f.get("width"), f.get("height")) if v]
+        return min(sides) if sides else 0
 
     def bitrate(f):
         return f.get("tbr") or f.get("abr") or f.get("vbr") or 0

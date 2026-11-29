@@ -1,0 +1,26 @@
+# Files left out of the Android app to keep it small (python-for-android
+# blacklist; patterns are matched against full paths, see buildozer.spec).
+
+# Build-time only packages
+site-packages/setuptools/*
+site-packages/setuptools-*
+site-packages/_distutils_hack/*
+site-packages/pkg_resources/*
+# requests uses charset_normalizer; chardet is an unused duplicate
+site-packages/chardet/*
+site-packages/chardet-*
+# Docs / shell completions installed by packages
+site-packages/share/*
+# CPython test modules
+modules/_test*
+modules/_ctypes_test*
+modules/xxlimited*
+modules/xxsubtype*
+# Kivy extras VDL does not use
+site-packages/kivy/tests/*
+site-packages/kivy/tools/*
+site-packages/kivy/data/fonts/DejaVuSans*
+site-packages/kivy/data/fonts/RobotoMono*
+# yt-dlp ships separately as yt_dlp.zip (never as loose files)
+site-packages/yt_dlp/*
+site-packages/yt_dlp-*

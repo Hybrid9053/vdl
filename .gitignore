@@ -28,3 +28,7 @@ Thumbs.db
 
 # Built APKs
 dist/
+
+# Generated for the Android build by tools/prepare_android.sh
+yt_dlp.zip
+android_res/libs/

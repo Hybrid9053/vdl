@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.1.0
+- **Much smaller Android app**: one APK per CPU type (arm64 / armv7 / x86_64)
+  instead of one for all, unused files removed, yt-dlp shipped as a single zip.
+  Download 76 MB -> ~25 MB; installed 167 MB -> ~94 MB (measured on Android 14)
+- The update bar downloads the APK that matches your phone
+- **Torrents**: magnet links and .torrent files (aria2; Android 9+ on 64-bit ARM)
+- **Turbo mode**: optional parallel byte-range download of big YouTube files
+- Fix: 720p/1080p/480p limits now work for portrait videos (Shorts, TikTok)
+- Fix (Android): reinstalling VDL no longer breaks downloads ("Permission
+  denied ... .downloaded.txt" / "EEXIST"); the downloaded-videos list now lives
+  in the app's private storage and taken file names get a " (1)" suffix
+
 ## 2.0.1
 - Fix: videos with several audio languages (e.g. YouTube Shorts with an
   original track plus auto-dubs) failed on Android with

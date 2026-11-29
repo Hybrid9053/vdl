@@ -34,8 +34,8 @@ jobs:
           key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
           restore-keys: buildozer-${{ runner.os }}-
 
-      - name: Prepare python-for-android (multi-arch venv fix)
-        run: tools/patch_p4a.sh
+      - name: Prepare Android build (p4a fixes, aria2, yt_dlp.zip)
+        run: tools/prepare_android.sh
 
       - name: Restore release signing key
         env:
@@ -65,7 +65,7 @@ jobs:
               -e P4A_RELEASE_KEYSTORE -e P4A_RELEASE_KEYSTORE_PASSWD \
               -e P4A_RELEASE_KEYALIAS -e P4A_RELEASE_KEYALIAS_PASSWD \
               kivy/buildozer android release
-            cp "$(ls -t bin/*-release.apk | head -1)" "dist/VDL-v$VERSION.apk"
+            cp "$(ls -t bin/*-release.apk | head -1)" "dist/VDL-v$VERSION-all-devices.apk"
           else
             docker run --rm \
               -v "$HOME/.buildozer":/home/user/.buildozer \
@@ -75,6 +75,19 @@ jobs:
           fi
           ls -l dist
 
+      - name: Split into small per-CPU APKs (same signing key)
+        if: env.SIGNED == '1'
+        env:
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          BUILD_TOOLS="$(ls -d "$HOME"/.buildozer/android/platform/android-sdk/build-tools/*/ | sort -V | tail -1)"
+          mkdir -p dist/split
+          python3 tools/split_apk.py "dist/VDL-v$VERSION-all-devices.apk" dist/split "VDL-v$VERSION" \
+            --build-tools "$BUILD_TOOLS" --keystore "$RUNNER_TEMP/keys/release.keystore" \
+            --ks-pass env:KS_PASS --key-alias "$KEY_ALIAS" --key-pass env:KEY_PASS
+
       - name: Remove signing key
         if: always()
         run: rm -rf "$RUNNER_TEMP/keys"
@@ -83,11 +96,19 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: VDL-v${{ env.VERSION }}-apk
-          path: dist/*.apk
+          path: dist/**/*.apk
 
-      - name: Attach APK to the GitHub Release
+      # The universal APK is uploaded FIRST: VDL 2.0.x picks the first APK of
+      # a release for its update, and this one installs on every phone.
+      - name: Attach universal APK to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.apk
           generate_release_notes: true
+
+      - name: Attach per-CPU APKs to the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') && env.SIGNED == '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/split/*.apk

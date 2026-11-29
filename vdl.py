@@ -6,6 +6,7 @@ vdl - fast multi-video downloader (command-line version)
   vdl URL1 URL2 ...            links as arguments
   vdl -f links.txt             links from a text file
   vdl -q 720 -j 4 -o ~/Videos URL...
+  vdl "magnet:?xt=urn:btih:..."  torrents / magnet links (needs aria2)
 
 For the graphical app (desktop and Android) run:  python3 main.py
 """
@@ -112,6 +113,8 @@ def main():
     p.add_argument("-j", "--jobs", type=int, default=3, help="videos downloaded at the same time (default 3)")
     p.add_argument("-n", "--fragments", type=int, default=8, help="parallel chunks per video (default 8)")
     p.add_argument("-p", "--playlist", action="store_true", help="download whole playlists")
+    p.add_argument("-t", "--turbo", action="store_true",
+                   help="split big YouTube files into parallel pieces (helps when a\nsite slows down single connections)")
     p.add_argument("--no-aria2", dest="aria2", action="store_false", help="never use aria2c")
     p.add_argument("--no-archive", dest="archive", action="store_false",
                    help="download again even if a video was downloaded before")
@@ -150,12 +153,13 @@ def main():
     reporter = ConsoleReporter()
     manager = core.DownloadManager(
         args.output, quality=args.quality, jobs=args.jobs, fragments=args.fragments,
-        playlist=args.playlist, use_aria2=args.aria2, archive=args.archive,
+        playlist=args.playlist, use_aria2=args.aria2, archive=args.archive, turbo=args.turbo,
         on_update=reporter.update, on_log=lambda m: say(f"{Y}{m}{N}"))
 
     print(f"\n{B}Links:{N} {len(urls)}   {B}Quality:{N} {core.QUALITIES[args.quality][0]}   "
           f"{B}Parallel videos:{N} {args.jobs}")
-    print(f"{B}Engine:{N} {core.engine_description(args.aria2, args.fragments)}")
+    print(f"{B}Engine:{N} {core.engine_description(args.aria2, args.fragments)}"
+          + (f"  {Y}+ Turbo{N}" if args.turbo else ""))
     print(f"{B}Saving to:{N} {manager.output_dir}\n")
 
     update = {}

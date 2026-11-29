@@ -26,8 +26,10 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
 - **Batch downloads**: paste as many links as you want (any messy text works, links are picked out automatically)
 - **Fast**:
   - several videos download **at the same time**
-  - each video is split into chunks that download **in parallel**
+  - streaming formats (HLS/DASH) download their pieces **in parallel**
+  - **Turbo mode** (optional): splits big YouTube files into parallel byte-range pieces, which helps when a site slows down single connections
   - [aria2c](https://aria2.github.io/) with 16 connections is used on desktop when installed
+- **Torrents**: paste **magnet links** or links to **.torrent** files, powered by aria2. Downloads stop when they finish (no seeding)
 - **Quality choice**: Best, 1080p, 720p, 480p or Audio only
 - **Works on 1000+ sites**: YouTube, TikTok, Instagram, Facebook, X/Twitter, Vimeo, Dailymotion, SoundCloud… (everything [yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md))
 - **Playlists**: optionally expand a playlist link into all of its videos
@@ -38,17 +40,29 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
 - **Resume and skip**: interrupted downloads resume; videos you already downloaded are skipped
 - **Live progress**: per-video progress bars with speed and ETA
 - **About screen** with the author's GitHub and LinkedIn links
-- **Update notifications**: the app tells you when a new version is released
+- **Update notifications**: the app tells you when a new version is released, and offers the right APK for your phone
 
 ## Download the Android app
 
-1. Go to the [**Releases**](https://github.com/Hybrid9053/vdl/releases/latest) page and download the latest `VDL-vX.Y.Z.apk`.
+1. Go to the [**Releases**](https://github.com/Hybrid9053/vdl/releases/latest) page and download the APK for your phone:
+
+   | File | For |
+   |------|-----|
+   | `VDL-vX.Y.Z-arm64-v8a.apk` | **almost all phones** from the last ~8 years (pick this if unsure) |
+   | `VDL-vX.Y.Z-armeabi-v7a.apk` | older or very cheap 32-bit phones |
+   | `VDL-vX.Y.Z-x86_64.apk` | Intel tablets, Chromebooks, emulators |
+   | `VDL-vX.Y.Z-all-devices.apk` | works everywhere, but about 2.5x bigger |
+
+   The per-phone APKs are about **22–26 MB** to download and use about **95 MB** after installing.
+
 2. Open it on your phone. If Android asks, allow **Install unknown apps** for your browser or file manager.
 3. Open **VDL**, paste links (or share them from another app) and tap **DOWNLOAD ALL**.
 
 > Keep the app open while it downloads (the screen stays on automatically). Android may pause apps running in the background.
 
-**Works on any Android phone** running Android 7.0 or newer: one APK contains ARM 64-bit, ARM 32-bit and x86_64 code.
+**Works on Android 7.0 or newer.** Torrent downloads need Android 9+ on a 64-bit ARM phone, which covers most phones in use today.
+
+> **"Unsafe app" / Play Protect warning?** Android shows this for any app installed outside the Play Store from a developer Google has not verified yet. It does not mean anything was found. You can tap **Scan app** (it is safe) or install anyway.
 
 ### Updates
 
@@ -72,7 +86,7 @@ Recommended extras for the best quality and speed:
 | Tool | Why | Install (Debian/Ubuntu/Kali) |
 |------|-----|------------------------------|
 | **ffmpeg** | merges best video + audio, MP3 conversion | `sudo apt install ffmpeg` |
-| **aria2** | 16-connection downloads for non-YouTube sites | `sudo apt install aria2` |
+| **aria2** | torrents / magnet links, 16-connection downloads for non-YouTube sites | `sudo apt install aria2` |
 | **Node.js / Deno** | full YouTube support in yt-dlp | `sudo apt install nodejs` |
 
 Windows: `winget install ffmpeg aria2.aria2`. macOS: `brew install ffmpeg aria2`.
@@ -91,6 +105,8 @@ python3 vdl.py URL1 URL2 URL3          # links as arguments
 python3 vdl.py -f links.txt            # links from a text file
 python3 vdl.py -q 720 -j 5 -o ~/Videos -f links.txt
 python3 vdl.py -q audio URL            # MP3
+python3 vdl.py "magnet:?xt=urn:btih:..."   # torrent (needs aria2)
+python3 vdl.py --turbo URL             # parallel pieces for big YouTube files
 ```
 
 | Option | Meaning | Default |
@@ -100,6 +116,7 @@ python3 vdl.py -q audio URL            # MP3
 | `-n` | parallel chunks per video | `8` |
 | `-o` | output folder | `~/Downloads/Videos` |
 | `-p` | download whole playlists | off |
+| `-t`, `--turbo` | parallel byte-range pieces for big YouTube files | off |
 | `--no-aria2` | never use aria2c | |
 | `--no-archive` | re-download videos downloaded before | |
 
@@ -139,7 +156,7 @@ git push origin v2.0.0
 Signed release APK (needs your keystore, see [Releasing](#releasing-a-new-version)):
 
 ```bash
-./build-apk.sh                     # -> dist/VDL-v<version>.apk
+./build-apk.sh                     # -> dist/VDL-v<version>-<cpu>.apk (+ all-devices)
 ```
 
 Quick debug APK (temporary key, so it can't update an installed release):
@@ -180,9 +197,14 @@ vdl/
 ├── vdl_core.py          # Shared download engine (parallel jobs, format choice, progress)
 ├── android_muxer.py     # Merges video+audio on Android with MediaMuxer (no ffmpeg)
 ├── buildozer.spec       # Android build configuration
+├── vdl_torrent.py       # Torrent / magnet downloads through aria2 (XML-RPC)
 ├── build-apk.sh         # Local signed release build (Docker)
-├── tools/patch_p4a.sh   # Fixes two python-for-android bugs in multi-CPU builds
-├── android_res/         # Android manifest extras (Share-menu intent filter)
+├── tools/
+│   ├── prepare_android.sh  # p4a fixes + aria2 (checksum-verified) + yt_dlp.zip
+│   ├── patch_p4a.sh        # Fixes two python-for-android bugs in multi-CPU builds
+│   ├── make_ytdlp_zip.py   # Packs yt-dlp as one zip (smaller Android install)
+│   └── split_apk.py        # Makes small per-CPU APKs from the universal one
+├── android_res/         # Share-menu intent filter, size blacklist
 ├── assets/              # App icon and splash screen
 ├── tests/               # Offline unit tests
 └── .github/workflows/   # CI: tests + APK build/release
@@ -197,6 +219,9 @@ vdl/
 | Desktop video has low quality | Install **ffmpeg** so the best separate video and audio streams can be merged. |
 | Android: files not in `Download/VDL` | On some phones the app falls back to its own folder. The path is shown at the bottom of the app. |
 | Downloads stop when the phone is locked | Keep VDL in the foreground while downloading. |
+| Downloads are slow | VDL already uses your connection's full speed. Try **Turbo** if a site slows down single connections. Faster Wi-Fi or 4G/5G is the real fix. |
+| Torrent stuck at "Getting torrent info" | Nobody is sharing that torrent right now, or your network blocks BitTorrent. Try another link or network. |
+| "Torrent downloads need Android 9..." | aria2's Android build needs Android 9+ on a 64-bit ARM phone. Video downloads still work. |
 
 Run the tests with:
 
@@ -206,7 +231,7 @@ python3 -m unittest discover -s tests -v
 
 ## Legal
 
-VDL is a tool for downloading content **you have the right to download**: your own uploads, public-domain and Creative Commons videos, or anything the owner allows. Respect copyright and each website's terms of service. The authors are not responsible for misuse.
+VDL is a tool for downloading content **you have the right to download**: your own uploads, public-domain and Creative Commons videos, free software (e.g. Linux ISOs over BitTorrent), or anything the owner allows. Respect copyright and each website's terms of service. Downloading copyrighted material without permission, including over torrents, may be illegal where you live. The authors are not responsible for misuse.
 
 ## Author
 
@@ -232,7 +257,8 @@ The app's **About** screen also links to these profiles.
 
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp): the extraction and download engine
 - [Kivy](https://kivy.org) and [python-for-android](https://github.com/kivy/python-for-android): UI and Android packaging
-- [aria2](https://aria2.github.io/) and [FFmpeg](https://ffmpeg.org/): download and merge tools on desktop
+- [aria2](https://aria2.github.io/): torrents and fast downloads (bundled in the Android app; GPL-2.0, see [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md))
+- [FFmpeg](https://ffmpeg.org/): merging video and audio on desktop
 
 ## License
 

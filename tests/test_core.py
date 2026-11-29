@@ -97,6 +97,104 @@ class MultiLanguageAudio(unittest.TestCase):
         self.assertEqual(core.choose_formats(formats, "audio", can_mux=True), ("single", "140-1"))
 
 
+class PortraitVideos(unittest.TestCase):
+    def test_portrait_720p_counts_as_720p(self):
+        tall = fmt("136", 1280, v="avc1.64001F")
+        tall["width"] = 720
+        small = fmt("135", 854, v="avc1.4D401F")
+        small["width"] = 480
+        formats = [tall, small, fmt("140", ext="m4a", a="mp4a.40.2")]
+        self.assertEqual(core.choose_formats(formats, "720", can_mux=True), ("mux", "136", "140"))
+        self.assertEqual(core.choose_formats(formats, "480", can_mux=True), ("mux", "135", "140"))
+
+
+class FreeFileName(unittest.TestCase):
+    def test_uses_next_free_name(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            final = os.path.join(d, "Video [id].mp4")
+            open(final, "w").close()                               # name taken by a file
+            ghost = os.path.join(d, "Video [id] (1).mp4")           # name taken invisibly
+
+            def mux(v, a, out):
+                if out == ghost:
+                    raise OSError("open failed: EEXIST (File exists)")
+                open(out, "w").close()
+            got = core.merge_to_free_name("v", "a", final, mux=mux)
+            self.assertEqual(got, os.path.join(d, "Video [id] (2).mp4"))
+
+    def test_other_errors_are_raised(self):
+        def mux(v, a, out):
+            raise RuntimeError("no video track")
+        with self.assertRaises(RuntimeError):
+            core.merge_to_free_name("v", "a", "/nonexistent/x.mp4", mux=mux)
+
+
+class Torrents(unittest.TestCase):
+    MAGNET = "magnet:?xt=urn:btih:e75a1a6b922815d64cfa9b8904208d3a85143495&dn=debian&tr=udp://x:1/a"
+
+    def test_detects_torrent_links(self):
+        import vdl_torrent
+        self.assertTrue(vdl_torrent.is_torrent_link(self.MAGNET))
+        self.assertTrue(vdl_torrent.is_torrent_link("https://cdimage.debian.org/x/debian.iso.torrent"))
+        self.assertFalse(vdl_torrent.is_torrent_link("https://youtu.be/abc"))
+
+    def test_magnets_are_extracted_from_text(self):
+        text = f"get this {self.MAGNET} and https://youtu.be/abc"
+        self.assertEqual(core.extract_urls(text), [self.MAGNET, "https://youtu.be/abc"])
+
+    def test_output_path(self):
+        import vdl_torrent
+        st = {"dir": "/d", "bittorrent": {"info": {"name": "Movie"}}, "files": [{"path": "/d/Movie/a.mkv"}]}
+        self.assertEqual(vdl_torrent.output_path(st), "/d/Movie")
+        self.assertEqual(vdl_torrent.output_path({"dir": "/d", "files": [{"path": "/d/a.iso"}]}), "/d/a.iso")
+
+    def test_torrent_job_status(self):
+        job = core.Job(1, self.MAGNET)
+        self.assertTrue(job.torrent)
+        job.status, job.downloaded, job.total, job.percent, job.speed, job.peers = \
+            core.WORKING, 50, 100, 50.0, 1024, 12
+        self.assertIn("12 peers", job.status_text())
+
+
+class Turbo(unittest.TestCase):
+    def info(self, size, host="rr1---sn.googlevideo.com"):
+        return {"formats": [{"format_id": "136", "url": f"https://{host}/videoplayback?id=1",
+                             "filesize": size, "downloader_options": {"http_chunk_size": 1}}]}
+
+    def test_splits_big_youtube_file_into_ranges(self):
+        size = 12 * 1024 * 1024 + 5
+        f = core.apply_turbo(self.info(size), chunk=4 * 1024 * 1024)["formats"][0]
+        self.assertEqual(f["protocol"], "http_dash_segments")
+        self.assertEqual(len(f["fragments"]), 4)
+        self.assertTrue(f["fragments"][0]["url"].endswith("&range=0-4194303"))
+        self.assertTrue(f["fragments"][-1]["url"].endswith(f"&range=12582912-{size - 1}"))
+        self.assertNotIn("downloader_options", f)
+
+    def test_leaves_small_or_other_sites_alone(self):
+        small = core.apply_turbo(self.info(1000))["formats"][0]
+        other = core.apply_turbo(self.info(50 * 1024 * 1024, host="cdn.example.com"))["formats"][0]
+        self.assertNotIn("fragments", small)
+        self.assertNotIn("fragments", other)
+
+
+class PickApk(unittest.TestCase):
+    ASSETS = [{"name": n, "browser_download_url": "u/" + n} for n in
+              ("VDL-v2.1.0-all-devices.apk", "VDL-v2.1.0-arm64-v8a.apk",
+               "VDL-v2.1.0-armeabi-v7a.apk", "VDL-v2.1.0-x86_64.apk")]
+
+    def test_matching_cpu_type(self):
+        self.assertEqual(core.pick_apk(self.ASSETS, "arm64-v8a"), "u/VDL-v2.1.0-arm64-v8a.apk")
+        self.assertEqual(core.pick_apk(self.ASSETS, "armeabi-v7a"), "u/VDL-v2.1.0-armeabi-v7a.apk")
+
+    def test_falls_back_to_universal(self):
+        self.assertEqual(core.pick_apk(self.ASSETS, "mips"), "u/VDL-v2.1.0-all-devices.apk")
+        self.assertEqual(core.pick_apk(self.ASSETS), "u/VDL-v2.1.0-all-devices.apk")
+
+    def test_old_single_apk_release(self):
+        self.assertEqual(core.pick_apk([{"name": "VDL-v2.0.1.apk", "browser_download_url": "x"}], "arm64-v8a"), "x")
+
+
 class JobStatus(unittest.TestCase):
     def test_status_texts(self):
         job = core.Job(1, "https://x")

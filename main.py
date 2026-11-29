@@ -25,6 +25,11 @@ from kivy.uix.button import Button  # noqa: E402
 from kivy.uix.modalview import ModalView  # noqa: E402
 from kivy.utils import get_color_from_hex as hexc  # noqa: E402
 
+# On Android, yt-dlp ships as one zip (smaller install than ~1000 loose files).
+_YTDLP_ZIP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "yt_dlp.zip")
+if (hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ) and os.path.exists(_YTDLP_ZIP):
+    sys.path.insert(0, _YTDLP_ZIP)
+
 import vdl_core as core  # noqa: E402
 
 COLORS = {
@@ -200,7 +205,7 @@ KV = """
             height: dp(48)
             on_release: root.visit(root.repo)
         Label:
-            text: 'Free & open source (MIT) - powered by yt-dlp and Kivy.\\nOnly download videos you have the right to save.'
+            text: 'Free & open source (MIT) - powered by yt-dlp, aria2 and Kivy.\\nOnly download videos you have the right to save.'
             font_size: '11sp'
             color: hexc('#6B7280')
             halign: 'center'
@@ -261,7 +266,7 @@ KV = """
 
     TextInput:
         id: links
-        hint_text: 'Paste video links here - one per line, as many as you want.\\n(YouTube, TikTok, Instagram, Facebook, X, Vimeo and 1000+ sites)'
+        hint_text: 'Paste video links here - one per line, as many as you want.\\n(YouTube, TikTok, Instagram, Facebook, X, Vimeo, 1000+ sites, and magnet / torrent links)'
         size_hint_y: None
         height: dp(130)
         font_size: '14sp'
@@ -284,10 +289,11 @@ KV = """
         FlatButton:
             text: 'Clear'
             on_release: root.clear_links()
-        Label:
-            text: root.count_text
-            color: hexc('#9CA3AF')
-            font_size: '14sp'
+        FlatButton:
+            text: 'Turbo: ON' if root.turbo else 'Turbo: OFF'
+            bg: hexc('#9A3412') if root.turbo else hexc('#262A33')
+            font_size: '13sp'
+            on_release: root.turbo = not root.turbo; root.save_settings()
 
     BoxLayout:
         size_hint_y: None
@@ -425,6 +431,15 @@ def android_output_dir():
         return activity.getExternalFilesDir(None).getAbsolutePath()
 
 
+def android_abi():
+    """This phone's main CPU type, e.g. 'arm64-v8a' (used to pick the right update APK)."""
+    try:
+        from jnius import autoclass
+        return autoclass("android.os.Build").SUPPORTED_ABIS[0]
+    except Exception:
+        return None
+
+
 def android_keep_screen_on(on):
     try:
         from android.runnable import run_on_ui_thread
@@ -501,6 +516,7 @@ class Root(BoxLayout):
     folder = StringProperty("")
     running = BooleanProperty(False)
     playlist = BooleanProperty(False)
+    turbo = BooleanProperty(False)
     can_open_folder = BooleanProperty(not core.IS_ANDROID)
     quality_values = ListProperty(list(QUALITY_LABELS))
     parallel_values = ListProperty(list(PARALLEL_LABELS))
@@ -515,6 +531,7 @@ class Root(BoxLayout):
             self.quality_label = s.get("quality", self.quality_label)
             self.parallel_label = s.get("parallel", self.parallel_label)
             self.playlist = s.get("playlist", False)
+            self.turbo = s.get("turbo", False)
         super().__init__(**kw)
         self.manager = None
         self.cards = {}
@@ -536,7 +553,7 @@ class Root(BoxLayout):
         if self._loading or not hasattr(self, "ids") or "quality" not in self.ids:
             return
         self.store.put("settings", quality=self.ids.quality.text,
-                       parallel=self.ids.parallel.text, playlist=self.playlist)
+                       parallel=self.ids.parallel.text, playlist=self.playlist, turbo=self.turbo)
 
     def open_folder(self):
         os.makedirs(self.folder, exist_ok=True)
@@ -549,7 +566,7 @@ class Root(BoxLayout):
 
     # ----- updates
     def _check_update(self):             # background thread
-        info = core.check_for_update()
+        info = core.check_for_update(abi=android_abi() if core.IS_ANDROID else None)
         if info:
             self._show_update(info)
 
@@ -572,6 +589,9 @@ class Root(BoxLayout):
     def update_count(self):
         n = len(self.urls())
         self.count_text = "No links yet" if not n else f"{n} link{'s' if n != 1 else ''} ready"
+        if not self.running:
+            self.summary = (f"{self.count_text} - tap DOWNLOAD ALL" if n
+                            else "Ready - paste links, then tap DOWNLOAD ALL")
 
     def add_text(self, text):
         box = self.ids.links
@@ -607,7 +627,8 @@ class Root(BoxLayout):
         jobs = PARALLEL_LABELS.get(self.ids.parallel.text, 3)
         fix_std_streams()
         self.manager = core.DownloadManager(
-            self.folder, quality=quality, jobs=jobs, playlist=self.playlist,
+            self.folder, quality=quality, jobs=jobs, playlist=self.playlist, turbo=self.turbo,
+            state_dir=os.path.join(App.get_running_app().user_data_dir, "aria2"),
             on_finish=self._on_finish, on_log=lambda m: None)
         self._finished = False
         self.running = True
