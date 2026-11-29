@@ -3,6 +3,9 @@
 ## 2.0.0
 - New graphical app (Kivy) for **Android** and desktop
 - About screen with author credits (GitHub, LinkedIn)
+- In-app update notification (checks GitHub Releases)
+- Release APKs signed with a permanent key so new versions install as updates
+- One APK for all phones: arm64-v8a, armeabi-v7a, x86_64 (Android 7.0+)
 - Android: up to 1080p without ffmpeg using the built-in MediaMuxer
 - Android: share links to VDL from any app (Share menu)
 - Shared download engine (`vdl_core.py`) used by the app and the CLI

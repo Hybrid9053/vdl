@@ -89,5 +89,49 @@ class JobStatus(unittest.TestCase):
         self.assertEqual(job.status_text(), "Failed: boom")
 
 
+class UpdateCheck(unittest.TestCase):
+    def fake_release(self, tag, assets=None, **extra):
+        import io
+        import json
+        from unittest import mock
+        body = json.dumps({"tag_name": tag, "html_url": f"https://github.com/x/releases/tag/{tag}",
+                           "assets": assets or [], **extra}).encode()
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        return mock.patch("urllib.request.urlopen", return_value=Resp(body))
+
+    def test_version_tuple(self):
+        self.assertEqual(core.version_tuple("v2.10.1"), (2, 10, 1))
+        self.assertGreater(core.version_tuple("v2.10.0"), core.version_tuple("2.9.9"))
+
+    def test_newer_release_with_apk(self):
+        assets = [{"name": "notes.txt", "browser_download_url": "u1"},
+                  {"name": "VDL-v2.1.0.apk", "browser_download_url": "https://dl/VDL-v2.1.0.apk"}]
+        with self.fake_release("v2.1.0", assets):
+            info = core.check_for_update(current="2.0.0")
+        self.assertEqual(info["version"], "2.1.0")
+        self.assertEqual(info["apk_url"], "https://dl/VDL-v2.1.0.apk")
+
+    def test_same_or_older_release_is_ignored(self):
+        with self.fake_release("v2.0.0"):
+            self.assertIsNone(core.check_for_update(current="2.0.0"))
+        with self.fake_release("v1.9.0"):
+            self.assertIsNone(core.check_for_update(current="2.0.0"))
+
+    def test_prerelease_ignored(self):
+        with self.fake_release("v3.0.0", prerelease=True):
+            self.assertIsNone(core.check_for_update(current="2.0.0"))
+
+    def test_offline_returns_none(self):
+        from unittest import mock
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")):
+            self.assertIsNone(core.check_for_update(current="2.0.0"))
+
+
 if __name__ == "__main__":
     unittest.main()

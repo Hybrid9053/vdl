@@ -1,5 +1,7 @@
 # Buildozer configuration for the VDL Android app.
 # Build with Docker (no local SDK setup needed):
+#   ./build-apk.sh            (signed release APK, see README "Releasing")
+# or a quick debug build (temporary key - cannot update an installed release):
 #   docker run --rm -v "$HOME/.buildozer":/home/user/.buildozer \
 #       -v "$PWD":/home/user/hostcwd kivy/buildozer android debug
 # The APK appears in ./bin/
@@ -46,6 +48,8 @@ android.manifest.launch_mode = singleTask
 android.archs = arm64-v8a, armeabi-v7a, x86_64
 android.allow_backup = True
 android.debug_artifact = apk
+# Release builds produce an installable APK (not an .aab bundle)
+android.release_artifact = apk
 
 [buildozer]
 log_level = 2

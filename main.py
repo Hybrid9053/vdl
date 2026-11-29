@@ -6,6 +6,7 @@ and on desktop (Linux / Windows / macOS):  python3 main.py
 import os
 import subprocess
 import sys
+import threading
 
 os.environ.setdefault("KIVY_NO_ARGS", "1")
 os.environ.setdefault("KIVY_LOG_MODE", "PYTHON")
@@ -248,6 +249,16 @@ KV = """
             width: dp(72)
             on_release: root.show_about()
 
+    FlatButton:
+        text: root.update_text
+        bg: hexc('#16A34A')
+        font_size: '14sp'
+        size_hint_y: None
+        height: dp(46) if root.update_text else 0
+        opacity: 1 if root.update_text else 0
+        disabled: not root.update_text
+        on_release: root.open_update()
+
     TextInput:
         id: links
         hint_text: 'Paste video links here - one per line, as many as you want.\\n(YouTube, TikTok, Instagram, Facebook, X, Vimeo and 1000+ sites)'
@@ -484,6 +495,7 @@ class JobCard(BoxLayout):
 
 class Root(BoxLayout):
     author = StringProperty(core.AUTHOR)
+    update_text = StringProperty("")
     count_text = StringProperty("No links yet")
     summary = StringProperty("")
     folder = StringProperty("")
@@ -511,6 +523,8 @@ class Root(BoxLayout):
         self.folder = self.default_folder()
         self.summary = "Ready - paste links, then tap DOWNLOAD ALL"
         self._loading = False
+        self._update = None
+        threading.Thread(target=self._check_update, daemon=True).start()
 
     # ----- settings / folders
     def default_folder(self):
@@ -532,6 +546,21 @@ class Root(BoxLayout):
             subprocess.Popen(["open", self.folder])
         else:
             subprocess.Popen(["xdg-open", self.folder])
+
+    # ----- updates
+    def _check_update(self):             # background thread
+        info = core.check_for_update()
+        if info:
+            self._show_update(info)
+
+    @mainthread
+    def _show_update(self, info):
+        self._update = info
+        self.update_text = f"Update available: v{info['version']}  -  tap to download"
+
+    def open_update(self):
+        if self._update:
+            open_url(self._update.get("apk_url") or self._update["page_url"])
 
     def show_about(self):
         AboutView().open()

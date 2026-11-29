@@ -158,6 +158,9 @@ def main():
     print(f"{B}Engine:{N} {core.engine_description(args.aria2, args.fragments)}")
     print(f"{B}Saving to:{N} {manager.output_dir}\n")
 
+    update = {}
+    threading.Thread(target=lambda: update.update(core.check_for_update() or {}), daemon=True).start()
+
     start = time.time()
     try:
         worker = manager.start(urls)
@@ -178,6 +181,8 @@ def main():
     for j in bad:
         print(f"  {R}x{N} {j.url}\n      {j.error}")
     print(f"Files are in: {manager.output_dir}\n")
+    if update:
+        print(f"{G}{B}New VDL version available: v{update['version']}{N}  ->  {update['page_url']}\n")
     sys.exit(1 if bad else 0)
 
 

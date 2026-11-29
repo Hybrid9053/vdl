@@ -38,14 +38,23 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
 - **Resume and skip**: interrupted downloads resume; videos you already downloaded are skipped
 - **Live progress**: per-video progress bars with speed and ETA
 - **About screen** with the author's GitHub and LinkedIn links
+- **Update notifications**: the app tells you when a new version is released
 
 ## Download the Android app
 
-1. Go to the [**Releases**](https://github.com/Hybrid9053/vdl/releases) page and download the latest `vdl-…-debug.apk`.
+1. Go to the [**Releases**](https://github.com/Hybrid9053/vdl/releases/latest) page and download the latest `VDL-vX.Y.Z.apk`.
 2. Open it on your phone. If Android asks, allow **Install unknown apps** for your browser or file manager.
 3. Open **VDL**, paste links (or share them from another app) and tap **DOWNLOAD ALL**.
 
 > Keep the app open while it downloads (the screen stays on automatically). Android may pause apps running in the background.
+
+**Works on any Android phone** running Android 7.0 or newer: one APK contains ARM 64-bit, ARM 32-bit and x86_64 code.
+
+### Updates
+
+When a new version is published, VDL shows a green **"Update available – tap to download"** bar when you open it.
+Tap it, download the new APK and install it **over** the old one. You don't need to uninstall, and your settings are kept.
+(The update check only contacts `api.github.com` to read the latest release number.)
 
 ## Desktop usage
 
@@ -127,6 +136,14 @@ git push origin v2.0.0
 
 ### Option 2: Local build with Docker
 
+Signed release APK (needs your keystore, see [Releasing](#releasing-a-new-version)):
+
+```bash
+./build-apk.sh                     # -> dist/VDL-v<version>.apk
+```
+
+Quick debug APK (temporary key, so it can't update an installed release):
+
 ```bash
 docker run --rm \
   -v "$HOME/.buildozer":/home/user/.buildozer \
@@ -134,8 +151,25 @@ docker run --rm \
   kivy/buildozer android debug
 ```
 
-The APK is written to `bin/`. Install it on a phone connected with USB debugging using `adb install -r bin/*.apk`.
+Debug APKs are written to `bin/`. Install it on a phone connected with USB debugging using `adb install -r bin/*.apk`.
 The first build downloads the Android SDK/NDK (~3 GB); later builds are much faster.
+
+## Releasing a new version
+
+Maintainer checklist:
+
+1. Change `__version__` in `vdl_core.py` (e.g. `"2.1.0"`) and add a line to `CHANGELOG.md`.
+2. Commit, then tag and push:
+   ```bash
+   git commit -am "Release v2.1.0"
+   git tag v2.1.0
+   git push && git push origin v2.1.0
+   ```
+3. GitHub Actions builds the APK, signs it with the release key (stored in the repository secrets) and publishes it on the Releases page.
+   Every installed copy of VDL then shows the update bar.
+
+> **Signing key:** every release must be signed with the **same** key, or Android refuses to install it as an update.
+> Keep a backup of the keystore and its password somewhere safe (not in this repository). If the key is lost, users must uninstall and reinstall.
 
 ## Project structure
 
@@ -146,6 +180,7 @@ vdl/
 ├── vdl_core.py          # Shared download engine (parallel jobs, format choice, progress)
 ├── android_muxer.py     # Merges video+audio on Android with MediaMuxer (no ffmpeg)
 ├── buildozer.spec       # Android build configuration
+├── build-apk.sh         # Local signed release build (Docker)
 ├── android_res/         # Android manifest extras (Share-menu intent filter)
 ├── assets/              # App icon and splash screen
 ├── tests/               # Offline unit tests

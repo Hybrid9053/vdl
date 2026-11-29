@@ -25,3 +25,6 @@ downloads/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Built APKs
+dist/

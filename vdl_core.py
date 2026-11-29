@@ -30,6 +30,7 @@ AUTHOR = "Ibrahim Abdalla Sharif"
 GITHUB_URL = "https://github.com/Hybrid9053"
 LINKEDIN_URL = "https://www.linkedin.com/in/ibrahimabdallasharif/"
 REPO_URL = "https://github.com/Hybrid9053/vdl"
+UPDATE_API = "https://api.github.com/repos/Hybrid9053/vdl/releases/latest"
 
 IS_ANDROID = hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ
 FFMPEG = None if IS_ANDROID or os.environ.get("VDL_NO_FFMPEG") else shutil.which("ffmpeg")
@@ -108,6 +109,47 @@ def engine_description(use_aria2=True, fragments=8):
     else:
         parts.append("no ffmpeg: single-file formats only")
     return ", ".join(parts)
+
+
+# --------------------------------------------------------------------------- updates
+def version_tuple(version):
+    """'v2.10.1' -> (2, 10, 1); used to compare release versions."""
+    return tuple(int(n) for n in re.findall(r"\d+", version or "")[:3])
+
+
+def check_for_update(timeout=6, current=None):
+    """
+    Ask GitHub for the latest VDL release. Returns a dict
+    {"version", "page_url", "apk_url"} when it is newer than this copy,
+    otherwise None (also when offline). Only api.github.com is contacted.
+    """
+    import json
+    import ssl
+    import urllib.request
+    current = current or __version__
+    try:
+        context = None
+        try:
+            import certifi
+            context = ssl.create_default_context(cafile=certifi.where())
+        except ImportError:
+            pass
+        request = urllib.request.Request(UPDATE_API, headers={
+            "Accept": "application/vnd.github+json", "User-Agent": f"VDL/{current}"})
+        with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
+            data = json.load(response)
+    except Exception:
+        return None
+    tag = data.get("tag_name") or ""
+    if not tag or data.get("draft") or data.get("prerelease"):
+        return None
+    if version_tuple(tag) <= version_tuple(current):
+        return None
+    apk = next((a.get("browser_download_url") for a in data.get("assets") or []
+                if str(a.get("name", "")).endswith(".apk")), None)
+    return {"version": tag.lstrip("vV"),
+            "page_url": data.get("html_url") or f"{REPO_URL}/releases/latest",
+            "apk_url": apk}
 
 
 # --------------------------------------------------------------------------- job
