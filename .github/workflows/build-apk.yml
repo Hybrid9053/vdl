@@ -46,6 +46,16 @@ jobs:
       - name: Prepare Android build (p4a fixes, aria2, yt_dlp.zip)
         run: tools/prepare_android.sh
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Never ship something untested: the same unit tests as the Tests workflow
+      - name: Run unit tests
+        run: |
+          pip install -r requirements.txt
+          python -m unittest discover -s tests
+
       - name: Restore release signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -54,8 +64,13 @@ jobs:
             mkdir -p "$RUNNER_TEMP/keys"
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keys/release.keystore"
             echo "SIGNED=1" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            # A release must be signed with the release key: a debug APK could
+            # not be installed over existing installs, so refuse to publish one.
+            echo "::error::Signing secrets are missing - refusing to publish an unsigned release"
+            exit 1
           else
-            echo "No signing secrets - building a debug APK"
+            echo "No signing secrets - building a debug APK (not published)"
           fi
 
       - name: Build APK with Buildozer (Docker)

@@ -59,7 +59,8 @@ android.manifest.launch_mode = singleTask
 
 # ARM 64/32-bit = every Android phone; x86_64 = Intel phones, Chromebooks, emulators
 android.archs = arm64-v8a, armeabi-v7a, x86_64
-android.allow_backup = True
+# No Android auto-backup: it would copy large partial downloads / torrents
+android.allow_backup = False
 android.debug_artifact = apk
 # Release builds produce an installable APK (not an .aab bundle)
 android.release_artifact = apk

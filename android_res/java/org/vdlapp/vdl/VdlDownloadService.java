@@ -84,6 +84,24 @@ public class VdlDownloadService extends Service {
                 .build();
     }
 
+    /**
+     * Android 15+ limits "dataSync" foreground services to about 6 hours per
+     * day. When the limit is reached the system calls onTimeout; the service
+     * must stop itself, otherwise the app is crashed with
+     * ForegroundServiceDidNotStopInTimeException. Downloads that are still
+     * running continue while VDL is open.
+     */
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        stopSelf();
+    }
+
+    /** Android 14 variant of the same callback. */
+    @Override
+    public void onTimeout(int startId) {
+        stopSelf();
+    }
+
     @Override
     public void onDestroy() {
         if (wakeLock != null && wakeLock.isHeld()) {

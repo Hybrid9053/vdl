@@ -1,5 +1,48 @@
 # Changelog
 
+## 2.5.0 - Reliability release
+Fixes from the engineering audit (docs/AUDIT.md):
+- **No duplicate downloads**: the same link or video added twice (double tap,
+  shared twice, Retry while still running) is downloaded once; the second
+  attempt shows "Already downloading"
+- **Android background service fixed**: it is now run by its own thread, so the
+  notification keeps updating while VDL is in the background and the service
+  (and its wake lock) stops as soon as the last download finishes - previously
+  it was tied to the screen refresh, which pauses in the background
+- Android 15+: handle the foreground-service time limit (onTimeout) instead of crashing
+- **"Playlists: OFF" is respected**: a playlist / channel link shows a clear
+  message instead of downloading every video; TikTok/Instagram video links are
+  no longer mistaken for channels
+- Desktop "Audio only" from non-YouTube sites converts to MP3 again
+- Cancel works in more stages; the batch-wide aria2 mode inside yt-dlp (which
+  could not be cancelled) was removed - files still use 16 connections
+- Storage: merges happen in private storage (no broken half-merged videos in
+  Download/VDL), free space is checked before saving, failed copies are removed,
+  leftovers older than 3 days are pruned
+- aria2: 15 s time limit on every call (a stalled aria2 no longer blocks all
+  downloads), RPC secret moved from the command line to a private file,
+  resumes only its own partial files
+- Status race fixed (only the download thread changes a job's state); Retry
+  removes the old card only once the new download was accepted; error details
+  escape titles; .torrent files over 50 MB are refused instead of truncated;
+  a link is not re-added when VDL is reopened from Recents; Android auto-backup off
+- Finished downloads no longer re-scan their folder on every screen refresh
+- CI: the APK build runs the unit tests, refuses to publish a release without
+  the signing key, and the tests also run on Python 3.14
+- Found and fixed while testing on Android 14 and 16 emulators:
+  - aria2 (torrents / 16-connection files) could hang while starting when
+    another download was running: Python starts programs by cloning the app
+    process, which can freeze on Android. aria2 is now started once when the app
+    opens, via Android's own ProcessBuilder, with a 20 s safety limit
+  - the background service could not be found from a background thread
+    (ClassNotFoundException); the class is now loaded at startup
+  - the screen could stay black when returning to VDL after downloads finished
+    in the background; VDL now repaints itself on return
+- Tested: Android 14 + Android 16 emulators (64-bit ARM APK): background
+  downloads with live notification, auto-stop when finished, two downloads at
+  once, duplicates, playlist message, screen after return, update from v2.4.1
+- 51 unit tests (13 new)
+
 ## 2.4.1
 - Fix (Android): some long YouTube videos failed at the end with "JVM exception
   ... muxer would have stopped already". Android's file reader reports a few

@@ -30,7 +30,7 @@ from yt_dlp.utils import DownloadCancelled, determine_ext, determine_protocol
 
 import vdl_torrent
 
-__version__ = "2.4.1"
+__version__ = "2.5.0"
 AUTHOR = "Ibrahim Abdalla Sharif"
 GITHUB_URL = "https://github.com/Hybrid9053"
 LINKEDIN_URL = "https://www.linkedin.com/in/ibrahimabdallasharif/"
@@ -44,7 +44,26 @@ JS_RUNTIME = None if IS_ANDROID else (shutil.which("deno") or shutil.which("node
 
 URL_RE = re.compile(r"(?:https?://|magnet:\?)[^\s<>\"']+|file://[^\s<>\"']+?\.torrent\b", re.I)
 YOUTUBE_RE = re.compile(r"(youtube\.com|youtu\.be)", re.I)
-PLAYLIST_HINT_RE = re.compile(r"([?&]list=|/playlist|/channel/|/@|/c/|/user/|/sets/|/album)", re.I)
+# Links that are (or may be) playlists / channels. "/@name" only counts when it is
+# the channel page itself, not a video page like tiktok.com/@name/video/123.
+PLAYLIST_HINT_RE = re.compile(
+    r"([?&]list=|/playlist\b|/channel/|/c/|/user/|/sets/|/album"
+    r"|/@[^/?#]+/?(?:$|[?#]|/(?:videos|shorts|streams|playlists|featured)\b))", re.I)
+PLAYLIST_OFF_MESSAGE = ("this is a playlist / channel link - turn on 'Playlists' to "
+                        "download all of its videos")
+
+# Links and videos currently queued or downloading, across all batches, so the
+# same thing is never downloaded twice at once (two workers would write the
+# same files).
+_ACTIVE_LOCK = threading.Lock()
+_ACTIVE_URLS = set()
+_ACTIVE_VIDEOS = set()
+
+
+def is_downloading(url):
+    """True if this exact link is already queued or downloading (any batch)."""
+    with _ACTIVE_LOCK:
+        return url.strip() in _ACTIVE_URLS
 
 # Quality key -> (label shown to users, max height or special value)
 QUALITIES = {
@@ -258,9 +277,14 @@ class Job:
         if self.status == MERGING:
             return "Merging video and audio..."
         if self.status == DONE:
-            size = human_size(path_size(self.filepath)) if self.filepath and os.path.exists(self.filepath) else ""
+            if getattr(self, "_size_text", None) is None:      # walk folders only once
+                self._size_text = (human_size(path_size(self.filepath))
+                                   if self.filepath and os.path.exists(self.filepath) else "")
+            size = self._size_text
             return f"Done in {human_time(self.elapsed)}  {size}".strip()
         if self.status == SKIPPED:
+            if self.note.startswith("Already downloading"):
+                return self.note
             return "Already downloaded - skipped"
         if self.status == CANCELLED:
             return "Cancelled"
@@ -317,6 +341,8 @@ class DownloadManager:
         # file to the public folder. Names in Download/ can be blocked by files an
         # earlier install left behind, and half-finished files stay out of sight.
         self.work_dir = os.path.join(self.state_dir, "work") if IS_ANDROID else self.output_dir
+        if self.work_dir != self.output_dir:
+            prune_old_files(self.work_dir)
         self._aria2 = None
         self._aria2_lock = threading.Lock()
         self.on_update = on_update or (lambda job: None)
@@ -334,15 +360,33 @@ class DownloadManager:
     # ----- public API
     def start(self, urls):
         """Start in the background and return immediately (for GUIs)."""
-        t = threading.Thread(target=self.run, args=(urls,), daemon=True)
+        claimed = self._claim(urls)           # registered now, so a quick second ADD is a duplicate
+        t = threading.Thread(target=self.run, args=(claimed,), kwargs={"_claimed": True}, daemon=True)
         t.start()
         return t
 
-    def run(self, urls):
+    def _claim(self, urls):
+        """Register links as 'downloading' right away; returns the ones not already active."""
+        fresh = []
+        with _ACTIVE_LOCK:
+            for url in urls:
+                key = url.strip()
+                if key in _ACTIVE_URLS:
+                    self._log(f"Already downloading: {url}")
+                    continue
+                _ACTIVE_URLS.add(key)
+                fresh.append(url)
+        return fresh
+
+    def run(self, urls, _claimed=False):
         """Download everything and block until finished. Returns the list of jobs."""
+        if not _claimed:
+            urls = self._claim(urls)
         try:
             return self._run(urls)
         finally:
+            with self._lock:
+                self._closing = True          # never accept add() after this point
             if not self._finished:
                 self._finished = True
                 self.on_finish(self.all_jobs)
@@ -355,13 +399,13 @@ class DownloadManager:
         for w in workers:
             w.start()
         try:
-            self._feed(urls)
+            self._feed(urls, claimed=True)
         finally:
             with self._lock:
                 self._feeding -= 1
         for w in workers:
             w.join()
-        if self._aria2:
+        if self._aria2 and not IS_ANDROID:    # Android keeps one shared aria2 running
             self._aria2.stop()
         self._finished = True
         self.on_finish(self.all_jobs)
@@ -377,31 +421,40 @@ class DownloadManager:
             if self._closing or self._cancel.is_set():
                 return False
             self._feeding += 1
+        urls = self._claim(urls)
         def feed():
             try:
-                self._feed(urls)
+                self._feed(urls, claimed=True)
             finally:
                 with self._lock:
                     self._feeding -= 1
         threading.Thread(target=feed, daemon=True).start()
         return True
 
-    def _feed(self, urls):
+    def _feed(self, urls, claimed=False):
+        """urls were already claimed by _claim(); playlist entries are claimed here."""
         for url in urls:
             if self._cancel.is_set():
-                break
-            if not vdl_torrent.is_torrent_link(url) and PLAYLIST_HINT_RE.search(url):
+                self._unclaim(url)
+                continue
+            if self.playlist and not vdl_torrent.is_torrent_link(url) and PLAYLIST_HINT_RE.search(url):
+                self._unclaim(url)                   # the playlist link itself is not a job
                 for entry in self._expand_playlist(url):
+                    if self._cancel.is_set():
+                        break
                     self._add_job(entry)
             else:
-                self._add_job(url)
+                self._add_job(url, claimed=claimed)
+
+    @staticmethod
+    def _unclaim(url):
+        with _ACTIVE_LOCK:
+            _ACTIVE_URLS.discard(url.strip())
 
     def cancel_job(self, job):
         """Cancel one download (queued or running); the others continue."""
-        job.stop_requested = True
-        if job.status == QUEUED:
-            job.status = CANCELLED
-            self.on_update(job)
+        job.stop_requested = True          # the worker sets the status (no race)
+        self.on_update(job)
 
     def _stopped(self, job):
         return self._cancel.is_set() or job.stop_requested
@@ -418,13 +471,28 @@ class DownloadManager:
     def _log(self, msg):
         self.on_log(msg)
 
-    def _add_job(self, url):
+    def _add_job(self, url, claimed=False):
+        key = url.strip()
+        if not claimed:
+            with _ACTIVE_LOCK:
+                if key in _ACTIVE_URLS:
+                    self._log(f"Already downloading: {url}")
+                    return None
+                _ACTIVE_URLS.add(key)
         with self._lock:
             job = Job(len(self.all_jobs) + 1, url)
+            job._active_url = key
             self.all_jobs.append(job)
             self._outstanding += 1
         self.on_update(job)
         self._queue.put(job)
+        return job
+
+    @staticmethod
+    def _release(job):
+        with _ACTIVE_LOCK:
+            _ACTIVE_URLS.discard(getattr(job, "_active_url", None))
+            _ACTIVE_VIDEOS.discard(getattr(job, "_active_video", None))
 
     def _expand_playlist(self, url):
         """Turn a playlist link into one link per video (or keep the single video)."""
@@ -470,6 +538,7 @@ class DownloadManager:
                     if not isinstance(e, Exception):
                         raise
                 finally:
+                    self._release(job)
                     with self._lock:
                         self._outstanding -= 1
         finally:
@@ -503,12 +572,6 @@ class DownloadManager:
         if JS_RUNTIME:
             opts["js_runtimes"] = {"deno": {}, "node": {}}
             opts["remote_components"] = ["ejs:github"]
-        if self.use_aria2 and ARIA2 and not YOUTUBE_RE.search(job.url):
-            job.external = True
-            opts["external_downloader"] = {"default": "aria2c", "m3u8": "native", "dash": "native"}
-            opts["external_downloader_args"] = {"aria2c": [
-                "-x16", "-s16", "-k1M", "--summary-interval=0", "--console-log-level=error",
-                "--file-allocation=none", "--quiet=true"]}
         return opts
 
     def _hook(self, job, d):
@@ -528,7 +591,7 @@ class DownloadManager:
         self.on_update(job)
 
     def _process(self, job):
-        job.status, job.started = WORKING, time.time()
+        job.status, job.started, job.error = WORKING, time.time(), None
         self.on_update(job)
         try:
             if job.torrent:
@@ -549,6 +612,8 @@ class DownloadManager:
             if self._stopped(job):
                 raise DownloadCancelled("cancelled by user")
             job.title = info.get("title") or job.url
+            if info.get("_type") == "playlist" and not self.playlist:
+                raise RuntimeError(PLAYLIST_OFF_MESSAGE)
             if info.get("_type") in ("playlist", "multi_video"):   # e.g. a site we didn't recognise
                 for entry in list(info.get("entries") or []):
                     link = entry and (entry.get("webpage_url") or entry.get("url"))
@@ -560,6 +625,13 @@ class DownloadManager:
             if self.archive and self._archive_has(info):
                 job.status = SKIPPED
                 return
+            video_key = (info.get("extractor_key") or info.get("ie_key"), info.get("id"))
+            with _ACTIVE_LOCK:
+                if info.get("id") and video_key in _ACTIVE_VIDEOS:
+                    job.status, job.note = SKIPPED, "Already downloading in another card"
+                    return
+                _ACTIVE_VIDEOS.add(video_key)
+                job._active_video = video_key
             job.note = "Downloading with aria2c (16 connections)..." if job.external else "Starting download..."
             self.on_update(job)
 
@@ -609,7 +681,8 @@ class DownloadManager:
             apply_turbo(info)
             if any(f.get("_vdl_turbo") for f in info.get("formats") or []):
                 opts["concurrent_fragment_downloads"] = min(self.fragments, TURBO_CONNECTIONS)
-        if job is not None and self.use_aria2 and not YOUTUBE_RE.search(job.url):
+        if (job is not None and self.use_aria2 and not YOUTUBE_RE.search(job.url)
+                and not opts.get("postprocessors")):       # e.g. MP3 conversion needs yt-dlp
             path = self._download_file_with_aria2(job, opts, info)
             if path:
                 return path
@@ -665,17 +738,11 @@ class DownloadManager:
     def _get_aria2(self):
         with self._aria2_lock:
             if self._aria2 is None:
-                binary, reason = vdl_torrent.find_aria2()
-                if not binary:
-                    raise RuntimeError(reason)
-                try:
-                    import certifi
-                    ca_file = certifi.where()
-                except ImportError:
-                    ca_file = None
-                aria2 = vdl_torrent.Aria2(binary, self.output_dir, self.state_dir, ca_file)
-                aria2.start()
-                self._aria2 = aria2
+                if IS_ANDROID:
+                    # One aria2 for the whole app session, started when the app opens
+                    self._aria2 = shared_aria2(self.output_dir, self.state_dir)
+                else:
+                    self._aria2 = _new_aria2(self.output_dir, self.state_dir)
             return self._aria2
 
     def _download_torrent(self, job):
@@ -736,7 +803,9 @@ class DownloadManager:
             gid = aria2.add(res["url"], {
                 "dir": folder, "out": out, "header": headers, "split": "16",
                 "max-connection-per-server": "16", "min-split-size": "1M",
-                "continue": "true", "auto-file-renaming": "true", "allow-overwrite": "false"})
+                # resume only aria2's own partial file (it has a .aria2 control file)
+                "continue": "true" if os.path.exists(os.path.join(folder, out + ".aria2")) else "false",
+                "auto-file-renaming": "true", "allow-overwrite": "false"})
             try:
                 status = self._aria2_wait(job, aria2, gid)
             except RuntimeError as e:
@@ -832,10 +901,13 @@ class DownloadManager:
             vpath = self._run_format(base, info, video_id, part_tmpl, job=job)
             job.phase = "audio"
             apath = self._run_format(base, info, audio_id, part_tmpl, job=job)
+            if not vpath or not apath:
+                raise RuntimeError("the video or audio part was not downloaded")
             job.phase, job.status = "", MERGING
             self.on_update(job)
             name = os.path.basename(re.sub(r"\.part-[^.]+\.mp4$", ".mp4", vpath))
-            final = merge_to_free_name(vpath, apath, os.path.join(self.output_dir, name))
+            # Merge in private storage; only the finished file goes to Download/
+            final = merge_to_free_name(vpath, apath, os.path.join(self.work_dir, name))
             for p in (vpath, apath):
                 try:
                     os.remove(p)
@@ -854,9 +926,29 @@ class DownloadManager:
             raise
 
 
+def _remove_quietly(path):
+    try:
+        if path and os.path.isfile(path):
+            os.remove(path)
+    except OSError:
+        pass
+
+
+def check_free_space(folder, needed, margin=50 * 1024 * 1024):
+    """Raise a clear error if `folder` cannot hold `needed` more bytes."""
+    try:
+        free = shutil.disk_usage(folder).free
+    except OSError:
+        return
+    if free < needed + margin:
+        raise RuntimeError(f"not enough storage: need {human_size(needed)}, "
+                           f"only {human_size(free)} free")
+
+
 def move_to_free_name(src, folder):
     """Move a finished file into `folder`, as "name (1).ext" etc. if the name is taken."""
     os.makedirs(folder, exist_ok=True)
+    check_free_space(folder, os.path.getsize(src))   # moving across storage = a full copy
     base, ext = os.path.splitext(os.path.basename(src))
     for n in range(20):
         target = os.path.join(folder, f"{base}{ext}" if n == 0 else f"{base} ({n}){ext}")
@@ -865,6 +957,8 @@ def move_to_free_name(src, folder):
         try:
             return shutil.move(src, target)      # copies when crossing filesystems
         except OSError as e:
+            if os.path.exists(src):
+                _remove_quietly(target)           # never leave a half-copied file behind
             if e.errno in (errno.EEXIST, errno.EACCES, errno.EPERM):
                 continue                          # name blocked (e.g. by an earlier install)
             raise
@@ -892,10 +986,29 @@ def merge_to_free_name(video_path, audio_path, final, mux=None):
                 mux(video_path, audio_path, target)
             return target
         except Exception as e:
+            _remove_quietly(target)               # no broken half-merged video
             if "EEXIST" in str(e) or "File exists" in str(e) or "EACCES" in str(e):
                 continue
             raise
     raise RuntimeError("could not find a free file name to save the video")
+
+
+def prune_old_files(folder, max_age_days=3):
+    """Delete leftovers (parts of failed/cancelled downloads) older than max_age_days."""
+    cutoff = time.time() - max_age_days * 86400
+    try:
+        entries = list(os.scandir(folder))
+    except OSError:
+        return 0
+    removed = 0
+    for entry in entries:
+        try:
+            if entry.is_file() and entry.stat().st_mtime < cutoff:
+                os.remove(entry.path)
+                removed += 1
+        except OSError:
+            pass
+    return removed
 
 
 def make_format_ids_unique(formats):
@@ -966,6 +1079,56 @@ def choose_formats(formats, quality, can_mux):
         return ("single", best_prog["format_id"])
     h = QUALITIES[quality][1]
     return ("single", f"best[height<={h}]/best" if h else "best")
+
+
+def _new_aria2(output_dir, state_dir):
+    binary, reason = vdl_torrent.find_aria2()
+    if not binary:
+        raise RuntimeError(reason)
+    try:
+        import certifi
+        ca_file = certifi.where()
+    except ImportError:
+        ca_file = None
+    aria2 = vdl_torrent.Aria2(binary, output_dir, state_dir, ca_file)
+    aria2.start()
+    return aria2
+
+
+_SHARED_ARIA2 = None
+_SHARED_ARIA2_LOCK = threading.Lock()
+
+
+def shared_aria2(output_dir, state_dir):
+    """
+    Android: a single aria2 kept running for the app session. Starting a
+    process while downloads are busy can hang on Android, so it is started once
+    - ideally from prestart_aria2() when the app opens, before any download.
+    """
+    global _SHARED_ARIA2
+    with _SHARED_ARIA2_LOCK:
+        a = _SHARED_ARIA2
+        if a is None or a.proc is None or a.proc.poll() is not None or a.download_dir != output_dir:
+            _SHARED_ARIA2 = a = _new_aria2(output_dir, state_dir)
+        return a
+
+
+def prestart_aria2(output_dir, state_dir):
+    """Start the shared aria2 in the background at app start (Android). Never raises."""
+    def run():
+        try:
+            if vdl_torrent.find_aria2()[0]:
+                shared_aria2(output_dir, state_dir)
+        except Exception as e:
+            print("VDL: aria2 prestart failed:", e)
+        finally:
+            if IS_ANDROID:
+                try:
+                    from jnius import detach
+                    detach()
+                except Exception:
+                    pass
+    threading.Thread(target=run, daemon=True).start()
 
 
 def _android_scan_file(path):

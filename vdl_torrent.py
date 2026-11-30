@@ -83,6 +83,106 @@ def find_aria2():
     return path, None
 
 
+RPC_TIMEOUT = 15        # seconds for one call to aria2
+SPAWN_TIMEOUT = 20      # seconds to launch the aria2 process
+
+
+def _popen_with_timeout(args, env, err_file, timeout):
+    """
+    Launch aria2 with a time limit. Python starts programs by cloning the app
+    process (fork); on Android, if another thread is busy inside native code at
+    that moment the clone can hang before aria2 starts (seen on the emulator
+    while another download ran). Then give up instead of blocking a download.
+    """
+    result = {}
+
+    def launch():
+        try:
+            if IS_ANDROID:
+                result["proc"] = _JavaProcess.start(args, env, err_file.name)
+            else:
+                result["proc"] = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL,
+                                                  stdout=subprocess.DEVNULL, stderr=err_file)
+        except Exception as e:                    # reported to the caller below
+            result["error"] = e
+
+    t = threading.Thread(target=launch, daemon=True)
+    t.start()
+    t.join(timeout)
+    if "proc" in result:
+        return result["proc"]
+    if "error" in result:
+        raise RuntimeError(f"aria2 could not start: {result['error']}")
+    raise RuntimeError("the download engine (aria2) did not start in time - try again")
+
+
+class _TimeoutTransport(xmlrpc.client.Transport):
+    def __init__(self, timeout):
+        super().__init__()
+        self._timeout = timeout
+
+    def make_connection(self, host):
+        conn = super().make_connection(host)
+        conn.timeout = self._timeout
+        return conn
+
+
+class _JavaProcess:
+    """
+    Android: start aria2 with Java's ProcessBuilder instead of Python's
+    subprocess. Python clones the whole app process (fork) to start a program,
+    and on Android that clone can hang before the program starts (seen on the
+    emulator). ProcessBuilder is the standard thread-safe way for Android apps.
+    Offers the small part of the Popen interface VDL uses.
+    """
+
+    def __init__(self, jproc):
+        self._p = jproc
+        self.returncode = None
+
+    @classmethod
+    def start(cls, args, env, err_path):
+        from jnius import autoclass
+        command = autoclass("java.util.ArrayList")()
+        for arg in args:
+            command.add(str(arg))
+        builder = autoclass("java.lang.ProcessBuilder")(command)
+        java_env = builder.environment()
+        for key in ("HOME",):
+            if key in env:
+                java_env.put(key, env[key])
+        File = autoclass("java.io.File")
+        builder.redirectOutput(File(os.devnull))
+        builder.redirectError(File(err_path))
+        return cls(builder.start())
+
+    @property
+    def pid(self):
+        try:
+            return self._p.pid()
+        except Exception:
+            return None
+
+    def poll(self):
+        if self.returncode is None and not self._p.isAlive():
+            self.returncode = self._p.exitValue()
+        return self.returncode
+
+    def wait(self, timeout=None):
+        deadline = None if timeout is None else time.time() + timeout
+        while self.poll() is None:
+            if deadline is not None and time.time() > deadline:
+                raise subprocess.TimeoutExpired("aria2c", timeout)
+            time.sleep(0.1)
+        return self.returncode
+
+    def kill(self):
+        try:
+            self._p.destroyForcibly()
+        except Exception:
+            pass
+
+
 def _free_port():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -109,7 +209,7 @@ class Aria2:
         args = [
             self.binary,
             "--enable-rpc=true", f"--rpc-listen-port={self.port}", "--rpc-listen-all=false",
-            f"--rpc-secret={self.secret}",
+            f"--conf-path={self._write_conf()}",   # holds the RPC secret (not on the command line)
             f"--dir={self.download_dir}",
             "--seed-time=0", "--bt-save-metadata=false",
             "--follow-torrent=mem", "--follow-metalink=mem",
@@ -133,12 +233,14 @@ class Aria2:
             # Android has no /etc/resolv.conf: use the system resolver instead of c-ares.
             args.append("--async-dns=false")
         env = dict(os.environ, HOME=self.state_dir)
-        self.proc = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        err_path = os.path.join(self.state_dir, "aria2-stderr.txt")
+        with open(err_path, "wb") as err_file:     # a file, so a full pipe can never block aria2
+            self.proc = _popen_with_timeout(args, env, err_file, SPAWN_TIMEOUT)
         deadline = time.time() + 10
         while time.time() < deadline:
             if self.proc.poll() is not None:
-                err = (self.proc.stderr.read() or b"").decode(errors="replace").strip()
+                with open(err_path, "rb") as fh:
+                    err = fh.read().decode(errors="replace").strip()
                 raise RuntimeError(f"aria2 could not start: {err or 'exit code %s' % self.proc.returncode}")
             try:
                 self._call("getVersion")
@@ -156,9 +258,21 @@ class Aria2:
                 self.proc.kill()
 
     # ----- RPC
+    def _write_conf(self):
+        """aria2 settings file readable only by this user: keeps the RPC secret
+        out of the process list (/proc/<pid>/cmdline) on shared computers."""
+        path = os.path.join(self.state_dir, "aria2-rpc.conf")
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(f"rpc-secret={self.secret}\n")
+        os.chmod(path, 0o600)
+        return path
+
     def _call(self, method, *params):
         with self._lock:
-            server = xmlrpc.client.ServerProxy(f"http://127.0.0.1:{self.port}/rpc")
+            # A time limit, so a stalled aria2 cannot block every download and Cancel
+            server = xmlrpc.client.ServerProxy(f"http://127.0.0.1:{self.port}/rpc",
+                                               transport=_TimeoutTransport(RPC_TIMEOUT))
             try:
                 return getattr(server.aria2, method)(f"token:{self.secret}", *params)
             except (ConnectionError, OSError) as e:

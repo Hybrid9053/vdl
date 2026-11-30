@@ -472,21 +472,91 @@ def android_abi():
         return None
 
 
+# Java classes of the app itself must be looked up on the main thread: a
+# background thread uses the system class loader and gets ClassNotFoundException.
+_JAVA = {}
+
+
+def android_preload_classes():
+    """Call once on the main thread (app start)."""
+    from jnius import autoclass
+    _JAVA["activity"] = autoclass("org.kivy.android.PythonActivity").mActivity
+    _JAVA["service"] = autoclass("org.vdlapp.vdl.VdlDownloadService")
+
+
 def android_background_service(text=None):
     """
     Keep downloading when VDL is in the background: start (or update) the
     foreground service with a progress notification; text=None stops it.
+    Safe to call from any thread once android_preload_classes() has run.
     """
     try:
-        from jnius import autoclass
-        activity = autoclass("org.kivy.android.PythonActivity").mActivity
-        service = autoclass("org.vdlapp.vdl.VdlDownloadService")
+        activity, service = _JAVA["activity"], _JAVA["service"]
         if text is None:
             service.stop(activity)
         else:
             service.update(activity, text)
     except Exception as e:
         print("VDL: background service unavailable:", e)
+
+
+class ServiceKeeper:
+    """
+    Keeps Android's foreground service (notification + wake lock) in step with
+    the downloads from its own thread. The Kivy clock pauses while VDL is in
+    the background, so it cannot be used for this: the notification would
+    freeze and the service would stay on after downloads finish.
+    """
+
+    def __init__(self, root):
+        self.root = root
+        self.lock = threading.Lock()
+        self.thread = None
+
+    def ensure_running(self):
+        """Call after starting or adding downloads."""
+        if not core.IS_ANDROID:
+            return
+        with self.lock:
+            if self.thread is None:
+                self.thread = threading.Thread(target=self._loop, daemon=True)
+                self.thread.start()
+
+    def _active(self):
+        return [m for m in list(self.root.managers) if not m._finished]
+
+    def _loop(self):
+        last = None
+        try:
+            android_keep_screen_on(True)
+            while True:
+                with self.lock:
+                    managers = self._active()
+                    if not managers:                   # everything finished: stop now
+                        self.thread = None
+                        android_background_service(None)
+                        android_keep_screen_on(False)
+                        return
+                jobs = [j for m in managers for j in list(m.all_jobs)]
+                active = sum(j.status in (core.WORKING, core.MERGING) for j in jobs)
+                done = sum(j.status == core.DONE for j in jobs)
+                speed = sum((j.speed or 0) for j in jobs if j.status == core.WORKING)
+                text = (f"{active} downloading  -  {core.human_size(speed)}/s  -  {done}/{len(jobs)} done"
+                        if active else f"Preparing downloads...  -  {done}/{len(jobs)} done")
+                if text != last:
+                    android_background_service(text)
+                    last = text
+                time.sleep(2)
+        except Exception as e:
+            print("VDL: service keeper stopped:", e)
+            with self.lock:
+                self.thread = None
+        finally:
+            try:                                       # pyjnius: detach before the thread ends
+                from jnius import detach
+                detach()
+            except Exception:
+                pass
 
 
 def android_ask_notification_permission():
@@ -563,7 +633,10 @@ def android_copy_torrent(uri):
             cursor.close()
     pfd = resolver.openFileDescriptor(uri, "r")
     with os.fdopen(pfd.detachFd(), "rb") as fh:
-        data = fh.read(20 * 1024 * 1024)
+        data = fh.read(50 * 1024 * 1024 + 1)
+    if len(data) > 50 * 1024 * 1024:           # never pass on a silently cut-off file
+        print("VDL: .torrent file larger than 50 MB, ignored")
+        return None
     if not data.startswith(b"d"):              # torrent files are bencoded dictionaries
         return None
     safe = "".join(c for c in os.path.basename(name) if c not in '\\/:*?"<>|') or "download"
@@ -669,7 +742,7 @@ class Root(BoxLayout):
         self.cards = {}                # id(job) -> JobCard
         self._card_count = 0
         self._cancel_time = None
-        self._service_text, self._service_time = "", 0
+        self.service = ServiceKeeper(self)
         self.folder = self.default_folder()
         self.summary = self.IDLE_TEXT
         self._loading = False
@@ -700,9 +773,17 @@ class Root(BoxLayout):
 
     # ----- updates / about
     def _check_update(self):             # background thread
-        info = core.check_for_update(abi=android_abi() if core.IS_ANDROID else None)
-        if info:
-            self._show_update(info)
+        try:
+            info = core.check_for_update(abi=android_abi() if core.IS_ANDROID else None)
+            if info:
+                self._show_update(info)
+        finally:
+            if core.IS_ANDROID:                # pyjnius: detach before the thread ends
+                try:
+                    from jnius import detach
+                    detach()
+                except Exception:
+                    pass
 
     @mainthread
     def _show_update(self, info):
@@ -733,10 +814,16 @@ class Root(BoxLayout):
         if not urls:
             self.summary = "[color=#F59E0B]That doesn't look like a link (http://, https:// or magnet:)[/color]"
             return False
-        if not (self.manager and self.manager.add(urls)):
-            self._start_batch(urls)
-        n = len(urls)
-        self.summary = f"Added {n} link{'s' if n != 1 else ''}"
+        new = [u for u in urls if not core.is_downloading(u)]
+        if not new:
+            self.summary = "[color=#F59E0B]Already downloading - see the list below[/color]"
+            return True
+        if not (self.manager and self.manager.add(new)):
+            self._start_batch(new)
+        self.service.ensure_running()          # keep downloading when VDL is in the background
+        n, skipped = len(new), len(urls) - len(new)
+        self.summary = f"Added {n} link{'s' if n != 1 else ''}" + (
+            f" ({skipped} already downloading)" if skipped else "")
         return True
 
     def _start_batch(self, urls):
@@ -760,8 +847,8 @@ class Root(BoxLayout):
             card.manager.cancel_job(job)
             card.status, card.action = "Cancelling...", ""
         elif job.status in (core.FAILED, core.CANCELLED):
-            self._remove_card(card)
-            self.add_links([job.url])               # Retry: download it again
+            if self.add_links([job.url]):           # Retry: download it again
+                self._remove_card(card)
         else:
             self._remove_card(card)                 # Remove a finished one from the list
 
@@ -775,11 +862,12 @@ class Root(BoxLayout):
         from kivy.uix.label import Label
         from kivy.uix.popup import Popup
         from kivy.uix.scrollview import ScrollView
-        lines = [f"[b]{job.title}[/b]", "", f"Status: {job.status_text()}", f"Link: {job.url}"]
+        from kivy.utils import escape_markup as esc      # titles/errors may contain [ ] &
+        lines = [f"[b]{esc(job.title)}[/b]", "", f"Status: {esc(job.status_text())}", f"Link: {esc(job.url)}"]
         if job.error:
-            lines += ["", "[b]Error[/b]", job.error]
+            lines += ["", "[b]Error[/b]", esc(job.error)]
         if job.filepath:
-            lines += ["", f"Saved to: {job.filepath}"]
+            lines += ["", f"Saved to: {esc(job.filepath)}"]
         label = Label(text="\n".join(lines), markup=True, font_size="13sp", halign="left",
                       valign="top", size_hint_y=None, color=hexc("#E5E7EB"))
         label.bind(width=lambda w, v: setattr(w, "text_size", (v, None)),
@@ -809,7 +897,23 @@ class Root(BoxLayout):
         return manager._finished or (manager.cancelled and self._cancel_time
                                      and time.time() - self._cancel_time > 8)
 
+    def force_redraw(self):
+        """
+        Repaint everything. After VDL was in the background Android hands back
+        a new drawing surface, but Kivy only draws when something changes, so
+        the screen stayed black/frozen until the user touched a button.
+        A tiny opacity change (invisible) makes Kivy redraw the whole screen.
+        """
+        self.opacity = 0.99
+        Clock.schedule_once(lambda dt: setattr(self, "opacity", 1), 0.05)
+
     def _refresh(self, dt):
+        # The clock stops while VDL is in the background: a long gap between
+        # ticks means we just came back, so repaint the screen.
+        now = time.time()
+        if now - getattr(self, "_last_tick", now) > 1.5:
+            self.force_redraw()
+        self._last_tick = now
         jobs = []
         for manager in self.managers:
             for job in list(manager.all_jobs):
@@ -836,12 +940,7 @@ class Root(BoxLayout):
         speed = sum((j.speed or 0) for j in jobs if j.status == core.WORKING)
 
         if running != self.running:
-            self.running = running
-            if core.IS_ANDROID:
-                android_keep_screen_on(running)
-                if not running:
-                    android_background_service(None)
-                    self._service_text = ""
+            self.running = running             # (the notification is handled by ServiceKeeper)
         if running:
             parts = [f"{active} downloading"]
             if waiting:
@@ -849,11 +948,6 @@ class Root(BoxLayout):
             parts.append(f"[b]{core.human_size(speed)}/s[/b]")
             parts.append(f"{done}/{len(jobs)} done")
             self.summary = "  -  ".join(parts)
-            if core.IS_ANDROID:            # progress in the notification, every ~2 s
-                text = f"{active} downloading  -  {core.human_size(speed)}/s  -  {done}/{len(jobs)} done"
-                if text != self._service_text and time.time() - self._service_time > 2:
-                    android_background_service(text)
-                    self._service_text, self._service_time = text, time.time()
         elif jobs and not self.summary.startswith(("Added", "[color=#F59E0B]")):
             self.summary = (f"[b]Finished:[/b] [color=#22C55E]{done} downloaded[/color]"
                             + (f"  [color=#EF4444]{failed} failed[/color]" if failed else ""))
@@ -905,9 +999,15 @@ class VDLApp(App):
             request_permissions([Permission.WRITE_EXTERNAL_STORAGE, Permission.READ_EXTERNAL_STORAGE],
                                 lambda *a: self._refresh_folder())
         activity.bind(on_new_intent=self._on_new_intent)
+        android_preload_classes()             # before any background thread needs them
+        # Start the download engine for torrents / 16-connection files now, while idle
+        core.prestart_aria2(self.root_widget.default_folder(),
+                            os.path.join(self.user_data_dir, "aria2"))
         android_ask_notification_permission()
         start_intent = autoclass("org.kivy.android.PythonActivity").mActivity.getIntent()
-        Clock.schedule_once(lambda dt: self._on_new_intent(start_intent), 0.5)
+        FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY = 0x00100000
+        if start_intent is not None and not (start_intent.getFlags() & FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY):
+            Clock.schedule_once(lambda dt: self._on_new_intent(start_intent), 0.5)
 
     def on_pause(self):
         # Keep running in the background (downloads continue; see VdlDownloadService)
@@ -920,14 +1020,11 @@ class VDLApp(App):
         def redraw(dt):
             try:
                 Window.update_viewport()
-                Window.canvas.ask_update()
                 if self.root_widget:
-                    self.root_widget.canvas.ask_update()
-                    for child in self.root_widget.walk():
-                        child.canvas.ask_update()
+                    self.root_widget.force_redraw()
             except Exception:
                 pass
-        for delay in (0, 0.3, 1.0, 2.5):
+        for delay in (0.1, 1.0):
             Clock.schedule_once(redraw, delay)
 
     @mainthread

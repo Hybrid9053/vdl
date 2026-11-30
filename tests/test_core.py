@@ -309,6 +309,138 @@ class AudioTimestamps(unittest.TestCase):
         self.assertEqual(out[-1], 377232457)                     # back in sync afterwards
 
 
+class Duplicates(unittest.TestCase):
+    def test_same_link_twice_is_downloaded_once(self):
+        import tempfile, threading, time as _t
+        with tempfile.TemporaryDirectory() as d:
+            m = core.DownloadManager(d, archive=False, jobs=2)
+
+            def slow(job):
+                job.status = core.WORKING
+                _t.sleep(0.3)
+                job.status = core.DONE
+            m._process = slow
+            th = threading.Thread(target=m.run, args=(["https://a/same", "https://a/same", "https://a/other"],))
+            th.start()
+            _t.sleep(0.05)
+            m.add(["https://a/same"])                    # e.g. shared again while running
+            th.join(10)
+            self.assertEqual([j.url for j in m.all_jobs], ["https://a/same", "https://a/other"])
+
+    def test_link_can_be_downloaded_again_after_it_finished(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for _ in range(2):
+                m = core.DownloadManager(d, archive=False)
+                m._process = lambda job: setattr(job, "status", core.DONE)
+                self.assertEqual(len(m.run(["https://a/again"])), 1)
+
+    def test_duplicate_status_text(self):
+        job = core.Job(1, "https://a/x")
+        job.status, job.note = core.SKIPPED, "Already downloading in another card"
+        self.assertEqual(job.status_text(), "Already downloading in another card")
+
+
+class Playlists(unittest.TestCase):
+    def test_playlist_hint(self):
+        yes = ["https://www.youtube.com/playlist?list=PL123", "https://www.youtube.com/watch?v=a&list=PL1",
+               "https://www.youtube.com/@channel", "https://www.youtube.com/@channel/videos",
+               "https://soundcloud.com/u/sets/x"]
+        no = ["https://www.tiktok.com/@user/video/7300000000", "https://www.instagram.com/@user/reel/1",
+              "https://youtu.be/abc", "https://www.youtube.com/watch?v=abc"]
+        for u in yes:
+            self.assertTrue(core.PLAYLIST_HINT_RE.search(u), u)
+        for u in no:
+            self.assertFalse(core.PLAYLIST_HINT_RE.search(u), u)
+
+    def test_playlists_off_does_not_expand(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            m = core.DownloadManager(d, archive=False, playlist=False)
+            m._expand_playlist = lambda url: self.fail("must not expand when Playlists is OFF")
+            m._process = lambda job: setattr(job, "status", core.DONE)
+            self.assertEqual(len(m.run(["https://www.youtube.com/playlist?list=PL1"])), 1)
+
+
+class CancelDoesNotRace(unittest.TestCase):
+    def test_cancel_job_only_sets_the_flag(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            m = core.DownloadManager(d, archive=False)
+            job = core.Job(1, "https://a/1")
+            job.status = core.WORKING
+            m.cancel_job(job)
+            self.assertTrue(job.stop_requested)
+            self.assertEqual(job.status, core.WORKING)     # the worker changes it, not the UI
+
+
+class Storage(unittest.TestCase):
+    def test_failed_merge_leaves_no_partial_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            final = os.path.join(d, "Video.mp4")
+
+            def broken(v, a, out):
+                with open(out, "w") as fh:
+                    fh.write("half")
+                raise RuntimeError("muxer would have stopped already")
+            with self.assertRaises(RuntimeError):
+                core.merge_to_free_name("v", "a", final, mux=broken)
+            self.assertFalse(os.path.exists(final))
+
+    def test_not_enough_space(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(RuntimeError) as ctx:
+                core.check_free_space(d, 10 ** 15)               # 1 PB
+            self.assertIn("not enough storage", str(ctx.exception))
+            core.check_free_space(d, 1)                           # small: fine
+
+    def test_prune_old_files(self):
+        import tempfile, time as _t
+        with tempfile.TemporaryDirectory() as d:
+            old, new = os.path.join(d, "old.part"), os.path.join(d, "new.part")
+            for p in (old, new):
+                open(p, "w").close()
+            os.utime(old, (_t.time() - 5 * 86400,) * 2)
+            self.assertEqual(core.prune_old_files(d, max_age_days=3), 1)
+            self.assertFalse(os.path.exists(old))
+            self.assertTrue(os.path.exists(new))
+
+
+class Aria2Security(unittest.TestCase):
+    def test_secret_file_is_private(self):
+        import stat, tempfile, vdl_torrent
+        with tempfile.TemporaryDirectory() as d:
+            a = vdl_torrent.Aria2("aria2c", d, d)
+            path = a._write_conf()
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            self.assertIn(a.secret, open(path).read())
+
+
+class Aria2Launch(unittest.TestCase):
+    def test_hanging_launch_gives_up(self):
+        import time as _t, vdl_torrent
+        from unittest import mock
+
+        def hang(*a, **k):
+            _t.sleep(5)
+        with mock.patch("subprocess.Popen", side_effect=hang):
+            t0 = _t.time()
+            with self.assertRaises(RuntimeError) as ctx:
+                vdl_torrent._popen_with_timeout(["aria2c"], {}, None, 0.3)
+            self.assertLess(_t.time() - t0, 2)
+            self.assertIn("did not start in time", str(ctx.exception))
+
+    def test_launch_error_is_reported(self):
+        import vdl_torrent
+        from unittest import mock
+        with mock.patch("subprocess.Popen", side_effect=OSError("no such file")):
+            with self.assertRaises(RuntimeError) as ctx:
+                vdl_torrent._popen_with_timeout(["aria2c"], {}, None, 2)
+            self.assertIn("no such file", str(ctx.exception))
+
+
 class JobStatus(unittest.TestCase):
     def test_status_texts(self):
         job = core.Job(1, "https://x")
