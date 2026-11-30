@@ -273,6 +273,29 @@ class AddWhileRunning(unittest.TestCase):
             self.assertEqual(m.run([]), [])
 
 
+class CancelOneJob(unittest.TestCase):
+    def test_cancelling_one_job_leaves_the_others_running(self):
+        import tempfile, threading, time as _t
+        with tempfile.TemporaryDirectory() as d:
+            m = core.DownloadManager(d, archive=False, jobs=1)
+
+            def slow(job):                      # simulates a download honouring cancel
+                job.status = core.WORKING
+                for _ in range(20):
+                    if m._stopped(job):
+                        job.status = core.CANCELLED
+                        return
+                    _t.sleep(0.02)
+                job.status = core.DONE
+            m._process = slow
+            th = threading.Thread(target=m.run, args=(["https://a/1", "https://a/2", "https://a/3"],))
+            th.start()
+            _t.sleep(0.05)
+            m.cancel_job(m.all_jobs[1])        # still queued
+            th.join(10)
+            self.assertEqual([j.status for j in m.all_jobs], [core.DONE, core.CANCELLED, core.DONE])
+
+
 class JobStatus(unittest.TestCase):
     def test_status_texts(self):
         job = core.Job(1, "https://x")

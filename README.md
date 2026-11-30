@@ -23,7 +23,7 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
 
 ## Features
 
-- **Batch downloads**: paste as many links as you want (any messy text works, links are picked out automatically), and **add more while downloading** with **ADD NEW LINKS**
+- **Download manager**: paste a link and tap **ADD** - it starts right away, even while others are downloading. Every download has its own **Cancel / Retry / Remove** button (plus **Cancel all** and **Clear finished**). Pasting several links at once also works
 - **Fast, like IDM**:
   - several videos download **at the same time**
   - files from most sites download over **16 parallel connections** (aria2), on Android and desktop, with live speed and ETA
@@ -56,7 +56,7 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
    The per-phone APKs are about **22–26 MB** to download and use about **95 MB** after installing.
 
 2. Open it on your phone. If Android asks, allow **Install unknown apps** for your browser or file manager.
-3. Open **VDL**, paste links (or share them from another app) and tap **DOWNLOAD ALL**.
+3. Open **VDL**, paste a link and tap **ADD** (or share a link to VDL from another app). Add more links any time.
 
 > Downloads **keep running in the background**: switch to other apps or lock the screen and watch the progress in VDL's notification. On Android 13+ allow notifications when asked so you can see it.
 

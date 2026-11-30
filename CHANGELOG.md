@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.4.0
+- **New download-manager layout**: a link field with an **ADD** button - every
+  link starts right away, even while others are downloading
+- Each download is its own card with its own **Cancel / Retry / Remove** button,
+  plus **Cancel all** and **Clear finished**
+- Shared links, tapped magnet links and opened .torrent files are added as new
+  downloads automatically
+
 ## 2.3.0
 - **Downloads continue in the background**: switch to WhatsApp, lock the
   screen... VDL keeps downloading, with a progress notification

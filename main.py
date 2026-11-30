@@ -82,11 +82,11 @@ KV = """
             radius: [dp(10)]
 
 <JobCard>:
-    orientation: 'vertical'
+    orientation: 'horizontal'
     size_hint_y: None
     height: dp(78)
-    padding: dp(12), dp(8)
-    spacing: dp(4)
+    padding: dp(12), dp(8), dp(8), dp(8)
+    spacing: dp(8)
     canvas.before:
         Color:
             rgba: hexc('#1A1D24')
@@ -94,42 +94,56 @@ KV = """
             pos: self.pos
             size: self.size
             radius: [dp(12)]
-    Label:
-        text: root.title
-        bold: True
-        font_size: '14sp'
-        color: hexc('#F3F4F6')
-        text_size: self.width, None
-        shorten: True
-        shorten_from: 'right'
-        halign: 'left'
-        size_hint_y: None
-        height: dp(22)
-    Widget:
-        size_hint_y: None
-        height: dp(6)
-        canvas:
-            Color:
-                rgba: hexc('#2D313B')
-            RoundedRectangle:
-                pos: self.pos
-                size: self.size
-                radius: [dp(3)]
-            Color:
-                rgba: root.color
-            RoundedRectangle:
-                pos: self.pos
-                size: self.width * root.progress, self.height
-                radius: [dp(3)]
-    Label:
-        text: root.status
+    BoxLayout:
+        orientation: 'vertical'
+        spacing: dp(4)
+        Label:
+            text: root.title
+            bold: True
+            font_size: '14sp'
+            color: hexc('#F3F4F6')
+            text_size: self.width, None
+            shorten: True
+            shorten_from: 'right'
+            halign: 'left'
+            size_hint_y: None
+            height: dp(22)
+        Widget:
+            size_hint_y: None
+            height: dp(6)
+            canvas:
+                Color:
+                    rgba: hexc('#2D313B')
+                RoundedRectangle:
+                    pos: self.pos
+                    size: self.size
+                    radius: [dp(3)]
+                Color:
+                    rgba: root.color
+                RoundedRectangle:
+                    pos: self.pos
+                    size: self.width * root.progress, self.height
+                    radius: [dp(3)]
+        Label:
+            text: root.status
+            font_size: '12sp'
+            color: root.color if root.color[0] > 0.8 else hexc('#9CA3AF')
+            text_size: self.width, None
+            shorten: True
+            halign: 'left'
+            size_hint_y: None
+            height: dp(20)
+    # Per-download button: Cancel (waiting/downloading), Retry (failed/cancelled), Remove (finished)
+    FlatButton:
+        text: root.action
+        bg: root.action_bg
         font_size: '12sp'
-        color: root.color if root.color[0] > 0.8 else hexc('#9CA3AF')
-        text_size: self.width, None
-        shorten: True
-        halign: 'left'
-        size_hint_y: None
-        height: dp(20)
+        size_hint: None, None
+        size: dp(74), dp(38)
+        pos_hint: {'center_y': 0.5}
+        opacity: 1 if root.action else 0
+        disabled: not root.action
+        on_release: root.do_action()
 
 <AboutView>:
     size_hint: 0.92, None
@@ -265,20 +279,33 @@ KV = """
         disabled: not root.update_text
         on_release: root.open_update()
 
-    TextInput:
-        id: links
-        hint_text: 'Paste video links here - one per line, as many as you want.\\n(YouTube, TikTok, Instagram, Facebook, X, Vimeo, 1000+ sites, and magnet / torrent links)'
+    # Link input: paste one link (or several) and tap ADD - it starts right away,
+    # even while other downloads are running.
+    BoxLayout:
         size_hint_y: None
-        height: dp(130)
-        font_size: '14sp'
-        padding: dp(10), dp(10)
-        background_normal: ''
-        background_active: ''
-        background_color: hexc('#1A1D24')
-        foreground_color: hexc('#F3F4F6')
-        hint_text_color: hexc('#6B7280')
-        cursor_color: hexc('#7C5CFF')
-        on_text: root.update_count()
+        height: dp(50)
+        spacing: dp(8)
+        TextInput:
+            id: link_input
+            hint_text: 'Paste a link (video, magnet or .torrent)'
+            multiline: False
+            write_tab: False
+            font_size: '14sp'
+            padding: dp(10), dp(15)
+            background_normal: ''
+            background_active: ''
+            background_color: hexc('#1A1D24')
+            foreground_color: hexc('#F3F4F6')
+            hint_text_color: hexc('#6B7280')
+            cursor_color: hexc('#7C5CFF')
+            on_text_validate: root.add_from_input()
+        FlatButton:
+            text: 'ADD'
+            bg: hexc('#7C5CFF')
+            font_size: '17sp'
+            size_hint_x: None
+            width: dp(84)
+            on_release: root.add_from_input()
 
     BoxLayout:
         size_hint_y: None
@@ -288,8 +315,9 @@ KV = """
             text: 'Paste'
             on_release: root.paste()
         FlatButton:
-            text: 'Clear'
-            on_release: root.clear_links()
+            text: 'Clear finished'
+            font_size: '13sp'
+            on_release: root.clear_finished()
         FlatButton:
             text: 'Turbo: ON' if root.turbo else 'Turbo: OFF'
             bg: hexc('#9A3412') if root.turbo else hexc('#262A33')
@@ -318,38 +346,27 @@ KV = """
             on_release: root.playlist = not root.playlist; root.save_settings()
 
     BoxLayout:
-        id: action_row
         size_hint_y: None
-        height: dp(54)
+        height: dp(34)
         spacing: dp(8)
+        Label:
+            text: root.summary
+            markup: True
+            color: hexc('#D1D5DB')
+            font_size: '13sp'
+            text_size: self.size
+            halign: 'left'
+            valign: 'middle'
+            shorten: True
         FlatButton:
-            # Shown only while downloading (added/removed in Root.on_running):
-            # starts links pasted / shared / tapped since the batch began
-            id: add_btn
-            text: ('ADD NEW LINKS (%d)' % root.new_links) if root.new_links else 'ADD NEW LINKS'
-            bg: hexc('#7C5CFF') if root.new_links else hexc('#3A3F4B')
-            font_size: '15sp'
-            size_hint_x: 0.62
-            disabled: not root.new_links
-            on_release: root.add_new_links()
-        FlatButton:
-            text: 'CANCEL' if root.running else 'DOWNLOAD ALL'
-            bg: hexc('#DC2626') if root.running else hexc('#7C5CFF')
-            font_size: '15sp' if root.running else '18sp'
-            size_hint_x: 0.38
-            on_release: root.toggle_download()
-
-    Label:
-        text: root.summary
-        markup: True
-        color: hexc('#D1D5DB')
-        font_size: '13sp'
-        size_hint_y: None
-        height: dp(22)
-        text_size: self.size
-        halign: 'left'
-        valign: 'middle'
-        shorten: True
+            text: 'Cancel all'
+            bg: hexc('#7F1D1D')
+            font_size: '12sp'
+            size_hint_x: None
+            width: dp(92) if root.running else 0
+            opacity: 1 if root.running else 0
+            disabled: not root.running
+            on_release: root.cancel_all()
 
     ScrollView:
         do_scroll_x: False
@@ -598,23 +615,35 @@ class JobCard(BoxLayout):
     status = StringProperty("")
     progress = NumericProperty(0)
     color = ListProperty(hexc("#6B7280"))
+    action = StringProperty("")                  # "Cancel" / "Retry" / "Remove"
+    action_bg = ListProperty(hexc("#262A33"))
+
+    def __init__(self, root, job, manager, number, **kw):
+        super().__init__(**kw)
+        self.root_widget, self.job, self.manager, self.number = root, job, manager, number
+
+    def do_action(self):          # (not "on_action": Kivy reserves on_<property> names)
+        self.root_widget.card_action(self)
+
+
+ACTIVE = (core.QUEUED, core.WORKING, core.MERGING)
 
 
 class Root(BoxLayout):
     author = StringProperty(core.AUTHOR)
     update_text = StringProperty("")
-    count_text = StringProperty("No links yet")
     summary = StringProperty("")
     folder = StringProperty("")
     running = BooleanProperty(False)
     playlist = BooleanProperty(False)
     turbo = BooleanProperty(True)
-    new_links = NumericProperty(0)          # links in the box not yet sent to the running batch
     can_open_folder = BooleanProperty(not core.IS_ANDROID)
     quality_values = ListProperty(list(QUALITY_LABELS))
     parallel_values = ListProperty(list(PARALLEL_LABELS))
     quality_label = StringProperty("Best available")
     parallel_label = StringProperty("3 at a time")
+
+    IDLE_TEXT = "Paste a link and tap ADD - add more any time"
 
     def __init__(self, store, **kw):
         self.store = store
@@ -627,19 +656,17 @@ class Root(BoxLayout):
             # v2.2.0 turns Turbo on by default (stored under a new key)
             self.turbo = s.get("turbo_v2", True)
         super().__init__(**kw)
-        self._add_btn = self.ids.add_btn
-        self.on_running(self, self.running)
-        self.manager = None
+        self.manager = None            # the batch new links are added to
+        self.managers = []             # every batch that still has cards on screen
+        self.cards = {}                # id(job) -> JobCard
+        self._card_count = 0
+        self._cancel_time = None
         self._service_text, self._service_time = "", 0
-        self._submitted = set()
-        self._pending_links = None
-        self.cards = {}
-        self._finished = False
-        self._refresh_event = None
         self.folder = self.default_folder()
-        self.summary = "Ready - paste links, then tap DOWNLOAD ALL"
+        self.summary = self.IDLE_TEXT
         self._loading = False
         self._update = None
+        Clock.schedule_interval(self._refresh, 0.4)
         threading.Thread(target=self._check_update, daemon=True).start()
 
     # ----- settings / folders
@@ -663,7 +690,7 @@ class Root(BoxLayout):
         else:
             subprocess.Popen(["xdg-open", self.folder])
 
-    # ----- updates
+    # ----- updates / about
     def _check_update(self):             # background thread
         info = core.check_for_update(abi=android_abi() if core.IS_ANDROID else None)
         if info:
@@ -681,146 +708,150 @@ class Root(BoxLayout):
     def show_about(self):
         AboutView().open()
 
-    # ----- links box
-    def urls(self):
-        return core.extract_urls(self.ids.links.text)
-
-    def update_count(self):
-        if self.running:
-            self.new_links = len([u for u in self.urls() if u not in self._submitted])
-        n = len(self.urls())
-        self.count_text = "No links yet" if not n else f"{n} link{'s' if n != 1 else ''} ready"
-        if not self.running:
-            self.summary = (f"{self.count_text} - tap DOWNLOAD ALL" if n
-                            else "Ready - paste links, then tap DOWNLOAD ALL")
-
-    def add_text(self, text):
-        box = self.ids.links
-        if box.text and not box.text.endswith("\n"):
-            box.text += "\n"
-        box.text += text.strip() + "\n"
-
+    # ----- adding links
     def paste(self):
-        self.add_text(Clipboard.paste() or "")
+        box = self.ids.link_input
+        box.text = (box.text + " " + (Clipboard.paste() or "")).strip()
+        box.focus = True
 
-    def clear_links(self):
-        if not self.running:
-            self.ids.links.text = ""
-            self.ids.job_list.clear_widgets()
-            self.cards.clear()
-            self.summary = ""
+    def add_from_input(self):
+        box = self.ids.link_input
+        if self.add_links(box.text):
+            box.text = ""
 
-    # ----- downloading
-    def toggle_download(self, only=None):
-        """Start (or cancel) downloads. `only`: download just these links."""
-        if self.running:
-            if self.manager:
-                self.manager.cancel()
-            self._cancel_time = time.time()
-            self.summary = "Cancelling..."
-            return
-        self._cancel_time = None
-        urls = core.extract_urls(" ".join(only)) if only else self.urls()
-        self._submitted = set(urls)
-        self.new_links = 0
+    def add_links(self, text):
+        """Start the links in `text` right away (joining running downloads)."""
+        urls = core.extract_urls(text if isinstance(text, str) else " ".join(text))
         if not urls:
-            self.summary = "[color=#F59E0B]Paste at least one video link first.[/color]"
-            return
-        self.ids.job_list.clear_widgets()
-        self.cards.clear()
+            self.summary = "[color=#F59E0B]That doesn't look like a link (http://, https:// or magnet:)[/color]"
+            return False
+        if not (self.manager and self.manager.add(urls)):
+            self._start_batch(urls)
+        n = len(urls)
+        self.summary = f"Added {n} link{'s' if n != 1 else ''}"
+        return True
+
+    def _start_batch(self, urls):
         self.folder = self.default_folder()
         quality = QUALITY_LABELS.get(self.ids.quality.text, "best")
         jobs = PARALLEL_LABELS.get(self.ids.parallel.text, 3)
         fix_std_streams()
-        self.manager = core.DownloadManager(
+        manager = core.DownloadManager(
             self.folder, quality=quality, jobs=jobs, playlist=self.playlist, turbo=self.turbo,
             state_dir=os.path.join(App.get_running_app().user_data_dir, "aria2"),
-            on_finish=self._on_finish, on_log=lambda m: None)
-        self._finished = False
-        self.running = True
-        if core.IS_ANDROID:
-            android_keep_screen_on(True)
-            android_background_service(f"Downloading {len(urls)} link{'s' if len(urls) != 1 else ''}...")
-            self._service_text, self._service_time = "", 0
-        self.manager.start(urls)
-        self._refresh_event = Clock.schedule_interval(self._refresh, 0.4)
+            on_log=lambda m: None)
+        self.manager = manager
+        self.managers.append(manager)
+        self._cancel_time = None
+        manager.start(urls)
 
-    def on_running(self, _widget, running):
-        """Show 'ADD NEW LINKS' next to 'CANCEL' only while downloading."""
-        row, add = self.ids.action_row, self._add_btn
-        if running and add.parent is None:
-            row.add_widget(add, index=len(row.children))     # leftmost
-        elif not running and add.parent is not None:
-            row.remove_widget(add)
+    # ----- per-download buttons
+    def card_action(self, card):
+        job = card.job
+        if job.status in ACTIVE:
+            card.manager.cancel_job(job)
+            card.status, card.action = "Cancelling...", ""
+        elif job.status in (core.FAILED, core.CANCELLED):
+            self._remove_card(card)
+            self.add_links([job.url])               # Retry: download it again
+        else:
+            self._remove_card(card)                 # Remove a finished one from the list
 
-    def add_new_links(self, only=None):
-        """Send links added since the batch started to the running downloads."""
-        links = core.extract_urls(" ".join(only)) if only else self.urls()
-        new = [u for u in links if u not in self._submitted]
-        if not new:
-            return
-        if self.running and self.manager and self.manager.add(new):
-            self._submitted.update(new)
-            self.new_links = 0
-            self.summary = f"Added {len(new)} link{'s' if len(new) != 1 else ''} to the downloads"
-        elif not self.running:
-            self.toggle_download(only=new)
-        else:                    # the batch was just finishing: start the new links next
-            self._pending_links = new
-            self.summary = "Starting the new links as soon as the current downloads finish..."
+    def _remove_card(self, card):
+        self.ids.job_list.remove_widget(card)
+        self.cards.pop(id(card.job), None)
+        card.job.hidden = True
 
-    def _on_finish(self, jobs):          # worker thread
-        self._finished = True
+    def clear_finished(self):
+        for card in list(self.cards.values()):
+            if card.job.status not in ACTIVE:
+                self._remove_card(card)
+        if not self.cards:
+            self.summary = self.IDLE_TEXT
+
+    def cancel_all(self):
+        for manager in self.managers:
+            manager.cancel()
+        self._cancel_time = time.time()
+        self.summary = "Cancelling..."
+
+    # ----- screen refresh
+    def _batch_over(self, manager):
+        # A job stuck on a network request may not notice Cancel at once:
+        # treat cancelled batches as over after a few seconds (they won't start).
+        return manager._finished or (manager.cancelled and self._cancel_time
+                                     and time.time() - self._cancel_time > 8)
 
     def _refresh(self, dt):
-        if not self.manager:
-            return
-        jobs = list(self.manager.all_jobs)
-        for job in jobs:
-            card = self.cards.get(job.idx)
-            if card is None:
-                card = self.cards[job.idx] = JobCard()
-                self.ids.job_list.add_widget(card)
-            card.title = f"{job.idx}. {job.title}"
-            card.status = job.status_text()
-            card.color = hexc(COLORS.get(job.status, "#6B7280"))
-            if self.manager.cancelled and job.status in (core.QUEUED, core.WORKING):
-                card.status = "Cancelled" if self._finished else "Cancelling..."
-                card.color = hexc(COLORS[core.CANCELLED])
-            if job.status in (core.DONE, core.SKIPPED):
-                card.progress = 1
-            elif job.status == core.WORKING:
-                card.progress = job.percent / 100.0
+        jobs = []
+        for manager in self.managers:
+            for job in list(manager.all_jobs):
+                if getattr(job, "hidden", False):
+                    continue
+                jobs.append(job)
+                card = self.cards.get(id(job))
+                if card is None:
+                    self._card_count += 1
+                    card = self.cards[id(job)] = JobCard(self, job, manager, self._card_count)
+                    self.ids.job_list.add_widget(card)
+                self._update_card(card, job, manager)
+        # Forget batches that are over and have no cards left on screen
+        self.managers = [m for m in self.managers if not self._batch_over(m)
+                         or any(id(j) in self.cards for j in m.all_jobs)]
+        if self.manager is not None and self._batch_over(self.manager):
+            self.manager = None
+
+        running = any(not self._batch_over(m) for m in self.managers)
         done = sum(j.status == core.DONE for j in jobs)
         failed = sum(j.status == core.FAILED for j in jobs)
-        skipped = sum(j.status == core.SKIPPED for j in jobs)
         active = sum(j.status in (core.WORKING, core.MERGING) for j in jobs)
+        waiting = sum(j.status == core.QUEUED for j in jobs)
         speed = sum((j.speed or 0) for j in jobs if j.status == core.WORKING)
-        # A job stuck on a network request may not notice Cancel right away:
-        # unlock the screen after a few seconds anyway (it won't start downloading).
-        if (self.manager.cancelled and getattr(self, "_cancel_time", None)
-                and time.time() - self._cancel_time > 8):
-            self._finished = True
-        if self._finished:
-            self._refresh_event.cancel()
-            self.running = False
-            self.new_links = 0
-            pending, self._pending_links = getattr(self, "_pending_links", None), None
-            if pending:
-                Clock.schedule_once(lambda dt: self.toggle_download(only=pending), 0.5)
+
+        if running != self.running:
+            self.running = running
             if core.IS_ANDROID:
-                android_keep_screen_on(False)
-                android_background_service(None)
-            self.summary = (f"[b]Finished:[/b] [color=#22C55E]{done} downloaded[/color]  "
-                            f"[color=#9CA3AF]{skipped} skipped[/color]  [color=#EF4444]{failed} failed[/color]")
-        else:
-            self.summary = (f"{done}/{len(jobs)} done  -  {active} downloading  -  "
-                            f"[b]{core.human_size(speed)}/s[/b]")
+                android_keep_screen_on(running)
+                if not running:
+                    android_background_service(None)
+                    self._service_text = ""
+        if running:
+            parts = [f"{active} downloading"]
+            if waiting:
+                parts.append(f"{waiting} waiting")
+            parts.append(f"[b]{core.human_size(speed)}/s[/b]")
+            parts.append(f"{done}/{len(jobs)} done")
+            self.summary = "  -  ".join(parts)
             if core.IS_ANDROID:            # progress in the notification, every ~2 s
                 text = f"{active} downloading  -  {core.human_size(speed)}/s  -  {done}/{len(jobs)} done"
                 if text != self._service_text and time.time() - self._service_time > 2:
                     android_background_service(text)
                     self._service_text, self._service_time = text, time.time()
+        elif jobs and not self.summary.startswith(("Added", "[color=#F59E0B]")):
+            self.summary = (f"[b]Finished:[/b] [color=#22C55E]{done} downloaded[/color]"
+                            + (f"  [color=#EF4444]{failed} failed[/color]" if failed else ""))
+        elif not jobs and not self.summary.startswith("[color=#F59E0B]"):
+            self.summary = self.IDLE_TEXT
+
+    def _update_card(self, card, job, manager):
+        card.title = f"{card.number}. {job.title}"
+        card.status = job.status_text()
+        card.color = hexc(COLORS.get(job.status, "#6B7280"))
+        over = self._batch_over(manager)
+        if job.status in ACTIVE and (job.stop_requested or manager.cancelled):
+            card.status = "Cancelled" if over else "Cancelling..."
+            card.color = hexc(COLORS[core.CANCELLED])
+            card.action = ""
+        elif job.status in ACTIVE:
+            card.action, card.action_bg = "Cancel", hexc("#7F1D1D")
+        elif job.status in (core.FAILED, core.CANCELLED):
+            card.action, card.action_bg = "Retry", hexc("#3B2F75")
+        else:
+            card.action, card.action_bg = "Remove", hexc("#262A33")
+        if job.status in (core.DONE, core.SKIPPED):
+            card.progress = 1
+        elif job.status == core.WORKING:
+            card.progress = job.percent / 100.0
 
 
 class VDLApp(App):
@@ -878,16 +909,11 @@ class VDLApp(App):
 
     @mainthread
     def _on_new_intent(self, intent):
-        text, start_now = android_intent_links(intent)
-        if not text:
-            return
-        root = self.root_widget
-        root.add_text(text)
-        if start_now:
-            if root.running:
-                root.add_new_links(only=[text])      # joins the current downloads
-            else:
-                root.toggle_download(only=[text])
+        # Shared links, tapped magnet links and opened .torrent files all become
+        # new downloads right away (joining any that are already running).
+        text, _start_now = android_intent_links(intent)
+        if text:
+            self.root_widget.add_links(text)
 
 
 if __name__ == "__main__":

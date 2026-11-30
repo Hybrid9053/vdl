@@ -30,7 +30,7 @@ from yt_dlp.utils import DownloadCancelled, determine_ext, determine_protocol
 
 import vdl_torrent
 
-__version__ = "2.3.0"
+__version__ = "2.4.0"
 AUTHOR = "Ibrahim Abdalla Sharif"
 GITHUB_URL = "https://github.com/Hybrid9053"
 LINKEDIN_URL = "https://www.linkedin.com/in/ibrahimabdallasharif/"
@@ -218,6 +218,7 @@ class Job:
         self.idx = idx
         self.url = url
         self.title = url
+        self.stop_requested = False   # set by DownloadManager.cancel_job()
         self.status = QUEUED
         self.phase = ""          # "video" / "audio" when downloading in two parts
         self.note = "Getting video info..."
@@ -395,6 +396,16 @@ class DownloadManager:
             else:
                 self._add_job(url)
 
+    def cancel_job(self, job):
+        """Cancel one download (queued or running); the others continue."""
+        job.stop_requested = True
+        if job.status == QUEUED:
+            job.status = CANCELLED
+            self.on_update(job)
+
+    def _stopped(self, job):
+        return self._cancel.is_set() or job.stop_requested
+
     def cancel(self):
         self._cancel.set()
         self._log("Cancelling... (partial files are kept and resumed next time)")
@@ -446,7 +457,7 @@ class DownloadManager:
                             return
                     continue
                 try:
-                    if self._cancel.is_set():
+                    if self._stopped(job):
                         job.status = CANCELLED
                         self.on_update(job)
                         continue
@@ -501,7 +512,7 @@ class DownloadManager:
         return opts
 
     def _hook(self, job, d):
-        if self._cancel.is_set():
+        if self._stopped(job):
             raise DownloadCancelled("cancelled by user")
         if d.get("status") != "downloading":
             return
@@ -531,7 +542,7 @@ class DownloadManager:
                                                 ie_key=info.get("ie_key"))
                 if not info:
                     raise RuntimeError(job.error or "no video found at this link")
-            if self._cancel.is_set():
+            if self._stopped(job):
                 raise DownloadCancelled("cancelled by user")
             job.title = info.get("title") or job.url
             if info.get("_type") in ("playlist", "multi_video"):   # e.g. a site we didn't recognise
@@ -569,8 +580,9 @@ class DownloadManager:
         except Exception as e:
             if os.environ.get("VDL_DEBUG"):
                 traceback.print_exc()
-            if self._cancel.is_set():
+            if self._stopped(job):
                 job.status = CANCELLED
+                job.error = None
             else:
                 job.status = FAILED
                 job.error = job.error or str(e).replace("ERROR: ", "").strip() or type(e).__name__
@@ -740,7 +752,7 @@ class DownloadManager:
         """Follow an aria2 download until it finishes, updating the job's progress."""
         status = {}
         while True:
-            if self._cancel.is_set():
+            if self._stopped(job):
                 aria2.remove(gid)
                 raise DownloadCancelled("cancelled by user")
             status = aria2.status(gid)
