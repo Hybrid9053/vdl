@@ -23,7 +23,7 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
 
 ## Features
 
-- **Batch downloads**: paste as many links as you want (any messy text works, links are picked out automatically)
+- **Batch downloads**: paste as many links as you want (any messy text works, links are picked out automatically), and **add more while downloading** with **ADD NEW LINKS**
 - **Fast, like IDM**:
   - several videos download **at the same time**
   - files from most sites download over **16 parallel connections** (aria2), on Android and desktop, with live speed and ETA

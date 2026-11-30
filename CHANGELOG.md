@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.1
+- **Add links while downloading**: an **ADD NEW LINKS (n)** button appears next
+  to CANCEL; new links join the running downloads right away
+- Magnet links tapped / .torrent files opened during downloads are added
+  automatically instead of waiting
+
 ## 2.2.0
 - **IDM-style speed**: single-file downloads from non-YouTube sites (TikTok,
   Instagram, Facebook, direct links...) now use **16 parallel connections**

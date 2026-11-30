@@ -222,6 +222,45 @@ class Robustness(unittest.TestCase):
         self.assertEqual(len(finished), 1)
 
 
+class AddWhileRunning(unittest.TestCase):
+    def manager(self, d, delay):
+        import time as _t
+        m = core.DownloadManager(d, archive=False, jobs=2)
+
+        def slow(job):
+            job.status = core.WORKING
+            _t.sleep(delay)
+            job.status = core.DONE
+        m._process = slow
+        return m
+
+    def test_links_added_during_a_batch_are_downloaded(self):
+        import tempfile, threading, time as _t
+        with tempfile.TemporaryDirectory() as d:
+            m = self.manager(d, 0.4)
+            th = threading.Thread(target=m.run, args=(["https://a.example/1.mp4"],))
+            th.start()
+            _t.sleep(0.1)
+            self.assertTrue(m.add(["https://a.example/2.mp4", "https://a.example/3.mp4"]))
+            th.join(10)
+            self.assertFalse(th.is_alive())
+            self.assertEqual([j.status for j in m.all_jobs], [core.DONE] * 3)
+            self.assertEqual([j.idx for j in m.all_jobs], [1, 2, 3])
+
+    def test_add_after_the_batch_finished_is_refused(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            m = self.manager(d, 0)
+            m.run(["https://a.example/1.mp4"])
+            self.assertFalse(m.add(["https://a.example/2.mp4"]))
+
+    def test_empty_batch_finishes(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            m = self.manager(d, 0)
+            self.assertEqual(m.run([]), [])
+
+
 class JobStatus(unittest.TestCase):
     def test_status_texts(self):
         job = core.Job(1, "https://x")

@@ -29,7 +29,7 @@ from yt_dlp.utils import DownloadCancelled, determine_ext, determine_protocol
 
 import vdl_torrent
 
-__version__ = "2.2.0"
+__version__ = "2.2.1"
 AUTHOR = "Ibrahim Abdalla Sharif"
 GITHUB_URL = "https://github.com/Hybrid9053"
 LINKEDIN_URL = "https://www.linkedin.com/in/ibrahimabdallasharif/"
@@ -320,6 +320,9 @@ class DownloadManager:
         self._queue = queue.Queue()
         self._cancel = threading.Event()
         self._finished = False
+        self._closing = False      # set once the batch is over; add() then returns False
+        self._outstanding = 0      # jobs queued or running
+        self._feeding = 0          # add()/initial feeds still adding jobs
         self._lock = threading.Lock()
 
     # ----- public API
@@ -340,9 +343,44 @@ class DownloadManager:
 
     def _run(self, urls):
         os.makedirs(self.output_dir, exist_ok=True)
+        with self._lock:
+            self._feeding += 1                  # the initial links count as one feed
         workers = [threading.Thread(target=self._worker, daemon=True) for _ in range(self.jobs)]
         for w in workers:
             w.start()
+        try:
+            self._feed(urls)
+        finally:
+            with self._lock:
+                self._feeding -= 1
+        for w in workers:
+            w.join()
+        if self._aria2:
+            self._aria2.stop()
+        self._finished = True
+        self.on_finish(self.all_jobs)
+        return self.all_jobs
+
+    def add(self, urls):
+        """
+        Add more links to a batch that is still running (e.g. a link pasted or
+        a magnet tapped while downloading). Returns False if the batch already
+        finished; then start a new DownloadManager instead.
+        """
+        with self._lock:
+            if self._closing or self._cancel.is_set():
+                return False
+            self._feeding += 1
+        def feed():
+            try:
+                self._feed(urls)
+            finally:
+                with self._lock:
+                    self._feeding -= 1
+        threading.Thread(target=feed, daemon=True).start()
+        return True
+
+    def _feed(self, urls):
         for url in urls:
             if self._cancel.is_set():
                 break
@@ -351,15 +389,6 @@ class DownloadManager:
                     self._add_job(entry)
             else:
                 self._add_job(url)
-        for _ in workers:
-            self._queue.put(None)
-        for w in workers:
-            w.join()
-        if self._aria2:
-            self._aria2.stop()
-        self._finished = True
-        self.on_finish(self.all_jobs)
-        return self.all_jobs
 
     def cancel(self):
         self._cancel.set()
@@ -377,6 +406,7 @@ class DownloadManager:
         with self._lock:
             job = Job(len(self.all_jobs) + 1, url)
             self.all_jobs.append(job)
+            self._outstanding += 1
         self.on_update(job)
         self._queue.put(job)
 
@@ -401,14 +431,20 @@ class DownloadManager:
     def _worker(self):
         try:
             while True:
-                job = self._queue.get()
-                if job is None:
-                    return
-                if self._cancel.is_set():
-                    job.status = CANCELLED
-                    self.on_update(job)
+                try:
+                    job = self._queue.get(timeout=0.3)
+                except queue.Empty:
+                    # Finished when nothing is queued, running or still being added.
+                    with self._lock:
+                        if self._closing or (self._outstanding == 0 and self._feeding == 0):
+                            self._closing = True
+                            return
                     continue
                 try:
+                    if self._cancel.is_set():
+                        job.status = CANCELLED
+                        self.on_update(job)
+                        continue
                     self._process(job)
                 except BaseException as e:     # never leave a job stuck on screen
                     if job.status in (QUEUED, WORKING, MERGING):
@@ -417,6 +453,9 @@ class DownloadManager:
                         self.on_update(job)
                     if not isinstance(e, Exception):
                         raise
+                finally:
+                    with self._lock:
+                        self._outstanding -= 1
         finally:
             if IS_ANDROID:  # threads that used pyjnius must detach before exiting
                 try:

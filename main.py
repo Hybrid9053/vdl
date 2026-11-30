@@ -317,13 +317,27 @@ KV = """
             font_size: '13sp'
             on_release: root.playlist = not root.playlist; root.save_settings()
 
-    FlatButton:
-        text: 'CANCEL' if root.running else 'DOWNLOAD ALL'
-        bg: hexc('#DC2626') if root.running else hexc('#7C5CFF')
+    BoxLayout:
+        id: action_row
         size_hint_y: None
         height: dp(54)
-        font_size: '18sp'
-        on_release: root.toggle_download()
+        spacing: dp(8)
+        FlatButton:
+            # Shown only while downloading (added/removed in Root.on_running):
+            # starts links pasted / shared / tapped since the batch began
+            id: add_btn
+            text: ('ADD NEW LINKS (%d)' % root.new_links) if root.new_links else 'ADD NEW LINKS'
+            bg: hexc('#7C5CFF') if root.new_links else hexc('#3A3F4B')
+            font_size: '15sp'
+            size_hint_x: 0.62
+            disabled: not root.new_links
+            on_release: root.add_new_links()
+        FlatButton:
+            text: 'CANCEL' if root.running else 'DOWNLOAD ALL'
+            bg: hexc('#DC2626') if root.running else hexc('#7C5CFF')
+            font_size: '15sp' if root.running else '18sp'
+            size_hint_x: 0.38
+            on_release: root.toggle_download()
 
     Label:
         text: root.summary
@@ -567,6 +581,7 @@ class Root(BoxLayout):
     running = BooleanProperty(False)
     playlist = BooleanProperty(False)
     turbo = BooleanProperty(True)
+    new_links = NumericProperty(0)          # links in the box not yet sent to the running batch
     can_open_folder = BooleanProperty(not core.IS_ANDROID)
     quality_values = ListProperty(list(QUALITY_LABELS))
     parallel_values = ListProperty(list(PARALLEL_LABELS))
@@ -584,7 +599,11 @@ class Root(BoxLayout):
             # v2.2.0 turns Turbo on by default (stored under a new key)
             self.turbo = s.get("turbo_v2", True)
         super().__init__(**kw)
+        self._add_btn = self.ids.add_btn
+        self.on_running(self, self.running)
         self.manager = None
+        self._submitted = set()
+        self._pending_links = None
         self.cards = {}
         self._finished = False
         self._refresh_event = None
@@ -638,6 +657,8 @@ class Root(BoxLayout):
         return core.extract_urls(self.ids.links.text)
 
     def update_count(self):
+        if self.running:
+            self.new_links = len([u for u in self.urls() if u not in self._submitted])
         n = len(self.urls())
         self.count_text = "No links yet" if not n else f"{n} link{'s' if n != 1 else ''} ready"
         if not self.running:
@@ -671,6 +692,8 @@ class Root(BoxLayout):
             return
         self._cancel_time = None
         urls = core.extract_urls(" ".join(only)) if only else self.urls()
+        self._submitted = set(urls)
+        self.new_links = 0
         if not urls:
             self.summary = "[color=#F59E0B]Paste at least one video link first.[/color]"
             return
@@ -690,6 +713,30 @@ class Root(BoxLayout):
             android_keep_screen_on(True)
         self.manager.start(urls)
         self._refresh_event = Clock.schedule_interval(self._refresh, 0.4)
+
+    def on_running(self, _widget, running):
+        """Show 'ADD NEW LINKS' next to 'CANCEL' only while downloading."""
+        row, add = self.ids.action_row, self._add_btn
+        if running and add.parent is None:
+            row.add_widget(add, index=len(row.children))     # leftmost
+        elif not running and add.parent is not None:
+            row.remove_widget(add)
+
+    def add_new_links(self, only=None):
+        """Send links added since the batch started to the running downloads."""
+        links = core.extract_urls(" ".join(only)) if only else self.urls()
+        new = [u for u in links if u not in self._submitted]
+        if not new:
+            return
+        if self.running and self.manager and self.manager.add(new):
+            self._submitted.update(new)
+            self.new_links = 0
+            self.summary = f"Added {len(new)} link{'s' if len(new) != 1 else ''} to the downloads"
+        elif not self.running:
+            self.toggle_download(only=new)
+        else:                    # the batch was just finishing: start the new links next
+            self._pending_links = new
+            self.summary = "Starting the new links as soon as the current downloads finish..."
 
     def _on_finish(self, jobs):          # worker thread
         self._finished = True
@@ -726,6 +773,10 @@ class Root(BoxLayout):
         if self._finished:
             self._refresh_event.cancel()
             self.running = False
+            self.new_links = 0
+            pending, self._pending_links = getattr(self, "_pending_links", None), None
+            if pending:
+                Clock.schedule_once(lambda dt: self.toggle_download(only=pending), 0.5)
             if core.IS_ANDROID:
                 android_keep_screen_on(False)
             self.summary = (f"[b]Finished:[/b] [color=#22C55E]{done} downloaded[/color]  "
@@ -775,7 +826,7 @@ class VDLApp(App):
         root.add_text(text)
         if start_now:
             if root.running:
-                root.summary = "Added - tap DOWNLOAD ALL again when the current downloads finish"
+                root.add_new_links(only=[text])      # joins the current downloads
             else:
                 root.toggle_download(only=[text])
 
