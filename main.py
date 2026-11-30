@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 
 os.environ.setdefault("KIVY_NO_ARGS", "1")
 os.environ.setdefault("KIVY_LOG_MODE", "PYTHON")
@@ -565,7 +566,7 @@ class Root(BoxLayout):
     folder = StringProperty("")
     running = BooleanProperty(False)
     playlist = BooleanProperty(False)
-    turbo = BooleanProperty(False)
+    turbo = BooleanProperty(True)
     can_open_folder = BooleanProperty(not core.IS_ANDROID)
     quality_values = ListProperty(list(QUALITY_LABELS))
     parallel_values = ListProperty(list(PARALLEL_LABELS))
@@ -580,7 +581,8 @@ class Root(BoxLayout):
             self.quality_label = s.get("quality", self.quality_label)
             self.parallel_label = s.get("parallel", self.parallel_label)
             self.playlist = s.get("playlist", False)
-            self.turbo = s.get("turbo", False)
+            # v2.2.0 turns Turbo on by default (stored under a new key)
+            self.turbo = s.get("turbo_v2", True)
         super().__init__(**kw)
         self.manager = None
         self.cards = {}
@@ -602,7 +604,7 @@ class Root(BoxLayout):
         if self._loading or not hasattr(self, "ids") or "quality" not in self.ids:
             return
         self.store.put("settings", quality=self.ids.quality.text,
-                       parallel=self.ids.parallel.text, playlist=self.playlist, turbo=self.turbo)
+                       parallel=self.ids.parallel.text, playlist=self.playlist, turbo_v2=self.turbo)
 
     def open_folder(self):
         os.makedirs(self.folder, exist_ok=True)
@@ -664,8 +666,10 @@ class Root(BoxLayout):
         if self.running:
             if self.manager:
                 self.manager.cancel()
+            self._cancel_time = time.time()
             self.summary = "Cancelling..."
             return
+        self._cancel_time = None
         urls = core.extract_urls(" ".join(only)) if only else self.urls()
         if not urls:
             self.summary = "[color=#F59E0B]Paste at least one video link first.[/color]"
@@ -702,6 +706,9 @@ class Root(BoxLayout):
             card.title = f"{job.idx}. {job.title}"
             card.status = job.status_text()
             card.color = hexc(COLORS.get(job.status, "#6B7280"))
+            if self.manager.cancelled and job.status in (core.QUEUED, core.WORKING):
+                card.status = "Cancelled" if self._finished else "Cancelling..."
+                card.color = hexc(COLORS[core.CANCELLED])
             if job.status in (core.DONE, core.SKIPPED):
                 card.progress = 1
             elif job.status == core.WORKING:
@@ -711,6 +718,11 @@ class Root(BoxLayout):
         skipped = sum(j.status == core.SKIPPED for j in jobs)
         active = sum(j.status in (core.WORKING, core.MERGING) for j in jobs)
         speed = sum((j.speed or 0) for j in jobs if j.status == core.WORKING)
+        # A job stuck on a network request may not notice Cancel right away:
+        # unlock the screen after a few seconds anyway (it won't start downloading).
+        if (self.manager.cancelled and getattr(self, "_cancel_time", None)
+                and time.time() - self._cancel_time > 8):
+            self._finished = True
         if self._finished:
             self._refresh_event.cancel()
             self.running = False

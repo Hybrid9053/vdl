@@ -24,14 +24,16 @@ export P4A_RELEASE_KEYSTORE_PASSWD="$(prop storePassword)"
 export P4A_RELEASE_KEYALIAS_PASSWD="$(prop keyPassword)"
 VERSION="$(sed -nE 's/^__version__ = "(.*)"/\1/p' vdl_core.py)"
 
-mkdir -p "$HOME/.buildozer" dist
+mkdir -p "$HOME/.buildozer" "$HOME/.gradle-vdl" dist
 tools/prepare_android.sh
 docker run --rm \
   -v "$HOME/.buildozer":/home/user/.buildozer \
+  -v "$HOME/.gradle-vdl":/home/user/.gradle \
   -v "$PWD":/home/user/hostcwd \
   -v "$(dirname "$STORE_FILE")":/keys:ro \
   -e P4A_RELEASE_KEYSTORE -e P4A_RELEASE_KEYALIAS \
   -e P4A_RELEASE_KEYSTORE_PASSWD -e P4A_RELEASE_KEYALIAS_PASSWD \
+  -e GRADLE_USER_HOME=/home/user/.gradle \
   kivy/buildozer android release
 
 APK="$(ls -t bin/*-release.apk | head -1)"

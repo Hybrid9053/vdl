@@ -34,6 +34,15 @@ jobs:
           key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
           restore-keys: buildozer-${{ runner.os }}-
 
+      # Gradle's downloads (Android build tools from Maven Central). Caching them
+      # avoids "429 Too Many Requests" from Maven Central on shared CI runners.
+      - name: Cache Gradle downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle
+          key: gradle-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          restore-keys: gradle-${{ runner.os }}-
+
       - name: Prepare Android build (p4a fixes, aria2, yt_dlp.zip)
         run: tools/prepare_android.sh
 
@@ -56,20 +65,24 @@ jobs:
           P4A_RELEASE_KEYALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           P4A_RELEASE_KEYALIAS_PASSWD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          mkdir -p "$HOME/.buildozer" dist
+          mkdir -p "$HOME/.buildozer" "$HOME/.gradle" dist
           if [ "${SIGNED:-0}" = "1" ]; then
             docker run --rm \
               -v "$HOME/.buildozer":/home/user/.buildozer \
+              -v "$HOME/.gradle":/home/user/.gradle \
               -v "$PWD":/home/user/hostcwd \
               -v "$RUNNER_TEMP/keys":/keys:ro \
               -e P4A_RELEASE_KEYSTORE -e P4A_RELEASE_KEYSTORE_PASSWD \
               -e P4A_RELEASE_KEYALIAS -e P4A_RELEASE_KEYALIAS_PASSWD \
+              -e GRADLE_USER_HOME=/home/user/.gradle \
               kivy/buildozer android release
             cp "$(ls -t bin/*-release.apk | head -1)" "dist/VDL-v$VERSION-all-devices.apk"
           else
             docker run --rm \
               -v "$HOME/.buildozer":/home/user/.buildozer \
+              -v "$HOME/.gradle":/home/user/.gradle \
               -v "$PWD":/home/user/hostcwd \
+              -e GRADLE_USER_HOME=/home/user/.gradle \
               kivy/buildozer android debug
             cp "$(ls -t bin/*-debug.apk | head -1)" "dist/VDL-v$VERSION-debug.apk"
           fi

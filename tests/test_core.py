@@ -179,6 +179,7 @@ class Turbo(unittest.TestCase):
         self.assertTrue(f["fragments"][0]["url"].endswith("&range=0-4194303"))
         self.assertTrue(f["fragments"][-1]["url"].endswith(f"&range=12582912-{size - 1}"))
         self.assertNotIn("downloader_options", f)
+        self.assertTrue(f["_vdl_turbo"])
 
     def test_leaves_small_or_other_sites_alone(self):
         small = core.apply_turbo(self.info(1000))["formats"][0]
@@ -202,6 +203,23 @@ class PickApk(unittest.TestCase):
 
     def test_old_single_apk_release(self):
         self.assertEqual(core.pick_apk([{"name": "VDL-v2.0.1.apk", "browser_download_url": "x"}], "arm64-v8a"), "x")
+
+
+class Robustness(unittest.TestCase):
+    def test_unexpected_error_marks_job_failed_and_finishes(self):
+        import tempfile
+        finished = []
+        with tempfile.TemporaryDirectory() as d:
+            m = core.DownloadManager(d, archive=False, on_finish=finished.append)
+
+            def boom(job):
+                job.status = core.WORKING
+                raise ValueError("kaboom")
+            m._process = boom
+            jobs = m.run(["https://example.com/v.mp4"])
+        self.assertEqual(jobs[0].status, core.FAILED)
+        self.assertIn("kaboom", jobs[0].error)
+        self.assertEqual(len(finished), 1)
 
 
 class JobStatus(unittest.TestCase):

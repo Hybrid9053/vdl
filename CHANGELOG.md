@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0
+- **IDM-style speed**: single-file downloads from non-YouTube sites (TikTok,
+  Instagram, Facebook, direct links...) now use **16 parallel connections**
+  through aria2, **on Android too**, with live progress and speed
+- **Turbo is on by default** (4 parallel connections x 4 MB pieces for YouTube);
+  benchmarked to be no slower than one connection on a saturated line
+- CI: Gradle downloads are cached to avoid Maven Central rate limits
+
 ## 2.1.1
 - Tapping a **magnet link** in Chrome or any app now opens VDL and starts the
   download right away (VDL registers as a magnet / .torrent handler)

@@ -24,11 +24,11 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
 ## Features
 
 - **Batch downloads**: paste as many links as you want (any messy text works, links are picked out automatically)
-- **Fast**:
+- **Fast, like IDM**:
   - several videos download **at the same time**
+  - files from most sites download over **16 parallel connections** (aria2), on Android and desktop, with live speed and ETA
+  - **Turbo** (on by default) splits big YouTube files into 4 parallel pieces
   - streaming formats (HLS/DASH) download their pieces **in parallel**
-  - **Turbo mode** (optional): splits big YouTube files into parallel byte-range pieces, which helps when a site slows down single connections
-  - [aria2c](https://aria2.github.io/) with 16 connections is used on desktop when installed
 - **Torrents**: tap a **magnet link** in your browser (VDL opens and starts it, like a torrent app), open a **.torrent** file, or paste either. Powered by aria2. Downloads stop when they finish (no seeding)
 - **Quality choice**: Best, 1080p, 720p, 480p or Audio only
 - **Works on 1000+ sites**: YouTube, TikTok, Instagram, Facebook, X/Twitter, Vimeo, Dailymotion, SoundCloud… (everything [yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md))
@@ -106,7 +106,7 @@ python3 vdl.py -f links.txt            # links from a text file
 python3 vdl.py -q 720 -j 5 -o ~/Videos -f links.txt
 python3 vdl.py -q audio URL            # MP3
 python3 vdl.py "magnet:?xt=urn:btih:..."   # torrent (needs aria2)
-python3 vdl.py --turbo URL             # parallel pieces for big YouTube files
+python3 vdl.py --no-turbo URL          # YouTube over a single connection
 ```
 
 | Option | Meaning | Default |
@@ -116,7 +116,7 @@ python3 vdl.py --turbo URL             # parallel pieces for big YouTube files
 | `-n` | parallel chunks per video | `8` |
 | `-o` | output folder | `~/Downloads/Videos` |
 | `-p` | download whole playlists | off |
-| `-t`, `--turbo` | parallel byte-range pieces for big YouTube files | off |
+| `-t`, `--turbo` / `--no-turbo` | 4 parallel pieces for big YouTube files | on |
 | `--no-aria2` | never use aria2c | |
 | `--no-archive` | re-download videos downloaded before | |
 
@@ -219,7 +219,7 @@ vdl/
 | Desktop video has low quality | Install **ffmpeg** so the best separate video and audio streams can be merged. |
 | Android: files not in `Download/VDL` | On some phones the app falls back to its own folder. The path is shown at the bottom of the app. |
 | Downloads stop when the phone is locked | Keep VDL in the foreground while downloading. |
-| Downloads are slow | VDL already uses your connection's full speed. Try **Turbo** if a site slows down single connections. Faster Wi-Fi or 4G/5G is the real fix. |
+| Downloads are slow | VDL already uses parallel connections like IDM, so it reaches your connection's full speed; no app can go faster than your line. Check your speed at fast.com. "3 at a time" shares the speed between 3 videos: use "1 at a time" for one urgent video. |
 | Torrent stuck at "Getting torrent info" | Nobody is sharing that torrent right now, or your network blocks BitTorrent. Try another link or network. |
 | "Torrent downloads need Android 9..." | aria2's Android build needs Android 9+ on a 64-bit ARM phone. Video downloads still work. |
 

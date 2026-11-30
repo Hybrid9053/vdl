@@ -29,7 +29,7 @@ from yt_dlp.utils import DownloadCancelled, determine_ext, determine_protocol
 
 import vdl_torrent
 
-__version__ = "2.1.1"
+__version__ = "2.2.0"
 AUTHOR = "Ibrahim Abdalla Sharif"
 GITHUB_URL = "https://github.com/Hybrid9053"
 LINKEDIN_URL = "https://www.linkedin.com/in/ibrahimabdallasharif/"
@@ -66,6 +66,8 @@ DESKTOP_FORMATS = {
 # parallel. Helps when a site slows down each single connection; on a line that
 # is already saturated it can be slightly slower, so it is off by default.
 TURBO_CHUNK = 4 * 1024 * 1024
+TURBO_CONNECTIONS = 4        # benchmarked: 4 x 4 MB pieces is no slower than 1 connection
+                             # on a saturated line, and much faster when a site throttles
 
 # Job states
 QUEUED, WORKING, MERGING, DONE, FAILED, SKIPPED, CANCELLED = (
@@ -133,6 +135,7 @@ def apply_turbo(info, chunk=TURBO_CHUNK):
         f["fragments"] = [{"url": f"{url}{sep}range={start}-{min(start + chunk, size) - 1}"}
                           for start in range(0, size, chunk)]
         f["protocol"] = "http_dash_segments"
+        f["_vdl_turbo"] = True
         f.pop("downloader_options", None)
     return info
 
@@ -316,6 +319,7 @@ class DownloadManager:
         self.all_jobs = []
         self._queue = queue.Queue()
         self._cancel = threading.Event()
+        self._finished = False
         self._lock = threading.Lock()
 
     # ----- public API
@@ -327,6 +331,14 @@ class DownloadManager:
 
     def run(self, urls):
         """Download everything and block until finished. Returns the list of jobs."""
+        try:
+            return self._run(urls)
+        finally:
+            if not self._finished:
+                self._finished = True
+                self.on_finish(self.all_jobs)
+
+    def _run(self, urls):
         os.makedirs(self.output_dir, exist_ok=True)
         workers = [threading.Thread(target=self._worker, daemon=True) for _ in range(self.jobs)]
         for w in workers:
@@ -345,6 +357,7 @@ class DownloadManager:
             w.join()
         if self._aria2:
             self._aria2.stop()
+        self._finished = True
         self.on_finish(self.all_jobs)
         return self.all_jobs
 
@@ -395,7 +408,15 @@ class DownloadManager:
                     job.status = CANCELLED
                     self.on_update(job)
                     continue
-                self._process(job)
+                try:
+                    self._process(job)
+                except BaseException as e:     # never leave a job stuck on screen
+                    if job.status in (QUEUED, WORKING, MERGING):
+                        job.status = FAILED
+                        job.error = f"unexpected error: {e!r}"[:300]
+                        self.on_update(job)
+                    if not isinstance(e, Exception):
+                        raise
         finally:
             if IS_ANDROID:  # threads that used pyjnius must detach before exiting
                 try:
@@ -412,6 +433,8 @@ class DownloadManager:
             "http_chunk_size": 10 * 1024 * 1024,   # 10 MB ranges avoid YouTube throttling
             "retries": 10,
             "fragment_retries": 10,
+            "socket_timeout": 20,       # a stuck connection gives up instead of hanging
+            "extractor_retries": 3,
             "continuedl": True,
             "windowsfilenames": True,
             "quiet": True,
@@ -464,6 +487,8 @@ class DownloadManager:
                                                 ie_key=info.get("ie_key"))
                 if not info:
                     raise RuntimeError(job.error or "no video found at this link")
+            if self._cancel.is_set():
+                raise DownloadCancelled("cancelled by user")
             job.title = info.get("title") or job.url
             if info.get("_type") in ("playlist", "multi_video"):   # e.g. a site we didn't recognise
                 for entry in list(info.get("entries") or []):
@@ -507,17 +532,45 @@ class DownloadManager:
             self.on_update(job)
 
     # ----- download strategies
-    def _run_format(self, base, info, fmt, outtmpl=None, extra=None):
+    def _run_format(self, base, info, fmt, outtmpl=None, extra=None, job=None):
         """Download one already-extracted video with the given format spec."""
         opts = dict(base, format=fmt)
         if outtmpl:
             opts["outtmpl"] = outtmpl
         opts.update(extra or {})
+        original_info = info
         info = copy.deepcopy(info)
         if self.turbo:
             apply_turbo(info)
+            if any(f.get("_vdl_turbo") for f in info.get("formats") or []):
+                opts["concurrent_fragment_downloads"] = min(self.fragments, TURBO_CONNECTIONS)
+        if job is not None and self.use_aria2 and not YOUTUBE_RE.search(job.url):
+            path = self._download_file_with_aria2(job, opts, info)
+            if path:
+                return path
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                result = ydl.process_ie_result(info, download=True)
+        except yt_dlp.utils.DownloadError as e:
+            turbo_used = any(f.get("_vdl_turbo") for f in info.get("formats") or [])
+            if not turbo_used or "403" not in str(e):
+                raise
+            # YouTube sometimes refuses parallel range requests: retry on one connection
+            self._log("Turbo was refused by the site - retrying with a single connection")
+            if job is not None:
+                job.error = None
+            return self._run_format_plain(base, original_info, fmt, outtmpl, extra)
+        downloads = result.get("requested_downloads") or [{}]
+        return downloads[-1].get("filepath") or result.get("filepath")
+
+    def _run_format_plain(self, base, info, fmt, outtmpl=None, extra=None):
+        """Same as _run_format, without Turbo or aria2 (used as a fallback)."""
+        opts = dict(base, format=fmt)
+        if outtmpl:
+            opts["outtmpl"] = outtmpl
+        opts.update(extra or {})
         with yt_dlp.YoutubeDL(opts) as ydl:
-            result = ydl.process_ie_result(info, download=True)
+            result = ydl.process_ie_result(copy.deepcopy(info), download=True)
         downloads = result.get("requested_downloads") or [{}]
         return downloads[-1].get("filepath") or result.get("filepath")
 
@@ -578,11 +631,64 @@ class DownloadManager:
                 self._log(f"[{job.idx}] name already taken, saving in a numbered folder")
         raise RuntimeError("could not find a free name to save the torrent")
 
-    def _torrent_attempt(self, job, options):
-        aria2 = self._get_aria2()
-        gid = aria2.add(job.url, options)
-        job.note = "Getting torrent info from peers..."
+    def _download_file_with_aria2(self, job, opts, info):
+        """
+        IDM-style: download a single-file format with 16 parallel connections
+        through aria2, with live progress. Returns the file path, or None when
+        this format is not a plain HTTP file (streams/merges stay with yt-dlp).
+        """
+        try:
+            aria2 = self._get_aria2()
+        except Exception:
+            return None                                   # no aria2 here: use yt-dlp
+        plain = {k: v for k, v in opts.items()
+                 if k not in ("external_downloader", "external_downloader_args")}
+        with yt_dlp.YoutubeDL(plain) as ydl:
+            res = ydl.process_ie_result(copy.deepcopy(info), download=False)
+            if not res or res.get("requested_formats") or res.get("fragments"):
+                return None
+            if (res.get("protocol") or determine_protocol(res)) not in ("http", "https"):
+                return None
+            filename = ydl.prepare_filename(res)
+            headers = [f"{k}: {v}" for k, v in (res.get("http_headers") or {}).items()
+                       if k.lower() != "cookie"]
+            try:
+                cookie = ydl.cookiejar.get_cookie_header(res["url"])
+                if cookie:
+                    headers.append(f"Cookie: {cookie}")
+            except Exception:
+                pass
+        folder = os.path.dirname(filename) or "."
+        os.makedirs(folder, exist_ok=True)
+        stem, ext = os.path.splitext(os.path.basename(filename))
+        job.external = False
+        job.note = "Starting download (16 connections)..."
         self.on_update(job)
+        for n in range(20):
+            out = f"{stem}{ext}" if n == 0 else f"{stem} ({n}){ext}"
+            if n and os.path.exists(os.path.join(folder, out)):
+                continue
+            gid = aria2.add(res["url"], {
+                "dir": folder, "out": out, "header": headers, "split": "16",
+                "max-connection-per-server": "16", "min-split-size": "1M",
+                "continue": "true", "auto-file-renaming": "true", "allow-overwrite": "false"})
+            try:
+                status = self._aria2_wait(job, aria2, gid)
+            except RuntimeError as e:
+                if "File exists" in str(e):
+                    continue                 # name taken (e.g. left by an earlier install)
+                # Anything else: let the normal downloader try instead of failing
+                self._log(f"[{job.idx}] 16-connection download failed ({e}); using the normal downloader")
+                job.downloaded = job.total = 0
+                job.note = "Retrying with the normal downloader..."
+                self.on_update(job)
+                return None
+            files = status.get("files") or []
+            return (files[0].get("path") if files else None) or os.path.join(folder, out)
+        return None
+
+    def _aria2_wait(self, job, aria2, gid, torrent=False):
+        """Follow an aria2 download until it finishes, updating the job's progress."""
         status = {}
         while True:
             if self._cancel.is_set():
@@ -597,8 +703,12 @@ class DownloadManager:
                     continue
                 break
             if state in ("error", "removed"):
-                raise RuntimeError(status.get("errorMessage") or f"torrent failed ({state})")
-            name = vdl_torrent.torrent_name(status)
+                what = "torrent" if torrent else "download"
+                msg = status.get("errorMessage") or f"{what} failed ({state})"
+                if status.get("errorCode") == "16":     # aria2: could not create the file
+                    msg += " (File exists)"
+                raise RuntimeError(msg)
+            name = vdl_torrent.torrent_name(status) if torrent else None
             if name:
                 job.title = name
             job.total = int(status.get("totalLength") or 0)
@@ -607,11 +717,19 @@ class DownloadManager:
             job.peers = int(status.get("connections") or 0)
             job.percent = job.downloaded * 100 / job.total if job.total else 0
             job.eta = (job.total - job.downloaded) / job.speed if job.speed and job.total else None
-            if not job.downloaded:
+            if not job.downloaded and torrent:
                 job.note = (f"Connecting to peers ({job.peers})..." if name
                             else "Getting torrent info from peers...")
             self.on_update(job)
             time.sleep(1)
+        return status
+
+    def _torrent_attempt(self, job, options):
+        aria2 = self._get_aria2()
+        gid = aria2.add(job.url, options)
+        job.note = "Getting torrent info from peers..."
+        self.on_update(job)
+        status = self._aria2_wait(job, aria2, gid, torrent=True)
         job.title = vdl_torrent.torrent_name(status) or job.title
         path = vdl_torrent.output_path(status)
         if IS_ANDROID:
@@ -631,7 +749,7 @@ class DownloadManager:
             if isinstance(limit, int):
                 # "res" = the SHORTER side, so a portrait 720x1280 Short counts as 720p
                 extra["format_sort"] = [f"res:{limit}"]
-        return self._run_format(base, info, DESKTOP_FORMATS[self.quality], extra=extra)
+        return self._run_format(base, info, DESKTOP_FORMATS[self.quality], extra=extra, job=job)
 
     def _download_without_ffmpeg(self, job, base, info):
         formats = info.get("formats") or [info]
@@ -646,9 +764,9 @@ class DownloadManager:
             _, video_id, audio_id = plan
             part_tmpl = os.path.join(self.output_dir, "%(title).120B [%(id)s].part-%(format_id)s.%(ext)s")
             job.phase = "video"
-            vpath = self._run_format(base, info, video_id, part_tmpl)
+            vpath = self._run_format(base, info, video_id, part_tmpl, job=job)
             job.phase = "audio"
-            apath = self._run_format(base, info, audio_id, part_tmpl)
+            apath = self._run_format(base, info, audio_id, part_tmpl, job=job)
             job.phase, job.status = "", MERGING
             self.on_update(job)
             final = merge_to_free_name(vpath, apath, re.sub(r"\.part-[^.]+\.mp4$", ".mp4", vpath))
@@ -660,7 +778,7 @@ class DownloadManager:
             return final
 
         try:
-            return self._run_format(base, info, plan[1])
+            return self._run_format(base, info, plan[1], job=job)
         except yt_dlp.utils.DownloadError as e:
             if "format is not available" not in str(e):
                 raise

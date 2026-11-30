@@ -113,8 +113,10 @@ def main():
     p.add_argument("-j", "--jobs", type=int, default=3, help="videos downloaded at the same time (default 3)")
     p.add_argument("-n", "--fragments", type=int, default=8, help="parallel chunks per video (default 8)")
     p.add_argument("-p", "--playlist", action="store_true", help="download whole playlists")
-    p.add_argument("-t", "--turbo", action="store_true",
-                   help="split big YouTube files into parallel pieces (helps when a\nsite slows down single connections)")
+    p.add_argument("-t", "--turbo", dest="turbo", action="store_true", default=True,
+                   help="split big YouTube files into 4 parallel pieces (default: on)")
+    p.add_argument("--no-turbo", dest="turbo", action="store_false",
+                   help="download YouTube files over a single connection")
     p.add_argument("--no-aria2", dest="aria2", action="store_false", help="never use aria2c")
     p.add_argument("--no-archive", dest="archive", action="store_false",
                    help="download again even if a video was downloaded before")
