@@ -37,7 +37,11 @@ if [ -n "$LOCAL_DIR" ]; then
   [ "$(ls "$WORK"/*.apk | wc -l)" -eq 4 ] || { echo "expected 4 APKs"; exit 1; }
 else
   echo "== Downloading $TAG release assets from GitHub"
-  gh release download "$TAG" -R "$REPO" -p '*.apk' -D "$WORK" || { echo "download failed"; exit 1; }
+  for attempt in 1 2 3 4 5; do       # retry: slow or dropped connections are common
+    gh release download "$TAG" -R "$REPO" -p '*.apk' -D "$WORK" --clobber && break
+    echo "  download attempt $attempt failed, retrying..."; sleep 10
+    [ "$attempt" = 5 ] && { echo "download failed"; exit 1; }
+  done
   gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[]|.name+" "+(.size|tostring)' > "$WORK/sizes.txt"
 fi
 
