@@ -1,0 +1,100 @@
+package org.vdlapp.vdl;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.PowerManager;
+
+/**
+ * Foreground service that keeps VDL's process running while downloads are in
+ * progress, so they continue when the user switches to another app or turns
+ * the screen off. It runs in the app's own process (no android:process), so
+ * the Python download threads keep going; it only shows the notification and
+ * holds a partial wake lock.
+ */
+public class VdlDownloadService extends Service {
+    private static final String CHANNEL_ID = "vdl_downloads";
+    private static final int NOTIFICATION_ID = 4711;
+    private PowerManager.WakeLock wakeLock;
+
+    /** Start the service, or update its notification text if already running. */
+    public static void update(Context context, String text) {
+        Intent intent = new Intent(context, VdlDownloadService.class);
+        intent.putExtra("text", text);
+        if (Build.VERSION.SDK_INT >= 26) {
+            context.startForegroundService(intent);
+        } else {
+            context.startService(intent);
+        }
+    }
+
+    public static void stop(Context context) {
+        context.stopService(new Intent(context, VdlDownloadService.class));
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String text = intent != null ? intent.getStringExtra("text") : null;
+        Notification notification = build(text != null ? text : "Downloading...");
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
+        if (wakeLock == null) {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VDL:downloads");
+            wakeLock.setReferenceCounted(false);
+            wakeLock.acquire(6 * 60 * 60 * 1000L);   // safety limit: 6 hours
+        }
+        return START_NOT_STICKY;
+    }
+
+    private Notification build(String text) {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        Notification.Builder builder;
+        if (Build.VERSION.SDK_INT >= 26) {
+            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                NotificationChannel channel = new NotificationChannel(
+                        CHANNEL_ID, "Downloads", NotificationManager.IMPORTANCE_LOW);
+                channel.setDescription("Shown while VDL is downloading");
+                nm.createNotificationChannel(channel);
+            }
+            builder = new Notification.Builder(this, CHANNEL_ID);
+        } else {
+            builder = new Notification.Builder(this);
+        }
+        Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        int piFlags = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
+        PendingIntent contentIntent = PendingIntent.getActivity(this, 0, open, piFlags);
+        return builder
+                .setContentTitle("VDL")
+                .setContentText(text)
+                .setSmallIcon(getApplicationInfo().icon)
+                .setContentIntent(contentIntent)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .build();
+    }
+
+    @Override
+    public void onDestroy() {
+        if (wakeLock != null && wakeLock.isHeld()) {
+            wakeLock.release();
+        }
+        wakeLock = null;
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}

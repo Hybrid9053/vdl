@@ -58,7 +58,7 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
 2. Open it on your phone. If Android asks, allow **Install unknown apps** for your browser or file manager.
 3. Open **VDL**, paste links (or share them from another app) and tap **DOWNLOAD ALL**.
 
-> Keep the app open while it downloads (the screen stays on automatically). Android may pause apps running in the background.
+> Downloads **keep running in the background**: switch to other apps or lock the screen and watch the progress in VDL's notification. On Android 13+ allow notifications when asked so you can see it.
 
 **Works on Android 7.0 or newer.** Torrent downloads need Android 9+ on a 64-bit ARM phone, which covers most phones in use today.
 
@@ -218,7 +218,7 @@ vdl/
 | `HTTP Error 403` on YouTube | Update yt-dlp; on desktop install Node.js or Deno. |
 | Desktop video has low quality | Install **ffmpeg** so the best separate video and audio streams can be merged. |
 | Android: files not in `Download/VDL` | On some phones the app falls back to its own folder. The path is shown at the bottom of the app. |
-| Downloads stop when the phone is locked | Keep VDL in the foreground while downloading. |
+| Downloads stop in the background | Make sure VDL's notification is allowed. Some phones (e.g. Samsung, Xiaomi) also need **Settings → Apps → VDL → Battery → Unrestricted**. |
 | Downloads are slow | VDL already uses parallel connections like IDM, so it reaches your connection's full speed; no app can go faster than your line. Check your speed at fast.com. "3 at a time" shares the speed between 3 videos: use "1 at a time" for one urgent video. |
 | Torrent stuck at "Getting torrent info" | Nobody is sharing that torrent right now, or your network blocks BitTorrent. Try another link or network. |
 | "Torrent downloads need Android 9..." | aria2's Android build needs Android 9+ on a 64-bit ARM phone. Video downloads still work. |

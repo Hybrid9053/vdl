@@ -36,6 +36,10 @@ android.blacklist_src = android_res/blacklist.txt
 # by tools/prepare_android.sh). Only 64-bit ARM: other phones show a message.
 android.add_libs_arm64_v8a = android_res/libs/arm64-v8a/*.so
 
+# Foreground service that keeps downloads running in the background
+# (declared in the manifest by tools/patch_p4a.sh)
+android.add_src = android_res/java
+
 icon.filename = %(source.dir)s/assets/icon.png
 presplash.filename = %(source.dir)s/assets/presplash.png
 android.presplash_color = #0F1115
@@ -44,7 +48,7 @@ orientation = portrait
 fullscreen = 0
 
 # Storage permissions are only needed (and only requested) on Android 10 and older.
-android.permissions = android.permission.INTERNET, android.permission.ACCESS_NETWORK_STATE, android.permission.WAKE_LOCK, (name=android.permission.WRITE_EXTERNAL_STORAGE;maxSdkVersion=29), (name=android.permission.READ_EXTERNAL_STORAGE;maxSdkVersion=32)
+android.permissions = android.permission.INTERNET, android.permission.ACCESS_NETWORK_STATE, android.permission.WAKE_LOCK, android.permission.FOREGROUND_SERVICE, android.permission.FOREGROUND_SERVICE_DATA_SYNC, android.permission.POST_NOTIFICATIONS, (name=android.permission.WRITE_EXTERNAL_STORAGE;maxSdkVersion=29), (name=android.permission.READ_EXTERNAL_STORAGE;maxSdkVersion=32)
 
 android.minapi = 24
 android.accept_sdk_license = True

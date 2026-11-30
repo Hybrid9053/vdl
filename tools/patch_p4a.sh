@@ -13,6 +13,8 @@
 #   without the platform tags, so pip refuses them:
 #     ERROR: ...android_24_arm64_v8a.whl is not a supported wheel on this platform.
 #   -> pass the same --platform tags to the install step.
+#
+# Fix 3 - background downloads (see below).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -54,4 +56,32 @@ for name, old, new in fixes:
         print(f"p4a fix NOT applied (upstream code changed): {name}", file=sys.stderr)
 if changed:
     open(path, "w").write(src)
+PY
+
+# Fix 3 - background downloads: declare VDL's foreground service (Java source in
+#   android_res/java) inside the app's own process, typed "dataSync" as Android 14+
+#   requires. Buildozer has no option for this, so it goes into the manifest template.
+# The template is patched in the p4a source AND in any existing build ("dist")
+# folder, because p4a keeps reusing the copy it made there.
+shopt -s nullglob
+python3 - "$P4A_DIR/pythonforandroid/bootstraps/_sdl_common/build/templates/AndroidManifest.tmpl.xml" \
+  .buildozer/android/platform/build-*/dists/*/templates/AndroidManifest.tmpl.xml <<'PY'
+import sys
+
+marker = "{% for name in native_services %}"
+service = """{% if args.package == "org.vdlapp.vdl" %}
+        <service android:name="org.vdlapp.vdl.VdlDownloadService"
+                 android:foregroundServiceType="dataSync"
+                 android:exported="false" />
+        {% endif %}
+        """
+for path in sys.argv[1:]:
+    src = open(path).read()
+    if "org.vdlapp.vdl.VdlDownloadService" in src:
+        print(f"p4a fix already applied: VDL download service ({path.split('/')[-4]})")
+    elif marker in src:
+        open(path, "w").write(src.replace(marker, service + marker, 1))
+        print(f"p4a fix applied: VDL download service ({path.split('/')[-4]})")
+    else:
+        print(f"p4a fix NOT applied (upstream code changed): VDL download service ({path})", file=sys.stderr)
 PY

@@ -123,6 +123,18 @@ class FreeFileName(unittest.TestCase):
             got = core.merge_to_free_name("v", "a", final, mux=mux)
             self.assertEqual(got, os.path.join(d, "Video [id] (2).mp4"))
 
+    def test_move_to_free_name(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as dst:
+            open(os.path.join(dst, "Video.mp4"), "w").close()         # name already taken
+            src = os.path.join(src_dir, "Video.mp4")
+            with open(src, "w") as fh:
+                fh.write("data")
+            got = core.move_to_free_name(src, dst)
+            self.assertEqual(got, os.path.join(dst, "Video (1).mp4"))
+            self.assertFalse(os.path.exists(src))
+            self.assertEqual(open(got).read(), "data")
+
     def test_other_errors_are_raised(self):
         def mux(v, a, out):
             raise RuntimeError("no video track")

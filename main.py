@@ -455,6 +455,34 @@ def android_abi():
         return None
 
 
+def android_background_service(text=None):
+    """
+    Keep downloading when VDL is in the background: start (or update) the
+    foreground service with a progress notification; text=None stops it.
+    """
+    try:
+        from jnius import autoclass
+        activity = autoclass("org.kivy.android.PythonActivity").mActivity
+        service = autoclass("org.vdlapp.vdl.VdlDownloadService")
+        if text is None:
+            service.stop(activity)
+        else:
+            service.update(activity, text)
+    except Exception as e:
+        print("VDL: background service unavailable:", e)
+
+
+def android_ask_notification_permission():
+    """Android 13+ needs permission to SHOW the download notification."""
+    try:
+        from jnius import autoclass
+        if autoclass("android.os.Build$VERSION").SDK_INT >= 33:
+            from android.permissions import request_permissions
+            request_permissions(["android.permission.POST_NOTIFICATIONS"])
+    except Exception:
+        pass
+
+
 def android_keep_screen_on(on):
     try:
         from android.runnable import run_on_ui_thread
@@ -602,6 +630,7 @@ class Root(BoxLayout):
         self._add_btn = self.ids.add_btn
         self.on_running(self, self.running)
         self.manager = None
+        self._service_text, self._service_time = "", 0
         self._submitted = set()
         self._pending_links = None
         self.cards = {}
@@ -711,6 +740,8 @@ class Root(BoxLayout):
         self.running = True
         if core.IS_ANDROID:
             android_keep_screen_on(True)
+            android_background_service(f"Downloading {len(urls)} link{'s' if len(urls) != 1 else ''}...")
+            self._service_text, self._service_time = "", 0
         self.manager.start(urls)
         self._refresh_event = Clock.schedule_interval(self._refresh, 0.4)
 
@@ -779,11 +810,17 @@ class Root(BoxLayout):
                 Clock.schedule_once(lambda dt: self.toggle_download(only=pending), 0.5)
             if core.IS_ANDROID:
                 android_keep_screen_on(False)
+                android_background_service(None)
             self.summary = (f"[b]Finished:[/b] [color=#22C55E]{done} downloaded[/color]  "
                             f"[color=#9CA3AF]{skipped} skipped[/color]  [color=#EF4444]{failed} failed[/color]")
         else:
             self.summary = (f"{done}/{len(jobs)} done  -  {active} downloading  -  "
                             f"[b]{core.human_size(speed)}/s[/b]")
+            if core.IS_ANDROID:            # progress in the notification, every ~2 s
+                text = f"{active} downloading  -  {core.human_size(speed)}/s  -  {done}/{len(jobs)} done"
+                if text != self._service_text and time.time() - self._service_time > 2:
+                    android_background_service(text)
+                    self._service_text, self._service_time = text, time.time()
 
 
 class VDLApp(App):
@@ -810,8 +847,30 @@ class VDLApp(App):
             request_permissions([Permission.WRITE_EXTERNAL_STORAGE, Permission.READ_EXTERNAL_STORAGE],
                                 lambda *a: self._refresh_folder())
         activity.bind(on_new_intent=self._on_new_intent)
+        android_ask_notification_permission()
         start_intent = autoclass("org.kivy.android.PythonActivity").mActivity.getIntent()
         Clock.schedule_once(lambda dt: self._on_new_intent(start_intent), 0.5)
+
+    def on_pause(self):
+        # Keep running in the background (downloads continue; see VdlDownloadService)
+        return True
+
+    def on_resume(self):
+        # Android may hand back a new drawing surface after the app was in the
+        # background; repaint, or the screen can stay black/stale until something
+        # changes.
+        def redraw(dt):
+            try:
+                Window.update_viewport()
+                Window.canvas.ask_update()
+                if self.root_widget:
+                    self.root_widget.canvas.ask_update()
+                    for child in self.root_widget.walk():
+                        child.canvas.ask_update()
+            except Exception:
+                pass
+        for delay in (0, 0.3, 1.0, 2.5):
+            Clock.schedule_once(redraw, delay)
 
     @mainthread
     def _refresh_folder(self):

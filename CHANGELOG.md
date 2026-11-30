@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.0
+- **Downloads continue in the background**: switch to WhatsApp, lock the
+  screen... VDL keeps downloading, with a progress notification
+  ("1 downloading - 1.0 MB/s - 0/1 done") while it works
+- Fix: the screen could stay black or frozen when returning to VDL
+- Android: downloads and merges happen in private storage; only finished files
+  appear in Download/VDL (no half-finished files, no blocked names)
+
 ## 2.2.1
 - **Add links while downloading**: an **ADD NEW LINKS (n)** button appears next
   to CANCEL; new links join the running downloads right away

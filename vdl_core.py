@@ -16,6 +16,7 @@ import copy
 import os
 import queue
 import re
+import errno
 import shutil
 import sys
 import threading
@@ -29,7 +30,7 @@ from yt_dlp.utils import DownloadCancelled, determine_ext, determine_protocol
 
 import vdl_torrent
 
-__version__ = "2.2.1"
+__version__ = "2.3.0"
 AUTHOR = "Ibrahim Abdalla Sharif"
 GITHUB_URL = "https://github.com/Hybrid9053"
 LINKEDIN_URL = "https://www.linkedin.com/in/ibrahimabdallasharif/"
@@ -311,6 +312,10 @@ class DownloadManager:
         self.archive = archive
         self.turbo = turbo
         self.state_dir = state_dir or os.path.join(self.output_dir, ".vdl")
+        # Android: download into private storage first and move only the finished
+        # file to the public folder. Names in Download/ can be blocked by files an
+        # earlier install left behind, and half-finished files stay out of sight.
+        self.work_dir = os.path.join(self.state_dir, "work") if IS_ANDROID else self.output_dir
         self._aria2 = None
         self._aria2_lock = threading.Lock()
         self.on_update = on_update or (lambda job: None)
@@ -466,7 +471,7 @@ class DownloadManager:
 
     def _base_opts(self, job):
         opts = {
-            "outtmpl": os.path.join(self.output_dir, "%(title).120B [%(id)s].%(ext)s"),
+            "outtmpl": os.path.join(self.work_dir, "%(title).120B [%(id)s].%(ext)s"),
             "noplaylist": True,
             "concurrent_fragment_downloads": self.fragments,
             "http_chunk_size": 10 * 1024 * 1024,   # 10 MB ranges avoid YouTube throttling
@@ -547,6 +552,11 @@ class DownloadManager:
                 job.filepath = self._download_with_ffmpeg(job, base, info)
             else:
                 job.filepath = self._download_without_ffmpeg(job, base, info)
+            if job.filepath and os.path.dirname(os.path.abspath(job.filepath)) == os.path.abspath(self.work_dir) \
+                    and self.work_dir != self.output_dir:
+                job.note = "Saving..."
+                self.on_update(job)
+                job.filepath = move_to_free_name(job.filepath, self.output_dir)
 
             if self.archive:
                 self._archive_add(info)
@@ -801,14 +811,15 @@ class DownloadManager:
 
         if plan[0] == "mux":
             _, video_id, audio_id = plan
-            part_tmpl = os.path.join(self.output_dir, "%(title).120B [%(id)s].part-%(format_id)s.%(ext)s")
+            part_tmpl = os.path.join(self.work_dir, "%(title).120B [%(id)s].part-%(format_id)s.%(ext)s")
             job.phase = "video"
             vpath = self._run_format(base, info, video_id, part_tmpl, job=job)
             job.phase = "audio"
             apath = self._run_format(base, info, audio_id, part_tmpl, job=job)
             job.phase, job.status = "", MERGING
             self.on_update(job)
-            final = merge_to_free_name(vpath, apath, re.sub(r"\.part-[^.]+\.mp4$", ".mp4", vpath))
+            name = os.path.basename(re.sub(r"\.part-[^.]+\.mp4$", ".mp4", vpath))
+            final = merge_to_free_name(vpath, apath, os.path.join(self.output_dir, name))
             for p in (vpath, apath):
                 try:
                     os.remove(p)
@@ -825,6 +836,23 @@ class DownloadManager:
                          + ("no H.264 + AAC pair was found to merge on Android"
                             if IS_ANDROID else "install ffmpeg to download it"))
             raise
+
+
+def move_to_free_name(src, folder):
+    """Move a finished file into `folder`, as "name (1).ext" etc. if the name is taken."""
+    os.makedirs(folder, exist_ok=True)
+    base, ext = os.path.splitext(os.path.basename(src))
+    for n in range(20):
+        target = os.path.join(folder, f"{base}{ext}" if n == 0 else f"{base} ({n}){ext}")
+        if os.path.exists(target):
+            continue
+        try:
+            return shutil.move(src, target)      # copies when crossing filesystems
+        except OSError as e:
+            if e.errno in (errno.EEXIST, errno.EACCES, errno.EPERM):
+                continue                          # name blocked (e.g. by an earlier install)
+            raise
+    raise RuntimeError("could not find a free file name to save the video")
 
 
 def merge_to_free_name(video_path, audio_path, final, mux=None):
