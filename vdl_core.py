@@ -30,7 +30,7 @@ from yt_dlp.utils import DownloadCancelled, determine_ext, determine_protocol
 
 import vdl_torrent
 
-__version__ = "2.4.0"
+__version__ = "2.4.1"
 AUTHOR = "Ibrahim Abdalla Sharif"
 GITHUB_URL = "https://github.com/Hybrid9053"
 LINKEDIN_URL = "https://www.linkedin.com/in/ibrahimabdallasharif/"
@@ -520,7 +520,11 @@ class DownloadManager:
         job.total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
         job.percent = job.downloaded * 100 / job.total if job.total else 0
         job.speed = d.get("speed")
-        job.eta = d.get("eta")
+        # yt-dlp's own ETA is unreliable for pieced (Turbo / streaming) downloads
+        if job.total and job.speed:
+            job.eta = max(0, job.total - job.downloaded) / job.speed
+        else:
+            job.eta = d.get("eta")
         self.on_update(job)
 
     def _process(self, job):
@@ -586,7 +590,7 @@ class DownloadManager:
             else:
                 job.status = FAILED
                 job.error = job.error or str(e).replace("ERROR: ", "").strip() or type(e).__name__
-                job.error = job.error.split("\n")[0][:300]
+                job.error = job.error.split("\n")[0][:800]
         finally:
             job.finished = time.time()
             job.phase = ""
@@ -867,6 +871,9 @@ def move_to_free_name(src, folder):
     raise RuntimeError("could not find a free file name to save the video")
 
 
+_MERGE_LOCK = threading.Lock()     # Android's MediaMuxer: one merge at a time
+
+
 def merge_to_free_name(video_path, audio_path, final, mux=None):
     """
     Merge into `final`, or "name (1).mp4", "name (2).mp4"... if that name is
@@ -881,7 +888,8 @@ def merge_to_free_name(video_path, audio_path, final, mux=None):
         if os.path.exists(target):
             continue
         try:
-            mux(video_path, audio_path, target)
+            with _MERGE_LOCK:
+                mux(video_path, audio_path, target)
             return target
         except Exception as e:
             if "EEXIST" in str(e) or "File exists" in str(e) or "EACCES" in str(e):

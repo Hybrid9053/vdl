@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.4.1
+- Fix (Android): some long YouTube videos failed at the end with "JVM exception
+  ... muxer would have stopped already". Android's file reader reports a few
+  audio timestamps slightly out of order; VDL now corrects them so the merge
+  completes (seen on a 33-minute video at 6:17)
+- Merges run one at a time when several downloads finish together
+- Correct ETA for Turbo downloads (was showing hours instead of minutes)
+- Tap a download card to see its full details and complete error message
+- Releases: every APK is verified (complete, signed, right native code, all
+  files present) before it is published (tools/verify_release.sh)
+
 ## 2.4.0
 - **New download-manager layout**: a link field with an **ADD** button - every
   link starts right away, even while others are downloading

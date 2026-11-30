@@ -625,6 +625,14 @@ class JobCard(BoxLayout):
     def do_action(self):          # (not "on_action": Kivy reserves on_<property> names)
         self.root_widget.card_action(self)
 
+    def on_touch_up(self, touch):
+        if super().on_touch_up(touch):            # the card's own button handled it
+            return True
+        if self.collide_point(*touch.pos) and abs(touch.y - touch.oy) < dp(12):
+            self.root_widget.show_job_details(self.job)   # a tap (not a scroll)
+            return True
+        return False
+
 
 ACTIVE = (core.QUEUED, core.WORKING, core.MERGING)
 
@@ -761,6 +769,25 @@ class Root(BoxLayout):
         self.ids.job_list.remove_widget(card)
         self.cards.pop(id(card.job), None)
         card.job.hidden = True
+
+    def show_job_details(self, job):
+        """Full details of one download - including the complete error message."""
+        from kivy.uix.label import Label
+        from kivy.uix.popup import Popup
+        from kivy.uix.scrollview import ScrollView
+        lines = [f"[b]{job.title}[/b]", "", f"Status: {job.status_text()}", f"Link: {job.url}"]
+        if job.error:
+            lines += ["", "[b]Error[/b]", job.error]
+        if job.filepath:
+            lines += ["", f"Saved to: {job.filepath}"]
+        label = Label(text="\n".join(lines), markup=True, font_size="13sp", halign="left",
+                      valign="top", size_hint_y=None, color=hexc("#E5E7EB"))
+        label.bind(width=lambda w, v: setattr(w, "text_size", (v, None)),
+                   texture_size=lambda w, v: setattr(w, "height", v[1]))
+        scroll = ScrollView(do_scroll_x=False)
+        scroll.add_widget(label)
+        Popup(title="Download details", content=scroll, size_hint=(0.92, 0.6),
+              separator_color=hexc("#7C5CFF"), background_color=hexc("#1A1D24")).open()
 
     def clear_finished(self):
         for card in list(self.cards.values()):

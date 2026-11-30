@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Verify a published GitHub release the way a user gets it: download every APK
+# from the release page and check that it is complete, correctly signed,
+# contains the right native code, and (with an emulator attached) installs and
+# starts - both as a fresh install and as an update.
+#
+#   tools/verify_release.sh v2.4.0 [emulator-serial]     check a published release
+#   tools/verify_release.sh --dir DIR 2.4.0               check local APKs (used in CI
+#                                                          before publishing)
+#
+# Needs: gh, Android SDK build-tools (apksigner, aapt2, zipalign), optional adb + emulator.
+set -uo pipefail
+LOCAL_DIR=""
+if [ "${1:-}" = "--dir" ]; then
+  LOCAL_DIR="${2:?usage: verify_release.sh --dir DIR VERSION}"
+  TAG="v${3:?usage: verify_release.sh --dir DIR VERSION}"
+  SERIAL=""
+else
+  TAG="${1:?usage: verify_release.sh vX.Y.Z [emulator-serial]}"
+  SERIAL="${2:-}"
+fi
+REPO="Hybrid9053/vdl"
+PKG="org.vdlapp.vdl"
+EXPECTED_CERT="ebb26f7a40b96203e240c9213bf31698fd47ec2c04ad94e6ad308761c4303941"
+BT="${BUILD_TOOLS:-$(ls -d "$HOME"/Android/Sdk/build-tools/*/ 2>/dev/null | sort -V | tail -1)}"
+VERSION="${TAG#v}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+FAIL=0
+ok()   { printf '  \033[32mOK\033[0m   %s\n' "$*"; }
+bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$*"; FAIL=1; }
+
+if [ -n "$LOCAL_DIR" ]; then
+  echo "== Checking local APKs in $LOCAL_DIR"
+  cp "$LOCAL_DIR"/*.apk "$WORK"/
+  for f in "$WORK"/*.apk; do echo "$(basename "$f") $(stat -c %s "$f")"; done > "$WORK/sizes.txt"
+  [ "$(ls "$WORK"/*.apk | wc -l)" -eq 4 ] || { echo "expected 4 APKs"; exit 1; }
+else
+  echo "== Downloading $TAG release assets from GitHub"
+  gh release download "$TAG" -R "$REPO" -p '*.apk' -D "$WORK" || { echo "download failed"; exit 1; }
+  gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[]|.name+" "+(.size|tostring)' > "$WORK/sizes.txt"
+fi
+
+for apk in "$WORK"/*.apk; do
+  name="$(basename "$apk")"
+  echo "== $name"
+  want_size="$(awk -v n="$name" '$1==n{print $2}' "$WORK/sizes.txt")"
+  [ "$(stat -c %s "$apk")" = "$want_size" ] && ok "complete download ($want_size bytes)" || bad "size differs from GitHub ($want_size)"
+  unzip -tq "$apk" >/dev/null 2>&1 && ok "valid zip archive" || bad "corrupt archive"
+  "$BT/zipalign" -c -p 4 "$apk" >/dev/null 2>&1 && ok "zip-aligned" || bad "not zip-aligned"
+  certs="$("$BT/apksigner" verify --print-certs "$apk" 2>/dev/null)"
+  if [ $? -eq 0 ] && grep -q "$EXPECTED_CERT" <<<"$certs"; then ok "signature valid, release key"; else bad "signature invalid or wrong key"; fi
+  badging="$("$BT/aapt2" dump badging "$apk" 2>/dev/null)"
+  grep -q "package: name='$PKG'.*versionName='$VERSION'" <<<"$badging" && ok "package $PKG version $VERSION" || bad "package name/version wrong"
+  grep -q "minSdkVersion:'24'" <<<"$badging" && ok "minimum Android 7.0 (API 24)" || bad "unexpected minSdk"
+  abis="$(grep native-code <<<"$badging" | sed "s/native-code: //; s/'//g")"
+  case "$name" in
+    *-all-devices.apk) expect="arm64-v8a armeabi-v7a x86_64" ;;
+    *-arm64-v8a.apk)   expect="arm64-v8a" ;;
+    *-armeabi-v7a.apk) expect="armeabi-v7a" ;;
+    *-x86_64.apk)      expect="x86_64" ;;
+    *)                 expect="?" ;;
+  esac
+  [ "$abis" = "$expect" ] && ok "native code: $abis" || bad "native code is '$abis', expected '$expect'"
+  for abi in $abis; do
+    for lib in libpybundle.so libpython3.14.so libmain.so libSDL2.so; do
+      unzip -l "$apk" "lib/$abi/$lib" >/dev/null 2>&1 || bad "missing lib/$abi/$lib"
+    done
+  done
+  [[ "$abis" == *arm64-v8a* ]] && { unzip -l "$apk" "lib/arm64-v8a/libaria2c.so" >/dev/null 2>&1 && ok "torrent engine (aria2) included" || bad "aria2 missing"; }
+  app_files="$(unzip -p "$apk" assets/private.tar | gunzip 2>/dev/null | tar -t 2>/dev/null)"
+  for f in main.pyc vdl_core.pyc vdl_torrent.pyc android_muxer.pyc yt_dlp.zip; do
+    grep -qx "$f" <<<"$app_files" || bad "app file $f missing"
+  done
+  grep -qx "yt_dlp.zip" <<<"$app_files" && ok "app code + yt-dlp present"
+done
+
+if [ -n "$SERIAL" ]; then
+  E="adb -s $SERIAL"
+  dev_abis="$($E shell getprop ro.product.cpu.abilist | tr -d '\r')"
+  echo "== Install tests on $SERIAL ($dev_abis)"
+  start_ok() {
+    $E shell am force-stop "$PKG"; $E logcat -c
+    $E shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+    for _ in $(seq 1 40); do
+      $E logcat -d | grep -q "Android kivy bootstrap done" && break; sleep 1
+    done
+    sleep 8
+    $E shell pidof "$PKG" >/dev/null && ! $E logcat -d | grep -qE "Traceback|FATAL EXCEPTION"
+  }
+  for apk in "$WORK"/*.apk; do
+    name="$(basename "$apk")"
+    [[ "$name" == *armeabi-v7a* && "$dev_abis" != *armeabi-v7a* ]] && { echo "  --   $name: skipped (device has no 32-bit ARM)"; continue; }
+    $E uninstall "$PKG" >/dev/null 2>&1
+    if $E install "$apk" >/dev/null 2>&1 && start_ok; then ok "$name: fresh install + app starts"; else bad "$name: fresh install or start failed"; fi
+    if $E install -r "$apk" >/dev/null 2>&1 && start_ok; then ok "$name: install as update + app starts"; else bad "$name: update install failed"; fi
+  done
+fi
+
+echo
+[ $FAIL -eq 0 ] && echo "ALL CHECKS PASSED for $TAG" || echo "SOME CHECKS FAILED for $TAG"
+exit $FAIL

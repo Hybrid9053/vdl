@@ -101,6 +101,17 @@ jobs:
             --build-tools "$BUILD_TOOLS" --keystore "$RUNNER_TEMP/keys/release.keystore" \
             --ks-pass env:KS_PASS --key-alias "$KEY_ALIAS" --key-pass env:KEY_PASS
 
+      # Refuse to publish unless every APK is complete, signed with the release
+      # key, contains the right native code and all of VDL's files.
+      - name: Verify APKs before publishing
+        if: env.SIGNED == '1'
+        run: |
+          export BUILD_TOOLS="$(ls -d "$HOME"/.buildozer/android/platform/android-sdk/build-tools/*/ | sort -V | tail -1)"
+          mkdir -p dist/check
+          cp dist/*.apk dist/split/*.apk dist/check/
+          tools/verify_release.sh --dir dist/check "$VERSION"
+          rm -rf dist/check
+
       - name: Remove signing key
         if: always()
         run: rm -rf "$RUNNER_TEMP/keys"

@@ -296,6 +296,19 @@ class CancelOneJob(unittest.TestCase):
             self.assertEqual([j.status for j in m.all_jobs], [core.DONE, core.CANCELLED, core.DONE])
 
 
+class AudioTimestamps(unittest.TestCase):
+    def test_backwards_audio_times_are_nudged_forward(self):
+        import android_muxer
+        # the real sequence seen on Android: 377208163 then 377168458 (40 ms back)
+        times, last, out = [377186830, 377208163, 377168458, 377189791, 377211124, 377232457], None, []
+        for t in times:
+            last = android_muxer.next_audio_time(t, last)
+            out.append(last)
+        self.assertEqual(out, sorted(out))                       # always increasing now
+        self.assertEqual(len(set(out)), len(out))                # no duplicates
+        self.assertEqual(out[-1], 377232457)                     # back in sync afterwards
+
+
 class JobStatus(unittest.TestCase):
     def test_status_texts(self):
         job = core.Job(1, "https://x")
