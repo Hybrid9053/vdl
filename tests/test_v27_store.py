@@ -42,7 +42,7 @@ class Migration(unittest.TestCase):
         a, b, c = make_v1_database(self.path)
         store = st.Store(self.path)
         try:
-            self.assertEqual(store.schema_version, 2)
+            self.assertEqual(store.schema_version, 3)
             self.assertEqual((store.get(a)["title"], store.get(a)["state"]), ("Old video", st.DONE))
             self.assertEqual((store.get(b)["state"], store.get(b)["bytes_done"]), (st.PAUSED, 10))
             self.assertEqual(store.get(c)["state"], st.PENDING)
@@ -64,8 +64,9 @@ class Migration(unittest.TestCase):
             raise OSError("power cut")
         st.MIGRATIONS[1] = dies_halfway
         try:
-            with self.assertRaises(OSError):
-                st.Store(self.path)
+            with self.assertRaises(st.HistoryUnavailable) as cm:     # (audit H1: a clear reason,
+                st.Store(self.path)                                 #  the file left alone)
+            self.assertIsInstance(cm.exception.__cause__, OSError)
         finally:
             st.MIGRATIONS[1] = real
         conn = sqlite3.connect(self.path)
@@ -74,13 +75,13 @@ class Migration(unittest.TestCase):
         self.assertNotIn("spaces", tables)                                 # nothing half-made
         conn.close()
         store = st.Store(self.path)                                        # next start: upgrades
-        self.assertEqual(store.schema_version, 2)
+        self.assertEqual(store.schema_version, 3)
         self.assertEqual(store.count(), 3)
         store.close()
 
-    def test_fresh_install_gets_schema_2(self):
+    def test_fresh_install_gets_the_latest_schema(self):
         store = st.Store(self.path)
-        self.assertEqual(store.schema_version, 2)
+        self.assertEqual(store.schema_version, 3)
         self.assertEqual(len(store.spaces()), 4)
         store.close()
 

@@ -54,6 +54,8 @@ def label(language, kind, site=None, translated=False):
     if kind == "uploader":
         return f"{name} (from {site})" if site else f"{name} (subtitles)"
     if kind == "auto":
+        if translated is None:                  # the site doesn't say which is the original
+            return f"{name} (automatic captions, may be machine-translated)"
         return f"{name} (machine-translated)" if translated else f"{name} (automatic captions)"
     if kind == "file":
         return f"{name} (file)"
@@ -162,37 +164,106 @@ def import_file(src_path, video_path, language=None):
     return dest
 
 
+# Language words in subtitle file names
+_LANGUAGE_WORDS = {
+    "english": "en", "eng": "en", "swahili": "sw", "kiswahili": "sw", "swa": "sw", "swh": "sw",
+    "french": "fr", "fre": "fr", "fra": "fr", "francais": "fr", "spanish": "es", "spa": "es", "espanol": "es",
+    "arabic": "ar", "ara": "ar", "portuguese": "pt", "por": "pt", "german": "de", "ger": "de", "deu": "de",
+    "italian": "it", "ita": "it", "hindi": "hi", "hin": "hi", "chinese": "zh", "chi": "zh", "zho": "zh",
+    "japanese": "ja", "jpn": "ja", "korean": "ko", "kor": "ko", "russian": "ru", "rus": "ru",
+    "turkish": "tr", "tur": "tr", "dutch": "nl", "dut": "nl", "nld": "nl", "somali": "so", "som": "so",
+    "amharic": "am", "amh": "am", "kinyarwanda": "rw", "kin": "rw", "luganda": "lg", "lug": "lg",
+    "yoruba": "yo", "yor": "yo", "hausa": "ha", "hau": "ha", "zulu": "zu", "zul": "zu",
+    "indonesian": "id", "ind": "id", "urdu": "ur", "urd": "ur",
+}
+# Tags that describe the subtitles, not their language ("Movie.en.hi.srt" =
+# English for the hard of hearing; "hi" alone is read as Hindi only if asked)
+_SUBTITLE_TAGS = {"sdh", "cc", "forced", "default", "full", "sub", "subs", "subtitle", "subtitles", "hi"}
+# Two-letter codes that are also ordinary words / tags: never trusted on their own
+_AMBIGUOUS = {"it", "so", "id", "am", "hi", "is", "no", "be", "to", "in", "an", "as", "or", "my", "he", "me",
+              "us", "do", "at", "on", "we", "ha", "yo", "lg", "ur", "ko", "ja"}
+
+
+def _language_token(token):
+    """(base language, reliable) for one name part, or (None, False)."""
+    if token in _LANGUAGE_WORDS:
+        return _LANGUAGE_WORDS[token], True
+    m = re.fullmatch(r"([a-z]{2})-[a-z0-9]{2,4}", token)           # "pt-br", "en-us"
+    if m and m.group(1) in LANGUAGE_NAMES:
+        return m.group(1), True
+    if len(token) == 2 and token in LANGUAGE_NAMES:
+        return token, token not in _AMBIGUOUS
+    return None, False
+
+
+def language_from_name(name):
+    """
+    The language a subtitle file name says -> (code or None, sure).
+    Only the last few parts of the name are looked at (that is where
+    "Movie.en.srt" / "Movie.EN.SDH.srt" put it). sure is True only when
+    exactly one reliable language word is there; otherwise the code (if any)
+    is just a suggestion for the user to confirm.
+    """
+    parts = [p for p in re.split(r"[._\s\[\]()]+", os.path.splitext(name)[0].lower()) if p]
+    tail = parts[-4:] if len(parts) > 1 else []                     # "Movie.srt": nothing to read
+    reliable, unsure = [], []
+    for token in tail:
+        code, ok = _language_token(token)
+        if code is None:
+            continue
+        (reliable if ok else unsure).append((token, code))
+    reliable_codes = {c for _, c in reliable}
+    # tags such as "hi" (hearing impaired) after a real language are not a language
+    unsure = [(t, c) for t, c in unsure if not (t in _SUBTITLE_TAGS and reliable_codes)]
+    if len(reliable_codes) == 1 and all(c in reliable_codes for _, c in unsure):
+        return reliable[-1][1], True
+    if reliable:
+        return reliable[-1][1], False
+    if unsure:
+        return unsure[-1][1], False
+    return None, False
+
+
 def guess_language_from_name(name):
-    """'Movie.sw.srt' / 'movie_english.srt' -> 'sw' / 'en' (None when unsure)."""
-    parts = re.split(r"[._\-\s\[\]()]+", os.path.splitext(name)[0].lower())
-    for part in reversed(parts):
-        base = base_language(part)
-        if base in ("en", "sw") or (len(part) == 2 and part in LANGUAGE_NAMES):
-            return base
-    return None
+    """The language of a subtitle file name, only when sure (else None - ask the user)."""
+    code, sure = language_from_name(name)
+    return code if sure else None
 
 
 # ----------------------------------------------------------------- source subtitles (yt-dlp)
 def source_tracks(info):
     """
-    What the source offers: {"uploader": {lang: code}, "auto": {lang: code},
-    "translated": {lang: code}} by base language (first code wins).
+    What the source offers, by base language (first code wins):
+      uploader   - subtitles the uploader gave
+      auto       - automatic captions in the video's OWN language (original speech recognition)
+      translated - automatic captions machine-translated from it
+      unsure     - automatic captions where the site gives no way to tell
+    Evidence used, in order: YouTube's "<lang>-orig" track; the video's
+    language (info["language"]); a single automatic track. Without evidence
+    several languages are "unsure" - never picked automatically.
     """
-    out = {"uploader": {}, "auto": {}, "translated": {}}
+    out = {"uploader": {}, "auto": {}, "translated": {}, "unsure": {}}
     for code in (info.get("subtitles") or {}):
         if code == "live_chat":
             continue
         out["uploader"].setdefault(base_language(code), code)
     auto = info.get("automatic_captions") or {}
     originals = {base_language(c[:-5]) for c in auto if c.endswith("-orig")}
+    evidence = "orig" if originals else None
+    if not originals and base_language(info.get("language")) and \
+            any(base_language(c) == base_language(info.get("language")) for c in auto):
+        originals, evidence = {base_language(info.get("language"))}, "language"
+    if not originals and len({base_language(c) for c in auto}) == 1:
+        originals, evidence = {base_language(c) for c in auto}, "single"
     for code in auto:
         base = base_language(code)
-        if code.endswith("-orig"):
-            out["auto"][base] = code                     # the original speech recognition
-        elif originals and base not in originals:
-            out["translated"].setdefault(base, code)     # machine translation of it
+        if evidence is None:
+            out["unsure"].setdefault(base, code)
+        elif base in originals:
+            if code.endswith("-orig") or base not in out["auto"]:
+                out["auto"][base] = code                 # the original speech recognition
         else:
-            out["auto"].setdefault(base, code)           # (site doesn't say: automatic)
+            out["translated"].setdefault(base, code)     # machine translation of it
     return out
 
 
@@ -316,10 +387,13 @@ class Fetcher:
     user's preferences. on_done(item_id, saved, problem) is called afterwards.
     """
 
-    def __init__(self, store, preferences, on_done=None, extract=None):
+    WIFI_ONLY = "Wi-Fi only is on - connect to Wi-Fi to get subtitles"
+
+    def __init__(self, store, preferences, on_done=None, extract=None, network_ok=None):
         import queue
         import threading
         self.store = store
+        self.network_ok = network_ok or (lambda: True)     # False: Wi-Fi only and on mobile data
         self.preferences = preferences          # () -> {"languages": [...], "auto_captions": bool}
         self.on_done = on_done or (lambda item_id, saved, problem: None)
         self.extract = extract or _extract_info
@@ -353,23 +427,28 @@ class Fetcher:
         video = (item or {}).get("file_path")
         if not item or not video or not os.path.isfile(video) or item["url"].startswith(("file:", "magnet:")):
             return
+        if not self.network_ok():
+            self.on_done(item_id, [], self.WIFI_ONLY)             # no mobile data used
+            return
         info = self.extract(item["url"])
         tracks = source_tracks(info or {})
         prefs = self.preferences()
-        translated = set()
+        translated, unsure = set(), set()
         if picks is None:
             chosen = choose(tracks, prefs.get("languages") or DEFAULT_LANGUAGES,
                             allow_auto=prefs.get("auto_captions", True))
         else:
             chosen = [(code, kind) for code, kind, *_ in picks]
             translated = {code for code, kind, *rest in picks if rest and rest[0]}
+            unsure = {code for code, kind, *rest in picks if rest and rest[0] is None}
         have = {(s["language"], s["kind"]) for s in self.store.item_subtitles(item_id)}
         chosen = [(c, k) for c, k in chosen if (base_language(c), k) not in have]
         saved, problem = fetch_source_subtitles(item["url"], video, chosen, info=info)
         for sub in saved:
             code = next((c for c, k in chosen if base_language(c) == sub["language"] and k == sub["kind"]), "")
             self.store.add_subtitle(item_id, sub["path"], sub["kind"], sub["language"], sub["format"],
-                                    match="translated" if code in translated else "exact")
+                                    match="translated" if code in translated else
+                                    "unsure" if code in unsure else "exact")
         self.on_done(item_id, saved, problem)
 
 
@@ -387,20 +466,24 @@ def _extract_info(url):
 def subtitles_for_player(store_rows, video_path, site=None):
     """
     The subtitle files to hand to the player, labelled by source: what the
-    history knows plus files placed next to the video by hand.
-    -> [{"path", "language", "label"}]
+    history knows (files VDL made: vdl_file=True) plus files placed next to
+    the video by hand (vdl_file=False), except the ones the user hid.
+    -> [{"path", "language", "label", "vdl_file"}]
     """
     out, seen = [], set()
     for row in store_rows:
         if not row.get("path") or not os.path.exists(row["path"]):
             continue
         seen.add(os.path.abspath(row["path"]))
-        out.append({"path": row["path"], "language": row.get("language"),
+        if row.get("match") == "hidden":                 # the user hid it (their own file)
+            continue
+        out.append({"path": row["path"], "language": row.get("language"), "vdl_file": True,
                     "label": label(row.get("language"), row.get("kind"), site=site,
-                                   translated=row.get("match") == "translated")})
+                                   translated=None if row.get("match") == "unsure"
+                                   else row.get("match") == "translated")})
     for sub in find_sidecars(video_path):
         if os.path.abspath(sub["path"]) in seen:
             continue
-        out.append({"path": sub["path"], "language": sub["language"],
+        out.append({"path": sub["path"], "language": sub["language"], "vdl_file": False,
                     "label": label(sub["language"], sub["kind"])})
     return out

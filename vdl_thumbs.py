@@ -103,11 +103,12 @@ def ffmpeg_frame(video, dest, ffmpeg=None):
     return None
 
 
-def make(item, folder, download=None, frame=None):
+def make(item, folder, download=None, frame=None, network_ok=True):
     """
     The picture for one history item (see the module notes). Returns the
     path, or None when there is none. download(url, path) / frame(video, path)
-    are replaceable for tests.
+    are replaceable for tests. network_ok=False (Wi-Fi only on mobile data):
+    nothing is downloaded - only local pictures are used.
     """
     os.makedirs(folder, exist_ok=True)
     dest = thumb_path(folder, item["id"])
@@ -120,7 +121,7 @@ def make(item, folder, download=None, frame=None):
     if download is None:
         import vdl_sense
         download = vdl_sense.download_thumbnail
-    if item.get("thumbnail_url") and download(item["thumbnail_url"], dest):
+    if network_ok and item.get("thumbnail_url") and download(item["thumbnail_url"], dest):
         return dest
     video = item.get("file_path")
     if video and os.path.isfile(video):
@@ -136,8 +137,9 @@ def make(item, folder, download=None, frame=None):
 class Maker:
     """Makes missing Library pictures one at a time in the background."""
 
-    def __init__(self, store, folder, on_change=None, download=None, frame=None):
+    def __init__(self, store, folder, on_change=None, download=None, frame=None, network_ok=None):
         self.store, self.folder = store, folder
+        self.network_ok = network_ok or (lambda: True)     # False: Wi-Fi only and on mobile data
         self.on_change = on_change or (lambda: None)
         self._download, self._frame = download, frame
         self._queue = queue.Queue()
@@ -168,8 +170,13 @@ class Maker:
             try:
                 item = self.store.get(item_id)
                 if item and not item.get("library_thumb"):
-                    path = make(item, self.folder, self._download, self._frame)
-                    self.store.update(item_id, library_thumb=path or NONE)
+                    online = bool(self.network_ok())
+                    path = make(item, self.folder, self._download, self._frame, network_ok=online)
+                    if path or online or not item.get("thumbnail_url"):
+                        self.store.update(item_id, library_thumb=path or NONE)
+                    else:                         # only the source's picture is left: try on Wi-Fi
+                        with self._lock:
+                            self._queued.discard(item_id)
                     if path:
                         self.on_change()
             except Exception as e:

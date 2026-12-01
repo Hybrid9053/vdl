@@ -151,13 +151,71 @@ def share_file(path):
 
 # ----------------------------------------------------------------- picking a file (v2.7)
 PICK_REQUEST = 7301
+PICK_LIMIT = 20 * 1024 * 1024          # (subtitle files are checked again: 5 MB)
+PICK_KEEP_SECONDS = 24 * 3600          # leftover copies older than this are removed
+
+
+def picked_dir(files_dir):
+    return os.path.join(files_dir, "picked")
+
+
+def safe_picked_name(name):
+    """
+    A plain file name from what the picker reports, or None when there is no
+    usable one (empty, "." / "..", only dots or spaces). Never a path.
+    """
+    name = os.path.basename((name or "").replace("\\", "/")).strip()
+    name = "".join(c for c in name if c >= " " and c not in '<>:"|?*')
+    if not name or not name.strip(". "):
+        return None
+    return name[:150]
+
+
+def prune_picked(folder, now=None, keep=PICK_KEEP_SECONDS):
+    """Remove VDL's old temporary copies (a cancelled pick never leaves them for long)."""
+    import shutil
+    import time
+    now = now or time.time()
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(folder, name)
+        try:
+            if now - os.path.getmtime(path) > keep:
+                shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+        except OSError:
+            pass
+
+
+def discard_picked(path, files_dir=None):
+    """Delete VDL's temporary copy of a picked file - only inside VDL's own picked/ folder."""
+    if not path:
+        return
+    try:
+        if files_dir is None:
+            if not IS_ANDROID:
+                return
+            files_dir = str(_activity().getFilesDir().getAbsolutePath())
+        base = os.path.realpath(picked_dir(files_dir))
+        real = os.path.realpath(path)
+        if os.path.commonpath([base, real]) != base or real == base:
+            return
+        os.remove(real)
+        parent = os.path.dirname(real)
+        if parent != base:
+            os.rmdir(parent)                       # its own one-file folder
+    except (OSError, ValueError):
+        pass
 
 
 def pick_file(on_picked, mime="*/*"):
     """
     Android: let the user pick one file with the system picker. VDL copies it
-    into its own cache (the picker grants only temporary access) and calls
-    on_picked(path, display_name) on the main thread; nothing when cancelled.
+    into its own folder (the picker grants only temporary access) and calls
+    on_picked(path, display_name, problem) on the main thread - problem is a
+    short reason when the file could not be used; nothing when cancelled.
     """
     from android import activity as android_activity
     from jnius import autoclass
@@ -171,12 +229,15 @@ def pick_file(on_picked, mime="*/*"):
         android_activity.unbind(on_activity_result=result)
         if code != -1 or data is None or data.getData() is None:         # RESULT_OK = -1
             return
+        path, name, problem = None, None, None
         try:
             path, name = _copy_picked(act, data.getData())
+        except ValueError as e:
+            problem = str(e)
         except Exception as e:
-            print("VDL: could not read the picked file:", e)
-            path, name = None, None
-        Clock.schedule_once(lambda dt: on_picked(path, name), 0)
+            print("VDL: could not read the picked file:", repr(e))
+            problem = "VDL couldn't read that file - please try another one"
+        Clock.schedule_once(lambda dt: on_picked(path, name, problem), 0)
 
     android_activity.bind(on_activity_result=result)
     intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -185,29 +246,38 @@ def pick_file(on_picked, mime="*/*"):
     act.startActivityForResult(intent, PICK_REQUEST)
 
 
-def _copy_picked(act, uri, limit=20 * 1024 * 1024):
+def _copy_picked(act, uri, limit=PICK_LIMIT):
+    import tempfile
     resolver = act.getContentResolver()
-    name = "picked"
+    reported = None
     cursor = resolver.query(uri, ["_display_name"], None, None, None)
     if cursor is not None:
         try:
-            if cursor.moveToFirst() and cursor.getString(0):
-                name = cursor.getString(0)
+            if cursor.moveToFirst():
+                reported = cursor.getString(0)
         finally:
             cursor.close()
-    name = os.path.basename(name.replace("\\", "/")) or "picked"
-    pfd = resolver.openFileDescriptor(uri, "r")
-    folder = os.path.join(str(act.getFilesDir().getAbsolutePath()), "picked")
+    name = safe_picked_name(reported)
+    if name is None:
+        raise ValueError("That file has no usable name - rename it in your Files app and try again")
+    folder = picked_dir(str(act.getFilesDir().getAbsolutePath()))
     os.makedirs(folder, exist_ok=True)
-    dest = os.path.join(folder, name)
-    with os.fdopen(pfd.detachFd(), "rb") as src, open(dest, "wb") as out:
-        copied = 0
-        while True:
-            chunk = src.read(65536)
-            if not chunk:
-                break
-            copied += len(chunk)
-            if copied > limit:
-                raise ValueError("file too large")
-            out.write(chunk)
+    prune_picked(folder)
+    own = tempfile.mkdtemp(dir=folder)              # one folder per pick: names never clash
+    dest = os.path.join(own, name)
+    pfd = resolver.openFileDescriptor(uri, "r")
+    try:
+        with os.fdopen(pfd.detachFd(), "rb") as src, open(dest, "wb") as out:
+            copied = 0
+            while True:
+                chunk = src.read(65536)
+                if not chunk:
+                    break
+                copied += len(chunk)
+                if copied > limit:
+                    raise ValueError("That file is too large to be a subtitle file")
+                out.write(chunk)
+    except BaseException:
+        discard_picked(dest, str(act.getFilesDir().getAbsolutePath()))
+        raise
     return dest, name

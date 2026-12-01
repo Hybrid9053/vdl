@@ -21,9 +21,12 @@ from kivy.properties import (BooleanProperty, ListProperty, NumericProperty, Opt
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
+from kivy.uix.label import Label
 from kivy.uix.recycleview.views import RecycleDataViewBehavior
 from kivy.uix.widget import Widget
 from kivy.utils import get_color_from_hex as hexc
+
+from vdl_text import fit_words
 
 # ----------------------------------------------------------------- colours
 BG = "#0B0B0D"
@@ -50,6 +53,30 @@ def app_root():
 
 
 # ----------------------------------------------------------------- widgets
+class TitleLabel(Label):
+    """A title in at most `lines` lines, shortened at a word with an ellipsis -
+    the beginning always stays (Kivy's max_lines/shorten can keep the end or
+    cut words)."""
+    full_text = StringProperty("")
+    lines = NumericProperty(2)
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self._fit_trigger = Clock.create_trigger(self._fit, 0)
+        # a new title is fitted at once (no empty frame when the list reuses a row);
+        # size / font changes are fitted on the next frame
+        self.bind(full_text=self._fit, width=self._fit_trigger, lines=self._fit_trigger,
+                  font_size=self._fit_trigger, bold=self._fit_trigger)
+        self._fit()                  # (text and width may already be final when created)
+
+    def _fit(self, *_):
+        if self.width <= 1:
+            return
+        label = self._label
+        measure = lambda t: label.get_extents(t)[0]                              # noqa: E731
+        self.text = fit_words(self.full_text.split(), self.width, int(self.lines), measure)
+
+
 class FlatButton(Button):
     """Colours come from `style` (computed in the KV rule, so recycled list
     rows always match their data); `custom_bg` overrides the background."""
@@ -558,11 +585,11 @@ KV = """
 <ContinueCard>:
     orientation: 'vertical'
     size_hint: None, None
-    size: dp(160), dp(118)
+    size: dp(144), dp(100)
     spacing: dp(4)
     FloatLayout:
         size_hint_y: None
-        height: dp(90)
+        height: dp(76)
         canvas.before:
             Color:
                 rgba: hexc(ui.SURFACE2)
@@ -608,12 +635,12 @@ KV = """
                 Rectangle:
                     pos: self.pos
                     size: self.size
-    Label:
-        text: root.title
+    TitleLabel:
+        full_text: root.title
+        lines: 1
         font_size: '12sp'
         color: hexc(ui.WHITE)
         text_size: self.width, None
-        shorten: True
         halign: 'left'
         size_hint_y: None
         height: dp(20)
@@ -668,14 +695,16 @@ KV = """
     BoxLayout:
         orientation: 'vertical'
         padding: 0, dp(6)
-        Label:
-            text: root.title
+        TitleLabel:
+            full_text: root.title
+            lines: 2
             bold: True
             font_size: '14sp'
             color: hexc(ui.MUTED) if root.missing else hexc(ui.WHITE)
             text_size: self.width, None
-            shorten: True
             halign: 'left'
+            size_hint_y: None
+            height: self.texture_size[1]
         Label:
             text: root.sub
             font_size: '12sp'
@@ -684,6 +713,7 @@ KV = """
             shorten: True
             shorten_from: 'right'
             halign: 'left'
+            valign: 'top'
     BoxLayout:
         orientation: 'vertical'
         spacing: dp(6)
@@ -730,7 +760,7 @@ KV = """
 
 <AboutView>:
     size_hint: 0.92, None
-    height: dp(540)
+    height: dp(596)
     background: ''
     background_color: 0, 0, 0, 0
     overlay_color: 0, 0, 0, 0.8
@@ -810,6 +840,11 @@ KV = """
             text_size: self.width, None
             size_hint_y: None
             height: dp(34)
+        FlatButton:
+            text: 'Open-source licences'
+            size_hint_y: None
+            height: dp(46)
+            on_release: root.show_licences()
         FlatButton:
             text: 'Close'
             style: 'primary'
@@ -1022,9 +1057,9 @@ KV = """
                     hint_text: 'Search title, site or channel'
                     multiline: False
                     size_hint_y: None
-                    height: dp(46)
+                    height: dp(40)
                     font_size: '15sp'
-                    padding: dp(14), dp(13)
+                    padding: dp(14), dp(10)
                     background_normal: ''
                     background_active: ''
                     background_color: hexc(ui.SURFACE)
@@ -1036,18 +1071,21 @@ KV = """
                 ScrollView:
                     do_scroll_y: False
                     size_hint_y: None
-                    height: dp(38) if root.has_history else 0
+                    height: dp(32) if root.has_history else 0
                     opacity: 1 if root.has_history else 0
                     bar_width: 0
                     BoxLayout:
                         id: space_chips
                         size_hint_x: None
                         width: self.minimum_width
-                        spacing: dp(8)
+                        spacing: dp(6)
+                # type filters and Continue Watching fold away while the list is scrolled
                 ScrollView:
                     do_scroll_y: False
                     size_hint_y: None
-                    height: dp(34)
+                    height: 0 if root.library_collapsed else dp(30)
+                    opacity: 0 if root.library_collapsed else 1
+                    disabled: root.library_collapsed
                     bar_width: 0
                     BoxLayout:
                         size_hint_x: None
@@ -1092,11 +1130,12 @@ KV = """
                 BoxLayout:
                     orientation: 'vertical'
                     size_hint_y: None
-                    height: dp(146) if root.continue_count else 0
-                    opacity: 1 if root.continue_count else 0
+                    height: dp(122) if root.continue_count and not root.library_collapsed else 0
+                    opacity: 1 if root.continue_count and not root.library_collapsed else 0
+                    disabled: not root.continue_count or root.library_collapsed
                     SectionLabel:
                         text: 'CONTINUE WATCHING'
-                        height: dp(24)
+                        height: dp(20)
                     ScrollView:
                         do_scroll_y: False
                         bar_width: 0
@@ -1107,7 +1146,7 @@ KV = """
                             spacing: dp(10)
                 BoxLayout:
                     size_hint_y: None
-                    height: dp(30)
+                    height: dp(28)
                     spacing: dp(8)
                     padding: dp(4), 0
                     Label:
@@ -1133,6 +1172,7 @@ KV = """
                         id: library_list
                         viewclass: 'LibraryRow'
                         data: root.library_data
+                        on_scroll_y: root.library_scrolled(self)
                     EmptyNote:
                         text: root.library_empty
                         opacity: 0 if root.library_data else 1
@@ -1257,7 +1297,7 @@ KV = """
                         disabled: not root.has_history
                         on_release: root.find_older_downloads(asked=True)
                     Muted:
-                        text: "Adds files saved by older versions of VDL to your Library. Files are not moved or changed." if root.has_history else ""
+                        text: "Adds files in VDL's download folder that are not in your Library (for example from older versions of VDL). Files are not moved or changed." if root.has_history else ""
                     SectionLabel:
                         text: 'ABOUT'
                     Muted:

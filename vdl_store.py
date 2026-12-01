@@ -101,6 +101,36 @@ class StoreLocked(StoreError):
     """Another VDL process owns this database."""
 
 
+class HistoryUnavailable(StoreError):
+    """
+    The history exists but can't be opened or upgraded right now (storage
+    full, no permission, locked...). The file is left exactly as it was;
+    str(e) is a short reason for the user.
+    """
+
+
+# SQLite messages that really mean "this file is damaged" (everything else -
+# full storage, permissions, locks, a failed upgrade - leaves the file alone)
+_CORRUPTION_MARKERS = ("malformed", "not a database", "file is encrypted", "corrupt")
+CONNECT_TIMEOUT = 10
+
+
+def _is_corruption(error):
+    return isinstance(error, sqlite3.DatabaseError) and \
+        any(m in str(error).lower() for m in _CORRUPTION_MARKERS)
+
+
+def _unavailable_reason(error):
+    text = str(error).lower()
+    if "full" in text or getattr(error, "errno", None) == 28:
+        return "your phone's storage is full - free some space and open VDL again"
+    if "locked" in text or "busy" in text:
+        return "it is in use - close VDL completely and open it again"
+    if "readonly" in text or "read-only" in text or "permission" in text or "unable to open" in text:
+        return "VDL is not allowed to write it"
+    return "it could not be read right now"
+
+
 # ----------------------------------------------------------------- schema
 def _migration_1(conn):
     conn.executescript("""
@@ -207,7 +237,20 @@ def _migration_2(conn):
                      [(name, now, n) for n, name in enumerate(DEFAULT_SPACES)])
 
 
-MIGRATIONS = [_migration_1, _migration_2]   # MIGRATIONS[n] upgrades user_version n -> n+1
+def _migration_3(conn):
+    """
+    v2.7.0: remember files the user removed from the Library, so "Find older
+    downloads" never offers them again. (VDL 2.6 kept no such record, so
+    removals made with 2.6 can't be known.) Only adds a table.
+    """
+    if not conn.in_transaction:
+        conn.execute("BEGIN")
+    conn.execute("""CREATE TABLE removed_files (
+                        path       TEXT PRIMARY KEY,
+                        removed_at REAL NOT NULL)""")
+
+
+MIGRATIONS = [_migration_1, _migration_2, _migration_3]   # MIGRATIONS[n] upgrades user_version n -> n+1
 SCHEMA_VERSION = len(MIGRATIONS)
 
 # The active-states list in the unique index must match ACTIVE_STATES
@@ -292,41 +335,70 @@ class Store:
     def _connect(self):
         try:
             conn = self._open_and_migrate()
+        except HistoryUnavailable:
+            raise
         except sqlite3.DatabaseError as e:
-            # A damaged file must never stop VDL from starting: keep it aside
-            # (for diagnosis) and start a fresh history.
-            if not os.path.exists(self.path):
-                raise
+            if not os.path.exists(self.path) or not _is_corruption(e):
+                # not damage (storage full, locked, no permission...): never
+                # move a valid history aside - leave it for the next start
+                raise HistoryUnavailable(_unavailable_reason(e)) from e
+            # A really damaged file must never stop VDL from starting: keep it
+            # aside (for diagnosis) and start a fresh history.
             aside = f"{self.path}.corrupt-{int(time.time())}"
             for suffix in ("", "-wal", "-shm"):
                 if os.path.exists(self.path + suffix):
                     os.replace(self.path + suffix, aside + suffix)
             self.reset_reason = f"history file was damaged ({e}); kept as {os.path.basename(aside)}"
             conn = self._open_and_migrate()
+        except OSError as e:
+            raise HistoryUnavailable(_unavailable_reason(e)) from e
         return conn
 
-    def _open_and_migrate(self):
-        conn = sqlite3.connect(self.path, timeout=10, check_same_thread=False)
+    def _new_connection(self):
+        conn = sqlite3.connect(self.path, timeout=CONNECT_TIMEOUT, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        return conn
+
+    def _backup(self, version):
+        """Copy-then-migrate: the old file survives a failed upgrade. Written to a
+        temporary name first, so a failed copy never replaces a good backup."""
+        dest = f"{self.path}.bak-v{version}"
+        tmp = dest + ".tmp"
         try:
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA foreign_keys = ON")
+            shutil.copy2(self.path, tmp)
+            os.replace(tmp, dest)
+        except OSError:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
+
+    def _open_and_migrate(self):
+        conn = self._new_connection()
+        try:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.execute("PRAGMA synchronous = NORMAL")
-            conn.execute("PRAGMA quick_check").fetchone()      # detects a damaged file early
+            check = conn.execute("PRAGMA quick_check").fetchone()      # detects a damaged file early
+            if check is None or check[0] != "ok":
+                raise sqlite3.DatabaseError(f"database disk image is malformed ({check[0] if check else '?'})")
             version = conn.execute("PRAGMA user_version").fetchone()[0]
             if version > SCHEMA_VERSION:
                 raise StoreError(f"history was written by a newer VDL (schema {version})")
             if 0 < version < SCHEMA_VERSION:
-                conn.close()
-                # copy-then-migrate: the old file survives a failed upgrade
-                shutil.copy2(self.path, f"{self.path}.bak-v{version}")
-                conn = sqlite3.connect(self.path, timeout=10, check_same_thread=False)
-                conn.row_factory = sqlite3.Row
-                conn.execute("PRAGMA foreign_keys = ON")
+                conn.close()                       # (closing checkpoints the WAL into the file)
+                self._backup(version)
+                conn = self._new_connection()
             for n in range(version, SCHEMA_VERSION):
-                with conn:
-                    MIGRATIONS[n](conn)
-                    conn.execute(f"PRAGMA user_version = {n + 1}")
+                try:
+                    with conn:                     # one transaction per step: rolled back on error
+                        MIGRATIONS[n](conn)
+                        conn.execute(f"PRAGMA user_version = {n + 1}")
+                except Exception as e:
+                    if _is_corruption(e):
+                        raise
+                    raise HistoryUnavailable(_unavailable_reason(e)) from e
             return conn
         except Exception:
             conn.close()
@@ -456,7 +528,8 @@ class Store:
         """
         states = ",".join("?" * len(self.LIBRARY_STATES))
         sql = (f"SELECT i.*, p.position_ms, p.duration_ms, p.finished, p.last_played_at,"
-               f" EXISTS(SELECT 1 FROM subtitles s WHERE s.item_id = i.id) AS has_subtitles"
+               f" EXISTS(SELECT 1 FROM subtitles s WHERE s.item_id = i.id"
+               f" AND COALESCE(s.match, '') != 'hidden') AS has_subtitles"
                f" FROM items i LEFT JOIN playback p ON p.item_id = i.id"
                f" WHERE i.state IN ({states})")
         args = list(self.LIBRARY_STATES)
@@ -613,7 +686,8 @@ class Store:
             cur = self._conn.execute(
                 "INSERT INTO subtitles(item_id, language, kind, path, format, match, added_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(item_id, path) DO UPDATE SET"
-                " language = excluded.language, kind = excluded.kind, format = excluded.format",
+                " language = excluded.language, kind = excluded.kind, format = excluded.format,"
+                " match = excluded.match",
                 (item_id, language, kind, path, fmt, match, time.time()))
             return cur.lastrowid
 
@@ -627,7 +701,39 @@ class Store:
         with self._lock, self._conn:
             self._conn.execute("DELETE FROM subtitles WHERE id = ?", (subtitle_id,))
 
+    def hide_subtitle(self, item_id, path):
+        """A subtitle file the user placed next to the video: VDL stops offering it
+        (the file itself is the user's and is not touched)."""
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO subtitles(item_id, language, kind, path, format, match, added_at)"
+                " VALUES (?, NULL, 'file', ?, NULL, 'hidden', ?) ON CONFLICT(item_id, path) DO UPDATE"
+                " SET match = 'hidden'", (item_id, os.path.abspath(path), time.time()))
+
+    def hidden_subtitle_paths(self):
+        with self._lock:
+            rows = self._conn.execute("SELECT path FROM subtitles WHERE match = 'hidden'").fetchall()
+        return {r[0] for r in rows}
+
     # ----- older downloads (made before the history existed)
+    def remove_from_library(self, item_id):
+        """
+        The user removed a download from the Library: forget it, and remember
+        its file so it is never offered again as an "older download". The file
+        itself is not touched.
+        """
+        with self._lock, self._conn:
+            row = self._conn.execute("SELECT file_path FROM items WHERE id = ?", (item_id,)).fetchone()
+            if row and row[0]:
+                self._conn.execute("INSERT OR REPLACE INTO removed_files(path, removed_at) VALUES (?, ?)",
+                                   (os.path.abspath(row[0]), time.time()))
+            self._conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+
+    def removed_paths(self):
+        with self._lock:
+            rows = self._conn.execute("SELECT path FROM removed_files").fetchall()
+        return {r[0] for r in rows}
+
     def known_paths(self):
         """Every file path the history already knows (for legacy import, no duplicates)."""
         with self._lock:
@@ -638,10 +744,11 @@ class Store:
         """
         Add older downloads as finished Library items. entries: dicts with
         path, title, size, mtime, category, kind, source_key?, site?.
-        Paths already known are skipped, so running it twice adds nothing.
+        Paths already known - or removed from the Library on purpose - are
+        skipped, so running it twice adds nothing.
         Returns the number added.
         """
-        known, added = self.known_paths(), 0
+        known, added = self.known_paths() | self.removed_paths(), 0
         for e in entries:
             path = os.path.abspath(e["path"])
             if path in known:

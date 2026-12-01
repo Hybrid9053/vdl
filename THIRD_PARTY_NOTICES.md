@@ -12,10 +12,9 @@ following software, each under its own license.
 | [Python](https://www.python.org) | runtime | PSF License | https://www.python.org |
 | [certifi](https://github.com/certifi/python-certifi) | HTTPS certificates | MPL-2.0 | https://github.com/certifi/python-certifi |
 | [FFmpeg](https://ffmpeg.org) (desktop, optional, not bundled) | merging video + audio | LGPL/GPL | https://ffmpeg.org |
-| [AndroidX Media3](https://developer.android.com/media/media3) 1.11.1 (ExoPlayer, UI) | the in-app player (Android) | Apache-2.0 | https://github.com/androidx/media |
-| AndroidX libraries used by Media3 (core, annotation, collection, concurrent, lifecycle, recyclerview, customview, exifinterface, arch-core, versionedparcelable) | Android support code | Apache-2.0 | https://android.googlesource.com/platform/frameworks/support |
-| [Guava](https://github.com/google/guava) (Android flavour), used by Media3 | utilities | Apache-2.0 | https://github.com/google/guava |
-| [Kotlin standard library](https://kotlinlang.org) and JetBrains annotations, used by AndroidX | runtime support | Apache-2.0 | https://github.com/JetBrains/kotlin |
+| [pyjnius](https://github.com/kivy/pyjnius) | Python <-> Android (Java) | MIT | https://github.com/kivy/pyjnius |
+| [SDL2](https://www.libsdl.org) | window, input, graphics (via Kivy) | zlib | https://github.com/libsdl-org/SDL |
+| [AndroidX Media3](https://developer.android.com/media/media3) and its dependencies (table below) | the in-app player (Android) | Apache-2.0 | https://github.com/androidx/media |
 
 ## aria2 in the Android app
 
@@ -32,7 +31,34 @@ code is available at the link above, and the license text is in aria2's
 
 ## The in-app player (Android, since 2.7.0)
 
-VDL's player screen uses the unmodified AndroidX Media3 libraries
-(`androidx.media3:media3-exoplayer` and `androidx.media3:media3-ui` 1.11.1)
-and the libraries they depend on, all under the Apache License 2.0:
-https://www.apache.org/licenses/LICENSE-2.0
+VDL's player screen uses these libraries **unmodified**, exactly as resolved by
+the 2.7.0 build (`android.gradle_dependencies` in `buildozer.spec`: Media3
+exoplayer + ui; the rest are their dependencies). All are licensed under the
+**Apache License 2.0** - the full text is in [`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt).
+None of them ships a NOTICE file. Inside the app the same list and the full
+licence text are under **About > Open-source licences** (`vdl_notices.py`).
+
+| Library | Version |
+|---------|---------|
+| androidx.media3: media3-exoplayer, media3-ui, media3-common, media3-container, media3-database, media3-datasource, media3-decoder, media3-extractor | 1.11.1 |
+| androidx.core:core | 1.7.0 |
+| androidx.core:core-ktx | 1.5.0 |
+| androidx.recyclerview:recyclerview | 1.3.0 |
+| androidx.annotation:annotation-jvm | 1.6.0 |
+| androidx.annotation:annotation-experimental | 1.3.1 |
+| androidx.arch.core: core-common, core-runtime | 2.1.0 |
+| androidx.lifecycle: lifecycle-common, lifecycle-runtime | 2.3.1 |
+| androidx.collection:collection | 1.0.0 |
+| androidx.concurrent:concurrent-futures | 1.0.0 |
+| androidx.customview:customview | 1.0.0 |
+| androidx.customview:customview-poolingcontainer | 1.0.0 |
+| androidx.exifinterface:exifinterface | 1.3.6 |
+| androidx.versionedparcelable:versionedparcelable | 1.1.1 |
+| com.google.guava:guava | 33.3.1-android |
+| com.google.guava:failureaccess | 1.0.2 |
+| com.google.guava:listenablefuture | 9999.0-empty-to-avoid-conflict-with-guava (empty placeholder) |
+| org.jetbrains.kotlin:kotlin-stdlib | 2.2.10 |
+| org.jetbrains:annotations | 13.0 |
+
+Sources: https://github.com/androidx/media, https://android.googlesource.com/platform/frameworks/support,
+https://github.com/google/guava, https://github.com/JetBrains/kotlin, https://github.com/JetBrains/java-annotations

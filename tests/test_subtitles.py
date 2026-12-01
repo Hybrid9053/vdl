@@ -110,10 +110,15 @@ class SourceChoice(unittest.TestCase):
         self.assertEqual(t["auto"], {"en": "en-orig"})
         self.assertEqual(sorted(t["translated"]), ["fr", "sw"])
 
-    def test_without_orig_marker_everything_is_automatic(self):
+    def test_without_any_evidence_several_languages_are_unsure(self):
+        # (audit M4: these used to count as original captions and could be
+        #  picked automatically although some are machine translations)
         t = vs.source_tracks({"automatic_captions": {"en": [{}], "sw": [{}]}})
-        self.assertEqual(sorted(t["auto"]), ["en", "sw"])
-        self.assertEqual(t["translated"], {})
+        self.assertEqual(sorted(t["unsure"]), ["en", "sw"])
+        self.assertEqual((t["auto"], t["translated"]), ({}, {}))
+        self.assertEqual(vs.choose(t, ["en", "sw"]), [])                      # never automatic
+        self.assertEqual(vs.label("sw", "auto", translated=None),
+                         "Swahili (automatic captions, may be machine-translated)")
 
     def test_automatic_mode_prefers_uploader_then_original_captions_never_translations(self):
         t = vs.source_tracks(YOUTUBE_LIKE)

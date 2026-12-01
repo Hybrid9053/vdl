@@ -83,44 +83,108 @@ def hand_back_dir(files_dir):
     return os.path.join(files_dir, "playback")
 
 
-def read_hand_backs(folder):
+MAX_POSITION_MS = 7 * 24 * 3600 * 1000      # nothing VDL plays is a week long
+MAX_TEXT = 64
+
+
+def _whole_ms(value):
+    """A non-negative whole number of milliseconds within reason, else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value != value or value < 0 or value > MAX_POSITION_MS:          # NaN, negative, absurd
+        return None
+    return int(value)
+
+
+def _short_text(value):
+    return value if isinstance(value, str) and 0 < len(value) <= MAX_TEXT and value.isprintable() else None
+
+
+def parse_hand_back(data):
     """
-    The player's hand-back files, oldest first, each read once (deleted after
-    reading). Broken files are dropped. -> [{"item_id", "position_ms",
-    "duration_ms", "subtitle", "error"}]
+    One hand-back as written by the player -> {"item_id", "position_ms",
+    "duration_ms", "subtitle", "error"}, or None when it can't be used. Each
+    field is checked on its own: a bad subtitle value doesn't cost the position.
     """
+    if not isinstance(data, dict):
+        return None
+    key = data.get("key")
+    if isinstance(key, bool) or not isinstance(key, (str, int)) or not str(key).isdigit():
+        return None
+    duration = data.get("duration_ms")
+    duration = _whole_ms(duration) if duration not in (None, -1) else None
+    duration = duration or None                                        # 0 = unknown
+    position = _whole_ms(data.get("position_ms", 0))
+    if position is None or (duration and position > duration + 60000):
+        return None                                                    # unreasonable position
+    return {"item_id": int(key), "position_ms": position, "duration_ms": duration,
+            "subtitle": _short_text(data.get("subtitle")), "error": _short_text(data.get("error"))}
+
+
+def _hand_back_files(folder):
     try:
         names = [n for n in os.listdir(folder) if n.endswith(".json")]
     except OSError:
         return []
-    paths = sorted((os.path.join(folder, n) for n in names), key=lambda p: os.path.getmtime(p))
     out = []
-    for path in paths:
+    for name in names:
+        path = os.path.join(folder, name)
+        try:
+            out.append((os.path.getmtime(path), path))
+        except OSError:
+            pass                                                       # gone meanwhile
+    return [p for _, p in sorted(out)]
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def read_hand_backs(folder):
+    """The usable hand-backs, oldest first: [(path, hand_back)] (files are not removed)."""
+    out = []
+    for path in _hand_back_files(folder):
         try:
             with open(path, encoding="utf-8") as fh:
-                data = json.load(fh)
-            out.append({"item_id": int(data["key"]),
-                        "position_ms": max(0, int(data.get("position_ms") or 0)),
-                        "duration_ms": int(data["duration_ms"]) if int(data.get("duration_ms") or -1) > 0 else None,
-                        "subtitle": data.get("subtitle") or None,
-                        "error": data.get("error") or None})
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
-        finally:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+                hb = parse_hand_back(json.load(fh))
+        except (OSError, ValueError):
+            hb = None
+        if hb is not None:
+            out.append((path, hb))
     return out
 
 
 def apply_hand_backs(store, folder):
-    """Save positions from the player into the history. Returns how many were saved."""
+    """
+    Save positions from the player into the history, oldest first (so the
+    newest wins). A file is removed only after it was handled: unusable files
+    are dropped, a file whose save failed stays for the next try - and one
+    bad file never stops the others. Returns how many were saved.
+    """
     saved = 0
-    for hb in read_hand_backs(folder):
+    for path in _hand_back_files(folder):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                hb = parse_hand_back(json.load(fh))
+        except OSError:
+            continue                                   # can't read it now: try again later
+        except ValueError:
+            hb = None
+        if hb is None:
+            _remove(path)                              # broken or foreign: never usable
+            continue
         if hb["error"] and not hb["position_ms"]:
-            continue                       # never started: keep the old position
-        if store.save_playback(hb["item_id"], hb["position_ms"], hb["duration_ms"],
-                               subtitle=hb["subtitle"]) is not None:
-            saved += 1
+            _remove(path)                              # never started: keep the old position
+            continue
+        try:
+            if store.save_playback(hb["item_id"], hb["position_ms"], hb["duration_ms"],
+                                   subtitle=hb["subtitle"]) is not None:
+                saved += 1
+        except Exception as e:
+            print("VDL: could not save a playback position (kept for later):", repr(e))
+            continue
+        _remove(path)
     return saved

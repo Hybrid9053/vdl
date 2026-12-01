@@ -77,7 +77,7 @@ for apk in "$WORK"/*.apk; do
   # the history database module exists since v2.6.0
   [ "$(printf '%s\n' 2.6.0 "$VERSION" | sort -V | head -1)" = 2.6.0 ] && files="$files vdl_store.pyc vdl_net.pyc vdl_ui.pyc vdl_files.pyc vdl_sense.pyc vdl_collect.pyc"
   # player, subtitles, Library pictures, older downloads: since v2.7.0
-  [ "$(printf '%s\n' 2.7.0 "$VERSION" | sort -V | head -1)" = 2.7.0 ] && files="$files vdl_player.pyc vdl_subtitles.pyc vdl_thumbs.pyc vdl_legacy.pyc"
+  [ "$(printf '%s\n' 2.7.0 "$VERSION" | sort -V | head -1)" = 2.7.0 ] && files="$files vdl_player.pyc vdl_subtitles.pyc vdl_thumbs.pyc vdl_legacy.pyc vdl_text.pyc vdl_notices.pyc"
   for f in $files; do
     grep -qx "$f" <<<"$app_files" || bad "app file $f missing"
   done
