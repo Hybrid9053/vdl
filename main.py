@@ -2205,7 +2205,57 @@ class VDLApp(App):
                 root.collect_links(text)
 
 
+def usable_screen():
+    """
+    The screen area free of panels and docks (x, y, width, height) from SDL2,
+    which Kivy ships - or None when it can't be asked (then defaults are used).
+    """
+    import ctypes
+    import ctypes.util
+    import glob
+    import kivy
+    here = os.path.dirname(kivy.__file__)
+    names = (glob.glob(os.path.join(here, "..", "Kivy.libs", "libSDL2-*.so*"))       # Linux wheels
+             + glob.glob(os.path.join(here, ".dylibs", "SDL2*"))                       # macOS wheels
+             + glob.glob(os.path.join(sys.prefix, "share", "sdl2", "bin", "SDL2.dll"))  # Windows (kivy_deps)
+             + [ctypes.util.find_library("SDL2") or ""])
+
+    class Rect(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int), ("w", ctypes.c_int), ("h", ctypes.c_int)]
+    for name in names:
+        if not name or any(k in os.path.basename(name).lower() for k in ("image", "mixer", "ttf")):
+            continue
+        try:
+            rect = Rect()
+            if ctypes.CDLL(name).SDL_GetDisplayUsableBounds(0, ctypes.byref(rect)) == 0 and rect.h > 0:
+                return rect.x, rect.y, rect.w, rect.h
+        except (OSError, AttributeError):
+            continue
+    return None
+
+
+def fit_desktop_window(width=440, height=820, min_width=380, min_height=560):
+    """Open the window fully on screen (never taller than the free area), centred,
+    resizable down to a size where the layout still works."""
+    w, h = dp(width), dp(height)
+    Window.minimum_width, Window.minimum_height = dp(min_width), dp(min_height)
+    try:
+        area = usable_screen()
+    except Exception:
+        area = None
+    if area:
+        x, y, aw, ah = area
+        frame = dp(48)                             # the window's own title bar + a margin
+        h = max(dp(min_height), min(h, ah - frame))
+        w = min(w, aw - dp(24))
+        Window.size = (w, h)
+        Window.left = int(x + (aw - w) / 2)
+        Window.top = int(y + max(dp(8), (ah - h - frame) / 2 + frame - dp(8)))
+    else:
+        Window.size = (w, min(h, dp(700)))
+
+
 if __name__ == "__main__":
     if not core.IS_ANDROID:
-        Window.size = (dp(420), dp(820))
+        fit_desktop_window()
     VDLApp().run()

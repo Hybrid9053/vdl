@@ -28,6 +28,11 @@ Watch, understand and organise what you downloaded - inside VDL
   moved, renamed or deleted
 - **Desktop**: Play opens your computer's player; subtitles are saved next to
   the video with the same name, so VLC, mpv and most players show them
+- **Fix: TikTok downloads** failed with "HTTP Error 403: Forbidden" (and kept
+  retrying): TikTok now requires the cookies it sets while a video is read,
+  and VDL downloaded in a new session without them. Affects 2.6.0 and earlier
+- **Fix (desktop)**: the window no longer opens taller than the screen - it
+  fits the free screen area, centred, and can be resized
 
 **Good to know**
 - The Android app is about 3.6 MB bigger (the Media3 player library)

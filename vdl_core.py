@@ -1147,6 +1147,9 @@ class DownloadManager:
                                                 ie_key=info.get("ie_key"))
                 if not info:
                     raise RuntimeError(job.error or "no video found at this link")
+                # cookies the site set while the video was read (TikTok refuses the
+                # video file without them): given to the download sessions below
+                job._site_cookies = list(ydl.cookiejar)
             if self._stopped(job):
                 raise DownloadCancelled("cancelled by user")
             job.title = info.get("title") or job.url
@@ -1238,6 +1241,7 @@ class DownloadManager:
             job.method = "ytdlp-turbo" if turbo else "ytdlp"
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
+                _give_cookies(ydl, job)
                 result = ydl.process_ie_result(info, download=True)
         except yt_dlp.utils.DownloadError as e:
             turbo_used = any(f.get("_vdl_turbo") for f in info.get("formats") or [])
@@ -1247,16 +1251,17 @@ class DownloadManager:
             self._log("Turbo was refused by the site - retrying with a single connection")
             if job is not None:
                 job.error = None
-            return self._run_format_plain(base, original_info, fmt, outtmpl, extra)
+            return self._run_format_plain(base, original_info, fmt, outtmpl, extra, job=job)
         return _checked_result(result, verify=not FFMPEG and not opts.get("postprocessors"))
 
-    def _run_format_plain(self, base, info, fmt, outtmpl=None, extra=None):
+    def _run_format_plain(self, base, info, fmt, outtmpl=None, extra=None, job=None):
         """Same as _run_format, without Turbo or aria2 (used as a fallback)."""
         opts = dict(base, format=fmt)
         if outtmpl:
             opts["outtmpl"] = outtmpl
         opts.update(extra or {})
         with yt_dlp.YoutubeDL(opts) as ydl:
+            _give_cookies(ydl, job)
             result = ydl.process_ie_result(copy.deepcopy(info), download=True)
         return _checked_result(result, verify=not FFMPEG and not opts.get("postprocessors"))
 
@@ -1324,6 +1329,7 @@ class DownloadManager:
         plain = {k: v for k, v in opts.items()
                  if k not in ("external_downloader", "external_downloader_args")}
         with yt_dlp.YoutubeDL(plain) as ydl:
+            _give_cookies(ydl, job)                       # (so the Cookie header below has them)
             res = ydl.process_ie_result(copy.deepcopy(info), download=False)
             if not res or res.get("requested_formats") or res.get("fragments"):
                 return None
@@ -1478,6 +1484,16 @@ class DownloadManager:
                          + ("no H.264 + AAC pair was found to merge on Android"
                             if IS_ANDROID else "install ffmpeg to download it"))
             raise
+
+
+def _give_cookies(ydl, job):
+    """A new yt-dlp session gets the cookies the site set while VDL read the
+    video (job._site_cookies) - some sites (TikTok) refuse the file without them."""
+    for cookie in getattr(job, "_site_cookies", None) or ():
+        try:
+            ydl.cookiejar.set_cookie(cookie)
+        except Exception:
+            pass
 
 
 def _checked_result(result, verify=True):
