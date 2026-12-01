@@ -169,6 +169,20 @@ class JobRow(_Row):
     """One download in the Activity list (data comes from Root.activity_data)."""
 
 
+class PendingRow(_Row):
+    """One collected link in Collect (data comes from Root.collect_data)."""
+    sub = StringProperty("")
+    sub_color = ListProperty(hexc(MUTED))
+    thumb = StringProperty("")
+    chip = StringProperty("")
+    chip_style = StringProperty("ghost")
+
+    def do_chip(self):
+        root = app_root()
+        if root:
+            root.collect_chip(self.key, self)
+
+
 class LibraryRow(_Row):
     """One finished download in the Library (data comes from Root.library_data)."""
     sub = StringProperty("")
@@ -410,6 +424,101 @@ KV = """
             disabled: not root.action2
             on_release: root.do_action(2)
 
+<PendingRow>:
+    orientation: 'horizontal'
+    padding: dp(10), dp(10), dp(10), dp(10)
+    spacing: dp(10)
+    canvas.before:
+        Color:
+            rgba: hexc(ui.SURFACE)
+        RoundedRectangle:
+            pos: self.x, self.y + dp(4)
+            size: self.width, self.height - dp(8)
+            radius: [dp(14)]
+    FloatLayout:
+        size_hint: None, None
+        size: dp(92), dp(52)
+        pos_hint: {'center_y': 0.5}
+        canvas.before:
+            Color:
+                rgba: hexc(ui.LINE)
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(8)]
+        LineIcon:
+            kind: 'collect'
+            tint: hexc(ui.SILVER_DIM)
+            size_hint: None, None
+            size: dp(22), dp(22)
+            pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+            opacity: 0 if root.thumb else 1
+        Image:
+            source: root.thumb
+            fit_mode: 'cover'
+            size_hint: 1, 1
+            pos_hint: {'x': 0, 'y': 0}
+            opacity: 1 if root.thumb else 0
+    BoxLayout:
+        orientation: 'vertical'
+        spacing: dp(2)
+        Label:
+            text: root.title
+            bold: True
+            font_size: '14sp'
+            color: hexc(ui.WHITE)
+            text_size: self.width, None
+            shorten: True
+            halign: 'left'
+            size_hint_y: None
+            height: dp(20)
+        Label:
+            text: root.sub
+            font_size: '12sp'
+            color: root.sub_color
+            text_size: self.width, None
+            shorten: True
+            halign: 'left'
+            size_hint_y: None
+            height: dp(18)
+        AnchorLayout:
+            anchor_x: 'left'
+            FlatButton:
+                text: root.chip
+                style: root.chip_style
+                font_size: '12sp'
+                size_hint: None, None
+                height: dp(26)
+                width: (self.texture_size[0] + dp(20)) if root.chip else 0
+                opacity: 1 if root.chip else 0
+                disabled: not root.chip
+                on_release: root.do_chip()
+    BoxLayout:
+        orientation: 'vertical'
+        spacing: dp(6)
+        size_hint: None, None
+        width: dp(84)
+        height: dp(70) if root.action2 else dp(32)
+        pos_hint: {'center_y': 0.5}
+        FlatButton:
+            text: root.action
+            style: root.action_style
+            font_size: '12sp'
+            size_hint_y: None
+            height: dp(32)
+            opacity: 1 if root.action else 0
+            disabled: not root.action
+            on_release: root.do_action(1)
+        FlatButton:
+            text: root.action2
+            style: root.action2_style
+            font_size: '12sp'
+            size_hint_y: None
+            height: dp(32) if root.action2 else 0
+            opacity: 1 if root.action2 else 0
+            disabled: not root.action2
+            on_release: root.do_action(2)
+
 <LibraryRow>:
     orientation: 'horizontal'
     padding: dp(14), dp(10), dp(10), dp(10)
@@ -628,18 +737,16 @@ KV = """
             name: 'collect'
             BoxLayout:
                 orientation: 'vertical'
-                padding: dp(16), dp(4), dp(16), dp(8)
-                spacing: dp(12)
-                Muted:
-                    text: 'Paste links here, or share them to VDL from any app (YouTube, TikTok, a browser...). Magnet links and .torrent files work too.'
+                padding: dp(14), dp(2), dp(14), dp(4)
+                spacing: dp(10)
                 TextInput:
                     id: link_input
-                    hint_text: 'Paste one or more links'
+                    hint_text: 'Paste one or more links - or share them to VDL from any app'
                     multiline: True
                     size_hint_y: None
-                    height: dp(112)
+                    height: dp(86)
                     font_size: '15sp'
-                    padding: dp(14), dp(14)
+                    padding: dp(14), dp(12)
                     background_normal: ''
                     background_active: ''
                     background_color: hexc(ui.SURFACE)
@@ -649,33 +756,72 @@ KV = """
                     selection_color: hexc(ui.SILVER)[:3] + [0.35]
                 BoxLayout:
                     size_hint_y: None
-                    height: dp(50)
-                    spacing: dp(10)
+                    height: dp(48)
+                    spacing: dp(8)
                     FlatButton:
                         text: 'Paste'
                         on_release: root.paste()
                     FlatButton:
+                        text: 'Preview'
+                        on_release: root.preview_from_input()
+                    FlatButton:
                         text: 'Download'
                         style: 'primary'
-                        font_size: '16sp'
                         on_release: root.add_from_input()
-                SettingChoice:
-                    title: 'Quality'
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(40)
+                    spacing: dp(8)
+                    Label:
+                        text: 'Quality for Download'
+                        color: hexc(ui.MUTED)
+                        font_size: '13sp'
+                        text_size: self.size
+                        halign: 'left'
+                        valign: 'middle'
                     FlatSpinner:
                         text: root.quality_label
                         values: root.quality_values
+                        font_size: '13sp'
                         size_hint_x: None
-                        width: dp(170)
+                        width: dp(150)
                         on_text: root.set_choice('quality_label', self.text)
-                SettingToggle:
-                    title: 'Whole playlists'
-                    sub: 'A playlist or channel link downloads every video'
-                    active: root.playlist
-                    on_release: root.toggle('playlist')
-                Widget:
-                Muted:
-                    text: root.collect_note
-                    markup: True
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(36) if root.collect_data else 0
+                    opacity: 1 if root.collect_data else 0
+                    spacing: dp(8)
+                    Label:
+                        text: root.collect_summary
+                        color: hexc(ui.SILVER)
+                        font_size: '13sp'
+                        text_size: self.size
+                        halign: 'left'
+                        valign: 'middle'
+                        shorten: True
+                    FlatButton:
+                        text: 'Clear'
+                        font_size: '12sp'
+                        size_hint_x: None
+                        width: dp(64)
+                        disabled: not root.collect_data
+                        on_release: root.collect_clear()
+                    FlatButton:
+                        text: 'Get all'
+                        style: 'primary'
+                        font_size: '12sp'
+                        size_hint_x: None
+                        width: dp(80)
+                        disabled: not root.collect_data
+                        on_release: root.collect_get_all()
+                RelativeLayout:
+                    ListView:
+                        id: collect_list
+                        viewclass: 'PendingRow'
+                        data: root.collect_data
+                    EmptyNote:
+                        text: root.collect_note
+                        opacity: 0 if root.collect_data else 1
 
         # ---------------- ACTIVITY
         Screen:
@@ -866,6 +1012,11 @@ KV = """
                         sub: 'A playlist or channel link downloads every video'
                         active: root.playlist
                         on_release: root.toggle('playlist')
+                    SettingToggle:
+                        title: 'Shared links start right away'
+                        sub: 'Off: links shared to VDL wait in Collect for a preview'
+                        active: root.share_starts
+                        on_release: root.toggle('share_starts')
                     SettingToggle:
                         title: 'Notifications'
                         sub: 'Tell me when a download is ready or failed'

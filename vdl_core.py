@@ -252,6 +252,32 @@ def engine_description(use_aria2=True, fragments=8):
 
 
 # --------------------------------------------------------------------------- updates
+def ssl_context():
+    """HTTPS context with certifi's certificates (Android has no system store for Python)."""
+    import ssl
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return None
+
+
+_SITE_NAMES = {"youtube": "YouTube", "youtubetab": "YouTube", "tiktok": "TikTok", "instagram": "Instagram",
+               "facebook": "Facebook", "twitter": "X (Twitter)", "vimeo": "Vimeo", "soundcloud": "SoundCloud",
+               "dailymotion": "Dailymotion", "reddit": "Reddit", "twitch:vod": "Twitch", "bilibili": "Bilibili"}
+
+
+def site_name(extractor, url):
+    """Friendly site name: 'YouTube', or the web address for direct files."""
+    name = _SITE_NAMES.get((extractor or "").lower())
+    if name:
+        return name
+    if not extractor or extractor.lower() in ("generic", "html5mediaembed"):
+        host = urlparse(url or "").hostname or ""
+        return (host[4:] if host.startswith("www.") else host) or None
+    return extractor
+
+
 def version_tuple(version):
     """'v2.10.1' -> (2, 10, 1); used to compare release versions."""
     return tuple(int(n) for n in re.findall(r"\d+", version or "")[:3])
@@ -279,16 +305,10 @@ def check_for_update(timeout=6, current=None, abi=None):
     abi: this phone's CPU type, to pick the smallest matching APK.
     """
     import json
-    import ssl
     import urllib.request
     current = current or __version__
     try:
-        context = None
-        try:
-            import certifi
-            context = ssl.create_default_context(cafile=certifi.where())
-        except ImportError:
-            pass
+        context = ssl_context()
         request = urllib.request.Request(UPDATE_API, headers={
             "Accept": "application/vnd.github+json", "User-Agent": f"VDL/{current}"})
         with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
@@ -334,7 +354,8 @@ class Job:
         self.finished = None
         # Filled from the video info (saved in the history database)
         self.item_id = None
-        self.site = None
+        self.site = None         # friendly name ("YouTube")
+        self.extractor = None    # yt-dlp's name ("Youtube"), part of source_key
         self.video_id = None
         self.duration = None
         self.thumbnail = None
@@ -794,7 +815,8 @@ class DownloadManager:
             if current["state"] != vdl_store.QUEUED:
                 manual = current["state"] in (vdl_store.FAILED, vdl_store.CANCELLED, vdl_store.PAUSED)
                 detail = {vdl_store.RETRY_WAIT: "automatic retry",
-                          vdl_store.WAITING_NETWORK: "connection is back"}.get(current["state"], "resumed by user")
+                          vdl_store.WAITING_NETWORK: "connection is back",
+                          vdl_store.PENDING: "started from Collect"}.get(current["state"], "resumed by user")
                 if manual:
                     job.attempts = 0
                 self.store.transition(job.item_id, vdl_store.QUEUED, detail=detail,
@@ -889,8 +911,8 @@ class DownloadManager:
             fields["title"] = job.title
         if job.site:
             fields["site"] = job.site
-            if job.video_id:
-                fields["source_key"] = vdl_store.source_key(job.site, job.video_id)
+        if job.extractor and job.video_id:
+            fields["source_key"] = vdl_store.source_key(job.extractor, job.video_id)
         for attr, col in (("duration", "duration_s"), ("thumbnail", "thumbnail_url"),
                           ("uploader", "uploader")):
             value = getattr(job, attr)
@@ -1125,7 +1147,8 @@ class DownloadManager:
             if self._stopped(job):
                 raise DownloadCancelled("cancelled by user")
             job.title = info.get("title") or job.url
-            job.site = info.get("extractor_key") or info.get("ie_key") or info.get("extractor")
+            job.extractor = info.get("extractor_key") or info.get("ie_key") or info.get("extractor")
+            job.site = site_name(job.extractor, job.url)
             job.video_id = info.get("id")
             job.duration = info.get("duration")
             job.thumbnail = info.get("thumbnail") or _first_thumbnail(info)

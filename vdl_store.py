@@ -376,6 +376,17 @@ class Store:
         """Items waiting to be started again automatically (retry_wait / waiting_network)."""
         return self.list_items(states=(RETRY_WAIT, WAITING_NETWORK), newest_first=False)
 
+    # ----- Collect (pending links)
+    def pending(self):
+        """Links collected for preview, oldest first."""
+        return self.list_items(states=(PENDING,), newest_first=False)
+
+    def find_pending(self, url):
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM items WHERE url_key=? AND state=?",
+                                     (normalize_url(url), PENDING)).fetchone()
+        return self._row(row)
+
     # ----- Library
     LIBRARY_STATES = (DONE, MISSING)        # (skipped items are not kept - see vdl_core)
     CATEGORIES = ("Video", "Audio", "Torrents", "Files")

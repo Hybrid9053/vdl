@@ -100,6 +100,27 @@ Step 5 of 7 - Library:
   restored downloads showed a wrong "Done in" time
 - Tests: 12 new (search incl. wildcards, filters, counts, file helpers)
 
+Step 6 of 7 - Collect (preview before downloading):
+- **Preview** button next to Download: links go to a "Collected" list and are
+  read in the background - thumbnail, title, site, length, channel and the
+  **qualities you can get with an estimated size** (the same format choice
+  the download makes: on Android the estimate was within 0.2 % of the real
+  file)
+- **Quality per link** (tap the chip), **Get** one or **Get all**, Remove,
+  Clear; the total estimated size is shown
+- Playlists expand into their videos (titles, lengths, thumbnails)
+- **Already in your Library**: a link you downloaded before is marked, with
+  Open and "Get again"; unreadable links say why and offer "Try again"
+- Collected links survive restarts (links not read yet are read again)
+- Setting **"Shared links start right away"** (on by default, as before);
+  off = links shared to VDL wait in Collect for a preview. Tapped magnet
+  links / .torrent files always start
+- Friendly site names everywhere ("YouTube", or the web address of a direct
+  file); direct files show their size (asked from the server, no download)
+- New modules: `vdl_sense.py` (read a link), `vdl_collect.py` (Collect)
+- Tests: 18 new (size estimates for Android / desktop / no-ffmpeg, labels,
+  previews, playlists, duplicates, errors, restarts, Get)
+
 ## 2.5.0 - Reliability release
 Fixes from the engineering audit (docs/AUDIT.md):
 - **No duplicate downloads**: the same link or video added twice (double tap,

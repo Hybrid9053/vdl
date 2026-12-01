@@ -291,7 +291,8 @@ class EngineHistory(StoreCase):
         def process(m, job):
             job.status, job.started = core.WORKING, time.time()
             m.on_update(job)
-            job.title, job.site, job.video_id, job.duration = "Clip", "Youtube", "abc", 61.0
+            job.title, job.site, job.video_id, job.duration = "Clip", "YouTube", "abc", 61.0
+            job.extractor = "Youtube"
             job.downloaded, job.total = 600, 1234
             m.on_update(job)
             if job.url.endswith("bad"):
@@ -305,7 +306,7 @@ class EngineHistory(StoreCase):
         items = {i["url"]: i for i in self.reopen().list_items()}
         ok, bad = items["https://youtu.be/abc"], items["https://a/bad"]
         self.assertEqual((ok["state"], ok["title"], ok["site"], ok["source_key"]),
-                         (st.DONE, "Clip", "Youtube", "Youtube:abc"))
+                         (st.DONE, "Clip", "YouTube", "Youtube:abc"))
         self.assertEqual((ok["file_path"], ok["bytes_total"], ok["kind"], ok["category"]),
                          (video, 1234, "video", "Video"))
         self.assertEqual((bad["state"], bad["error"]), (st.FAILED, "video unavailable"))

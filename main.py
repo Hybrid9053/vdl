@@ -34,6 +34,7 @@ if (hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ) and 
 import vdl_core as core  # noqa: E402
 import vdl_net  # noqa: E402
 import vdl_store  # noqa: E402
+import vdl_collect  # noqa: E402
 import vdl_files  # noqa: E402
 import vdl_ui as ui  # noqa: E402
 
@@ -390,6 +391,9 @@ class Root(BoxLayout):
     activity_badge = StringProperty("")
     activity_data = ListProperty([])
     library_data = ListProperty([])
+    collect_data = ListProperty([])
+    collect_summary = StringProperty("")
+    share_starts = BooleanProperty(True)
     library_query = StringProperty("")
     library_category = StringProperty("All")
     library_empty = StringProperty("Finished downloads appear here.")
@@ -420,6 +424,7 @@ class Root(BoxLayout):
             self.turbo = s.get("turbo_v2", True)
             self.wifi_only = s.get("wifi_only", False)
             self.notify = s.get("notify", True)
+            self.share_starts = s.get("share_starts", True)
         super().__init__(**kw)
         self.manager = None            # the batch new links are added to
         self.managers = []             # every batch whose downloads are still listed
@@ -436,6 +441,14 @@ class Root(BoxLayout):
         self._submit_lock = threading.RLock()
         self.scheduler = None
         self._restore_history()
+        self.collector = None
+        self._collect_dirty = True
+        self.collect_items = {}
+        if self.history is not None:
+            # Collect: links waiting for a preview / decision, read in the background
+            self.collector = vdl_collect.Collector(
+                self.history, os.path.join(App.get_running_app().user_data_dir, "thumbs"),
+                on_change=self._mark_collect_dirty).start()
         if self.history is not None:
             # starts downloads again after a temporary error / when the connection is back
             self.scheduler = core.Scheduler(self.history, self._submit,
@@ -449,7 +462,9 @@ class Root(BoxLayout):
     def _collect_note(self):
         if self.history is None:
             return "History is off in this window (another VDL window is open)."
-        return "Downloads continue in the background and after VDL is closed."
+        return ("Tap Preview to see what a link is - title, length, qualities and size - "
+                "before downloading it.\n\nDownloads continue in the background, "
+                "even after VDL is closed.")
 
     # ----- navigation
     def show_tab(self, name):
@@ -546,7 +561,7 @@ class Root(BoxLayout):
             return
         self.store.put("settings", quality=self.quality_label, parallel=self.parallel_label,
                        playlist=self.playlist, turbo_v2=self.turbo, wifi_only=self.wifi_only,
-                       notify=self.notify)
+                       notify=self.notify, share_starts=self.share_starts)
 
     def open_folder(self):
         os.makedirs(self.folder, exist_ok=True)
@@ -650,10 +665,148 @@ class Root(BoxLayout):
             if self.notify:
                 notify_finished(job)
 
+    # ----- collect (preview before downloading)
+    def _mark_collect_dirty(self):
+        self._collect_dirty = True                 # (called from reader threads)
+
+    def preview_from_input(self):
+        box = self.ids.link_input
+        if self.collect_links(box.text):
+            box.text = ""
+            box.focus = False
+
+    def collect_links(self, text):
+        """Add links to Collect for a preview instead of downloading them now."""
+        urls = core.extract_urls(text if isinstance(text, str) else " ".join(text))
+        if not urls:
+            self.say("That doesn't look like a link (http://, https:// or magnet:)")
+            return False
+        if self.collector is None:
+            self.say("Preview isn't available in this window - downloading instead")
+            return self.add_links(text)
+        added, existing = self.collector.add(urls, quality=QUALITY_LABELS.get(self.quality_label, "best"))
+        self.say(f"Reading {added} link{'s' if added != 1 else ''}..." if added else "Already in Collect"
+                 + (f" ({existing} already in Collect)" if added and existing else ""))
+        self.show_tab("collect")
+        return True
+
+    def _refresh_collect(self):
+        if not self._collect_dirty or self.collector is None:
+            return
+        self._collect_dirty = False
+        try:
+            items = self.collector.items()
+        except Exception as e:
+            print("VDL: could not read Collect:", e)
+            return
+        labels = {k: v[0] for k, v in core.QUALITIES.items()}
+        data, self.collect_items, total, sized = [], {}, 0, 0
+        for item in items:
+            meta = item.get("meta") or {}
+            key = f"col:{item['id']}"
+            self.collect_items[key] = item
+            parts = [p for p in (item.get("site"),
+                                 core.human_time(item["duration_s"]) if item.get("duration_s") else None,
+                                 item.get("uploader")) if p]
+            sub, sub_color, chip, chip_style = "  -  ".join(parts), ui.MUTED, "", "ghost"
+            a1, s1, a2 = "Get", "primary", "Remove"
+            qualities = {q["key"]: q for q in meta.get("qualities") or []}
+            chosen = qualities.get(item.get("quality") or "best")
+            if not meta.get("probed"):
+                sub = "Reading link..."
+            elif meta.get("error"):
+                sub, sub_color, chip = f"Couldn't read it: {meta['error']}", ui.RED, "Try again"
+            elif meta.get("duplicate"):
+                sub, chip, chip_style = "Already in your Library", "Open", "primary"
+                a1, s1 = "Get again", "ghost"
+            elif item.get("kind") == "torrent":
+                sub = sub or "Torrent"
+            elif chosen:
+                size = f"  -  {core.human_size(chosen['size'])}" if chosen.get("size") else ""
+                chip = f"{chosen['label']}{size}"
+                if chosen.get("size"):
+                    total, sized = total + chosen["size"], sized + 1
+            else:
+                chip = labels.get(item.get("quality") or "best", "Best available")
+            if meta.get("playlist") and not meta.get("error"):
+                sub = f"{meta['playlist']}  -  {sub}" if sub else meta["playlist"]
+            data.append({"key": key, "title": item.get("title") or item["url"], "sub": sub,
+                         "sub_color": hexc(sub_color), "thumb": meta.get("thumb") or "",
+                         "chip": chip, "chip_style": chip_style,
+                         "action": a1, "action_style": s1, "action2": a2, "action2_style": "ghost"})
+        self.collect_data = data
+        n = len(data)
+        self.collect_summary = (f"{n} collected" + (f"  -  about {core.human_size(total)}" if sized else "")
+                                if n else "")
+
+    def collect_action(self, key, action):
+        item = self.collect_items.get(key)
+        if item is None or self.collector is None:
+            return
+        if action in ("Get", "Get again"):
+            self._collect_start([item])
+            self.say(f"Started: {item.get('title') or item['url']}")
+        elif action == "Remove":
+            self.collector.remove(item["id"])
+
+    def collect_chip(self, key, row):
+        """The chip under a collected link: choose quality / open the Library copy / read again."""
+        item = self.collect_items.get(key)
+        if item is None:
+            return
+        meta = item.get("meta") or {}
+        if meta.get("error"):
+            self.collector.retry(item["id"])
+            return
+        if meta.get("duplicate"):
+            try:
+                vdl_files.open_file(meta["duplicate"]["file_path"])
+            except vdl_files.FileProblem as e:
+                self.say(str(e))
+            return
+        choices = meta.get("qualities") or [{"key": k, "label": v[0], "size": None}
+                                            for k, v in core.QUALITIES.items()]
+        from kivy.uix.dropdown import DropDown
+        dropdown = DropDown(auto_width=False, width=dp(200))
+        for q in choices:
+            text = q["label"] + (f"  -  {core.human_size(q['size'])}" if q.get("size") else "")
+            button = ui.FlatButton(text=text, size_hint_y=None, height=dp(44), font_size="13sp")
+            button.style = "primary" if q["key"] == (item.get("quality") or "best") else "ghost"
+            button.bind(on_release=lambda b, k=q["key"]: (self.collector.set_quality(item["id"], k),
+                                                          dropdown.dismiss()))
+            dropdown.add_widget(button)
+        anchor = [c for c in row.walk(restrict=True) if isinstance(c, ui.FlatButton) and c.text == row.chip]
+        dropdown.open(anchor[0] if anchor else row)
+
+    def collect_get_all(self):
+        if self.collector is None:
+            return
+        items = self.collector.ready()
+        start = [i for i in items if not (i.get("meta") or {}).get("duplicate")
+                 and not (i.get("meta") or {}).get("error")]
+        held = len(items) - len(start)
+        if not start:
+            self.say("Nothing to start - these are already in your Library or couldn't be read")
+            return
+        self._collect_start(start)
+        self.say(f"Started {len(start)} download{'s' if len(start) != 1 else ''}"
+                 + (f" - {held} left in Collect (already downloaded or unreadable)" if held else ""))
+        self.show_tab("activity")
+
+    def collect_clear(self):
+        if self.collector is not None:
+            self.collector.remove(*[i["id"] for i in self.collector.items()])
+
+    def _collect_start(self, items):
+        self._submit(items)
+        self._mark_collect_dirty()
+
     # ----- row buttons
     def row_action(self, key, action):
         if key.startswith("lib:"):
             return self.library_action(key, action)
+        if key.startswith("col:"):
+            return self.collect_action(key, action)
         job, manager = self.rows.get(key, (None, None))
         if job is None:
             return
@@ -695,6 +848,14 @@ class Root(BoxLayout):
             print("VDL: could not update history:", e)
 
     def row_details(self, key):
+        if key.startswith("col:"):
+            item = self.collect_items.get(key)
+            if item is not None:
+                job = core.Job.from_item(dict(item, state=vdl_store.QUEUED))
+                job.status, job.note = core.QUEUED, ""
+                job.error = (item.get("meta") or {}).get("error")
+                self.show_job_details(job)
+            return
         if key.startswith("lib:"):
             entry = self.library_items.get(key)
             job = core.Job.from_item(entry) if isinstance(entry, dict) else entry
@@ -972,6 +1133,7 @@ class Root(BoxLayout):
         self.activity_badge = str(busy) if busy else ""
         if self._library_dirty and self.tab == "library":
             self._refresh_library()
+        self._refresh_collect()
 
     def _row_data(self, job, manager):
         status = job.status_text()
@@ -1103,9 +1265,13 @@ class VDLApp(App):
     def _on_new_intent(self, intent):
         # Shared links, tapped magnet links and opened .torrent files all become
         # new downloads right away (joining any that are already running).
-        text, _start_now = android_intent_links(intent)
+        text, start_now = android_intent_links(intent)
         if text:
-            self.root_widget.add_links(text)
+            root = self.root_widget
+            if start_now or root.share_starts:     # tapped magnet / .torrent always start
+                root.add_links(text)
+            else:
+                root.collect_links(text)
 
 
 if __name__ == "__main__":
