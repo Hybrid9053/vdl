@@ -73,10 +73,18 @@ for apk in "$WORK"/*.apk; do
   done
   [[ "$abis" == *arm64-v8a* ]] && { unzip -l "$apk" "lib/arm64-v8a/libaria2c.so" >/dev/null 2>&1 && ok "torrent engine (aria2) included" || bad "aria2 missing"; }
   app_files="$(unzip -p "$apk" assets/private.tar | gunzip 2>/dev/null | tar -t 2>/dev/null)"
-  for f in main.pyc vdl_core.pyc vdl_torrent.pyc android_muxer.pyc yt_dlp.zip; do
+  files="main.pyc vdl_core.pyc vdl_torrent.pyc android_muxer.pyc yt_dlp.zip"
+  # the history database module exists since v2.6.0
+  [ "$(printf '%s\n' 2.6.0 "$VERSION" | sort -V | head -1)" = 2.6.0 ] && files="$files vdl_store.pyc"
+  for f in $files; do
     grep -qx "$f" <<<"$app_files" || bad "app file $f missing"
   done
   grep -qx "yt_dlp.zip" <<<"$app_files" && ok "app code + yt-dlp present"
+  for abi in $abis; do      # history database (v2.6+) needs Python's sqlite3 module
+    bundle="$(unzip -p "$apk" "lib/$abi/libpybundle.so" | gunzip 2>/dev/null | tar -t 2>/dev/null)"
+    grep -q "modules/_sqlite3\." <<<"$bundle" && unzip -l "$apk" "lib/$abi/libsqlite3.so" >/dev/null 2>&1 \
+      || bad "sqlite3 missing for $abi"
+  done
 done
 
 if [ -n "$SERIAL" ]; then

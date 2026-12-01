@@ -28,6 +28,7 @@ from urllib.parse import urlparse
 import yt_dlp
 from yt_dlp.utils import DownloadCancelled, determine_ext, determine_protocol
 
+import vdl_store
 import vdl_torrent
 
 __version__ = "2.5.0"
@@ -92,6 +93,16 @@ TURBO_CONNECTIONS = 4        # benchmarked: 4 x 4 MB pieces is no slower than 1 
 # Job states
 QUEUED, WORKING, MERGING, DONE, FAILED, SKIPPED, CANCELLED = (
     "queued", "downloading", "merging", "done", "failed", "skipped", "cancelled")
+MISSING = "missing"          # only for items restored from history whose file is gone
+
+# History (vdl_store) state of a finished/restored item -> Job state
+_STORE_TO_JOB = {
+    vdl_store.DONE: DONE, vdl_store.FAILED: FAILED, vdl_store.CANCELLED: CANCELLED,
+    vdl_store.SKIPPED: SKIPPED, vdl_store.MISSING: MISSING,
+}
+VIDEO_EXTS = {"mp4", "mkv", "webm", "mov", "avi", "flv", "m4v", "3gp", "ts", "wmv", "mpg", "mpeg"}
+AUDIO_EXTS = {"mp3", "m4a", "aac", "opus", "ogg", "oga", "flac", "wav", "wma", "weba"}
+PROGRESS_SAVE_INTERVAL = 5.0  # seconds between progress writes to the history database
 
 
 # --------------------------------------------------------------------------- helpers
@@ -255,6 +266,39 @@ class Job:
         self.error = None
         self.started = None
         self.finished = None
+        # Filled from the video info (saved in the history database)
+        self.item_id = None
+        self.site = None
+        self.video_id = None
+        self.duration = None
+        self.thumbnail = None
+        self.uploader = None
+        self.restored = False    # True for an item loaded from history (no manager)
+
+    @classmethod
+    def from_item(cls, item, idx=0):
+        """A finished Job rebuilt from a history row (vdl_store item dict)."""
+        job = cls(idx, item["url"])
+        job.item_id = item["id"]
+        job.restored = True
+        job.title = item.get("title") or item["url"]
+        job.status = _STORE_TO_JOB.get(item["state"], FAILED)
+        job.error = item.get("error")
+        if job.status == FAILED and not job.error:
+            job.error = "unknown error"
+        job.filepath = item.get("file_path")
+        job.started = item.get("started_at") or item.get("created_at")
+        job.finished = item.get("finished_at") or item.get("updated_at")
+        job.downloaded = item.get("bytes_done") or 0
+        job.total = item.get("bytes_total") or 0
+        job.percent = 100.0 if job.status == DONE else (
+            job.downloaded * 100 / job.total if job.total else 0)
+        job.site = item.get("site")
+        job.duration = item.get("duration_s")
+        job.thumbnail = item.get("thumbnail_url")
+        job.uploader = item.get("uploader")
+        job.note = ""
+        return job
 
     @property
     def elapsed(self):
@@ -288,6 +332,8 @@ class Job:
             return "Already downloaded - skipped"
         if self.status == CANCELLED:
             return "Cancelled"
+        if self.status == MISSING:
+            return "File was deleted or moved"
         return f"Failed: {self.error}"
 
 
@@ -325,7 +371,7 @@ class DownloadManager:
 
     def __init__(self, output_dir, quality="best", jobs=3, fragments=8, playlist=False,
                  use_aria2=True, on_update=None, on_log=None, on_finish=None, archive=True,
-                 turbo=False, state_dir=None):
+                 turbo=False, state_dir=None, store=None):
         if quality not in QUALITIES:
             raise ValueError(f"unknown quality {quality!r}")
         self.output_dir = os.path.abspath(os.path.expanduser(output_dir))
@@ -345,7 +391,14 @@ class DownloadManager:
             prune_old_files(self.work_dir)
         self._aria2 = None
         self._aria2_lock = threading.Lock()
-        self.on_update = on_update or (lambda job: None)
+        self.store = store            # vdl_store.Store for history (None = keep nothing)
+        user_update = on_update or (lambda job: None)
+
+        def on_update_and_save(job):
+            self._persist(job)
+            user_update(job)
+        self.on_update = on_update_and_save
+        self._persist_lock = threading.Lock()
         self.on_log = on_log or (lambda msg: None)
         self.on_finish = on_finish or (lambda jobs: None)
         self.all_jobs = []
@@ -482,11 +535,121 @@ class DownloadManager:
         with self._lock:
             job = Job(len(self.all_jobs) + 1, url)
             job._active_url = key
+        if not self._record(job):
+            with _ACTIVE_LOCK:
+                _ACTIVE_URLS.discard(key)
+            self._log(f"Already downloading: {url}")
+            return None
+        with self._lock:
+            job.idx = len(self.all_jobs) + 1
             self.all_jobs.append(job)
             self._outstanding += 1
         self.on_update(job)
         self._queue.put(job)
         return job
+
+    # ----- history (vdl_store)
+    def _record(self, job):
+        """Create the history item for a new job. False if the link is already active there."""
+        if self.store is None:
+            return True
+        try:
+            job.item_id = self.store.create_item(
+                job.url, state=vdl_store.QUEUED, quality=self.quality,
+                kind="torrent" if job.torrent else "unknown",
+                category="Torrents" if job.torrent else ("Audio" if self.quality == "audio" else "Video"))
+        except vdl_store.DuplicateActive:
+            return False
+        except Exception as e:             # history problems must never stop a download
+            self._log(f"history: could not save {job.url}: {e}")
+        return True
+
+    def _store_state(self, job, current):
+        """The history state that matches job.status right now."""
+        if job.status == QUEUED:
+            return vdl_store.QUEUED
+        if job.status == WORKING:
+            # Once downloading, stay there (the audio part restarts the byte count)
+            if current == vdl_store.DOWNLOADING or job.downloaded:
+                return vdl_store.DOWNLOADING
+            return vdl_store.STARTING
+        if job.status == MERGING:
+            return vdl_store.FINALIZING
+        if job.status == SKIPPED:
+            return vdl_store.SKIPPED
+        return {DONE: vdl_store.DONE, FAILED: vdl_store.FAILED,
+                CANCELLED: vdl_store.CANCELLED}.get(job.status, vdl_store.FAILED)
+
+    def _persist(self, job, force=False):
+        """
+        Save a job's state to the history database: every state change at once,
+        progress at most every PROGRESS_SAVE_INTERVAL seconds.
+        """
+        if self.store is None or job.item_id is None:
+            return
+        try:
+            with self._persist_lock:      # one save at a time keeps the order right
+                current = getattr(job, "_saved_state", vdl_store.QUEUED)
+                target = self._store_state(job, current)
+                now = time.time()
+                if target == current and not force and \
+                        now - getattr(job, "_saved_at", 0) < PROGRESS_SAVE_INTERVAL:
+                    return
+                if target == vdl_store.SKIPPED and (
+                        job.note.startswith("Already downloading") or "(playlist" in (job.title or "")):
+                    # duplicates of a running card / playlist placeholders: not history
+                    self.store.delete(job.item_id)
+                    job.item_id = None
+                    return
+                fields = self._job_fields(job, target)
+                if (target != current and target not in vdl_store.ALLOWED.get(current, ())
+                        and vdl_store.STARTING in vdl_store.ALLOWED.get(current, ())
+                        and target in vdl_store.ALLOWED[vdl_store.STARTING]):
+                    # an update was missed (e.g. queued -> downloading): record the step between
+                    self.store.transition(job.item_id, vdl_store.STARTING)
+                self.store.transition(job.item_id, target, detail=self._detail(job, target), **fields)
+                job._saved_state, job._saved_at = target, now
+        except vdl_store.InvalidTransition as e:
+            self._log(f"history: {e} (item {job.item_id})")
+        except Exception as e:
+            self._log(f"history: could not update item {job.item_id}: {e}")
+
+    @staticmethod
+    def _detail(job, state):
+        if state == vdl_store.FAILED:
+            return job.error
+        if state == vdl_store.DONE:
+            return job.filepath
+        return None
+
+    def _job_fields(self, job, state):
+        fields = {"bytes_done": int(job.downloaded or 0), "bytes_total": int(job.total or 0) or None}
+        if job.title and job.title != job.url:
+            fields["title"] = job.title
+        if job.site:
+            fields["site"] = job.site
+            if job.video_id:
+                fields["source_key"] = vdl_store.source_key(job.site, job.video_id)
+        for attr, col in (("duration", "duration_s"), ("thumbnail", "thumbnail_url"),
+                          ("uploader", "uploader")):
+            value = getattr(job, attr)
+            if value:
+                fields[col] = value
+        if job.started:
+            fields["started_at"] = job.started
+        if state == vdl_store.FAILED:
+            fields["error"] = job.error or "unknown error"
+        elif state in vdl_store.ACTIVE_STATES or state == vdl_store.DONE:
+            fields["error"] = None
+        if job.filepath:
+            fields["file_path"] = job.filepath
+            if state == vdl_store.DONE:
+                kind, category = classify_file(job.filepath, job.torrent)
+                fields["kind"], fields["category"] = kind, category
+                size = path_size(job.filepath) if os.path.exists(job.filepath) else 0
+                if size:
+                    fields["bytes_done"] = fields["bytes_total"] = size
+        return fields
 
     @staticmethod
     def _release(job):
@@ -538,6 +701,7 @@ class DownloadManager:
                     if not isinstance(e, Exception):
                         raise
                 finally:
+                    self._persist(job, force=True)
                     self._release(job)
                     with self._lock:
                         self._outstanding -= 1
@@ -612,6 +776,11 @@ class DownloadManager:
             if self._stopped(job):
                 raise DownloadCancelled("cancelled by user")
             job.title = info.get("title") or job.url
+            job.site = info.get("extractor_key") or info.get("ie_key") or info.get("extractor")
+            job.video_id = info.get("id")
+            job.duration = info.get("duration")
+            job.thumbnail = info.get("thumbnail") or _first_thumbnail(info)
+            job.uploader = info.get("uploader") or info.get("channel")
             if info.get("_type") == "playlist" and not self.playlist:
                 raise RuntimeError(PLAYLIST_OFF_MESSAGE)
             if info.get("_type") in ("playlist", "multi_video"):   # e.g. a site we didn't recognise
@@ -924,6 +1093,23 @@ class DownloadManager:
                          + ("no H.264 + AAC pair was found to merge on Android"
                             if IS_ANDROID else "install ffmpeg to download it"))
             raise
+
+
+def _first_thumbnail(info):
+    thumbs = [t for t in (info.get("thumbnails") or []) if isinstance(t, dict) and t.get("url")]
+    return thumbs[-1]["url"] if thumbs else None
+
+
+def classify_file(path, torrent=False):
+    """(kind, category) of a finished download, from its file name."""
+    if torrent:
+        return "torrent", "Torrents"
+    ext = os.path.splitext(path or "")[1].lstrip(".").lower()
+    if ext in VIDEO_EXTS:
+        return "video", "Video"
+    if ext in AUDIO_EXTS:
+        return "audio", "Audio"
+    return "file", "Files"
 
 
 def _remove_quietly(path):

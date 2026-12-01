@@ -32,12 +32,14 @@ if (hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ) and 
     sys.path.insert(0, _YTDLP_ZIP)
 
 import vdl_core as core  # noqa: E402
+import vdl_store  # noqa: E402
 
 COLORS = {
     core.QUEUED: "#6B7280", core.WORKING: "#7C5CFF", core.MERGING: "#F59E0B",
     core.DONE: "#22C55E", core.FAILED: "#EF4444", core.SKIPPED: "#9CA3AF",
-    core.CANCELLED: "#9CA3AF",
+    core.CANCELLED: "#9CA3AF", core.MISSING: "#9CA3AF",
 }
+HISTORY_ON_SCREEN = 100      # most recent downloads shown again when VDL opens
 QUALITY_LABELS = {v[0]: k for k, v in core.QUALITIES.items()}
 PARALLEL_LABELS = {f"{n} at a time": n for n in (1, 2, 3, 4, 5)}
 
@@ -710,6 +712,21 @@ class JobCard(BoxLayout):
 ACTIVE = (core.QUEUED, core.WORKING, core.MERGING)
 
 
+class RestoredBatch:
+    """Finished downloads loaded from history; looks like an ended DownloadManager to the UI."""
+    _finished = True
+    cancelled = False
+
+    def __init__(self, jobs):
+        self.all_jobs = jobs
+
+    def cancel_job(self, job):
+        pass
+
+    def cancel(self):
+        pass
+
+
 class Root(BoxLayout):
     author = StringProperty(core.AUTHOR)
     update_text = StringProperty("")
@@ -726,8 +743,9 @@ class Root(BoxLayout):
 
     IDLE_TEXT = "Paste a link and tap ADD - add more any time"
 
-    def __init__(self, store, **kw):
+    def __init__(self, store, history=None, **kw):
         self.store = store
+        self.history = history         # vdl_store.Store, or None when unavailable
         self._loading = True
         if store.exists("settings"):
             s = store.get("settings")
@@ -745,10 +763,38 @@ class Root(BoxLayout):
         self.service = ServiceKeeper(self)
         self.folder = self.default_folder()
         self.summary = self.IDLE_TEXT
+        self._restore_history()
         self._loading = False
         self._update = None
         Clock.schedule_interval(self._refresh, 0.4)
         threading.Thread(target=self._check_update, daemon=True).start()
+
+    # ----- history
+    def _restore_history(self):
+        """Show recent downloads from earlier sessions (oldest first, like new ones)."""
+        if self.history is None:
+            return
+        try:
+            items = self.history.list_items(limit=HISTORY_ON_SCREEN)
+        except Exception as e:
+            print("VDL: could not read history:", e)
+            return
+        jobs = [core.Job.from_item(item, n) for n, item in enumerate(reversed(items), 1)]
+        if jobs:
+            self.managers.append(RestoredBatch(jobs))
+        interrupted = len(getattr(self.history, "recovered", ()))
+        if interrupted:
+            self.summary = (f"[color=#F59E0B]{interrupted} download{'s were' if interrupted != 1 else ' was'}"
+                            " stopped when VDL closed - tap Retry[/color]")
+
+    def _forget(self, job):
+        """Remove a finished download from history (Remove / Clear finished / Retry)."""
+        if self.history is None or job.item_id is None or job.status in ACTIVE:
+            return
+        try:
+            self.history.delete(job.item_id)
+        except Exception as e:
+            print("VDL: could not update history:", e)
 
     # ----- settings / folders
     def default_folder(self):
@@ -834,7 +880,7 @@ class Root(BoxLayout):
         manager = core.DownloadManager(
             self.folder, quality=quality, jobs=jobs, playlist=self.playlist, turbo=self.turbo,
             state_dir=os.path.join(App.get_running_app().user_data_dir, "aria2"),
-            on_log=lambda m: None)
+            on_log=lambda m: None, store=self.history)
         self.manager = manager
         self.managers.append(manager)
         self._cancel_time = None
@@ -853,6 +899,7 @@ class Root(BoxLayout):
             self._remove_card(card)                 # Remove a finished one from the list
 
     def _remove_card(self, card):
+        self._forget(card.job)
         self.ids.job_list.remove_widget(card)
         self.cards.pop(id(card.job), None)
         card.job.hidden = True
@@ -975,6 +1022,26 @@ class Root(BoxLayout):
             card.progress = job.percent / 100.0
 
 
+def open_history(folder):
+    """The history database, after start-up recovery; None if it can't be used."""
+    try:
+        history = vdl_store.Store.open_in(folder)
+    except vdl_store.StoreLocked:
+        print("VDL: another VDL window is open - this one keeps no history")
+        return None
+    except Exception as e:                      # never stop VDL from starting
+        print("VDL: history unavailable:", e)
+        return None
+    try:
+        if history.reset_reason:
+            print("VDL:", history.reset_reason)
+        history.recover()
+        history.check_files()
+    except Exception as e:
+        print("VDL: history check failed:", e)
+    return history
+
+
 class VDLApp(App):
     title = "VDL - Fast Video Downloader"
     icon = "assets/icon.png"
@@ -985,7 +1052,8 @@ class VDLApp(App):
         Window.softinput_mode = "below_target"
         Builder.load_string(KV)
         store = JsonStore(os.path.join(self.user_data_dir, "settings.json"))
-        self.root_widget = Root(store)
+        self.history = open_history(self.user_data_dir)
+        self.root_widget = Root(store, history=self.history)
         if core.IS_ANDROID:
             self._setup_android()
         return self.root_widget
@@ -1008,6 +1076,10 @@ class VDLApp(App):
         FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY = 0x00100000
         if start_intent is not None and not (start_intent.getFlags() & FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY):
             Clock.schedule_once(lambda dt: self._on_new_intent(start_intent), 0.5)
+
+    def on_stop(self):
+        if getattr(self, "history", None) is not None:
+            self.history.close()        # unfinished items are recovered on the next start
 
     def on_pause(self):
         # Keep running in the background (downloads continue; see VdlDownloadService)

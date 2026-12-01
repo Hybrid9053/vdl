@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased (2.6.0 in progress - see docs/V2.6-DESIGN.md)
+Step 1 of 7 - history database:
+- **Downloads are remembered**: every download is saved in a local SQLite
+  database (`vdl_store.py`, private app storage). After closing and reopening
+  VDL the recent downloads (last 100) are shown again, with Remove / Retry
+- Downloads interrupted by closing VDL (or a crash / phone restart) come back
+  as "Stopped because VDL was closed - tap Retry"; files deleted outside VDL
+  show "File was deleted or moved"
+- The same link written differently (tracking parameters such as `si=`,
+  `utm_*`, `fbclid`; host case; magnet info-hash) is recognised as one download
+- Every state change is checked against an allowed-transitions table and logged
+  (events table) - groundwork for pause/resume, auto-retry and the Library
+- Safety: a damaged history file is set aside and a fresh one started; schema
+  upgrades copy the file first; a second desktop window runs without history
+  instead of sharing the file; history errors never stop a download
+- Release check: `tools/verify_release.sh` also checks `vdl_store` and Python's
+  sqlite3 module in every APK (v2.6.0+)
+- Tests: 33 new (every state transition, recovery, migrations, damaged file,
+  8-thread stress test, engine + history)
+
 ## 2.5.0 - Reliability release
 Fixes from the engineering audit (docs/AUDIT.md):
 - **No duplicate downloads**: the same link or video added twice (double tap,
