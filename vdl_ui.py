@@ -1,0 +1,880 @@
+"""
+vdl_ui.py - VDL's look (v2.6): colours, icons, widgets and the screen layout.
+
+Identity: near-black background, graphite surfaces, silver for primary actions
+and progress, white text, one restrained red for errors only. The icons are
+VDL's own simple line drawings (no icon font or third-party artwork).
+
+Three destinations - Collect (bring links in), Activity (in progress / needs
+attention) and Library (finished) - plus Settings behind the gear icon.
+Lists use RecycleView, so hundreds of downloads scroll smoothly.
+"""
+
+import math
+
+from kivy.app import App
+from kivy.clock import Clock
+from kivy.graphics import Color, Ellipse, Line
+from kivy.metrics import dp
+from kivy.properties import (BooleanProperty, ListProperty, NumericProperty, OptionProperty,
+                             StringProperty)
+from kivy.uix.behaviors import ButtonBehavior
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.button import Button
+from kivy.uix.recycleview.views import RecycleDataViewBehavior
+from kivy.uix.widget import Widget
+from kivy.utils import get_color_from_hex as hexc
+
+# ----------------------------------------------------------------- colours
+BG = "#0B0B0D"
+SURFACE = "#16171A"
+SURFACE2 = "#212327"
+LINE = "#2C2F35"
+SILVER = "#C9CED6"
+SILVER_DIM = "#7D838D"
+WHITE = "#F5F6F7"
+MUTED = "#8A8F98"
+RED = "#E5484D"
+
+PROGRESS = {               # progress bar colour per status kind
+    "active": SILVER, "done": WHITE, "error": RED, "idle": SILVER_DIM,
+}
+BUTTON_STYLES = {          # (background, text)
+    "primary": (SILVER, BG), "ghost": (SURFACE2, WHITE), "danger": ("#3A1A1C", "#FF8A8D"),
+}
+
+
+def app_root():
+    app = App.get_running_app()
+    return getattr(app, "root_widget", None)
+
+
+# ----------------------------------------------------------------- widgets
+class FlatButton(Button):
+    bg = ListProperty(hexc(SURFACE2))
+    fg = ListProperty(hexc(WHITE))
+    style = OptionProperty("ghost", options=list(BUTTON_STYLES))
+
+    def on_style(self, *_):
+        bg, fg = BUTTON_STYLES[self.style]
+        self.bg, self.fg = hexc(bg), hexc(fg)
+
+
+class LineIcon(Widget):
+    """VDL's own line icons, drawn with Kivy graphics so they stay sharp at any size."""
+    kind = StringProperty("collect")
+    tint = ListProperty(hexc(SILVER))
+    icon_size = NumericProperty(dp(24))     # drawn at most this big, centred in the widget
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        # redraw once per frame, after layouts have settled (drawing during a
+        # layout pass could leave the icon at a stale position)
+        self._redraw = Clock.create_trigger(self.redraw, -1)
+        self.bind(pos=self._redraw, size=self._redraw, kind=self._redraw, tint=self._redraw,
+                  icon_size=self._redraw)
+
+    def redraw(self, *_):
+        self.canvas.clear()
+        s = min(self.width, self.height, self.icon_size)
+        if s <= 0:
+            return
+        cx, cy = self.center
+        u = s / 24.0                       # drawn on a 24-unit grid
+        w = max(1.2, 1.6 * u)
+
+        def P(x, y):                       # grid point -> screen point
+            return [cx + (x - 12) * u, cy + (y - 12) * u]
+
+        with self.canvas:
+            Color(*self.tint)
+            k = self.kind
+            if k == "collect":             # circle with a plus
+                Line(circle=(cx, cy, 9 * u), width=w)
+                Line(points=P(12, 7) + P(12, 17), width=w)
+                Line(points=P(7, 12) + P(17, 12), width=w)
+            elif k == "activity":          # arrow down into a tray
+                Line(points=P(12, 19) + P(12, 6), width=w)
+                Line(points=P(7.5, 10.5) + P(12, 6) + P(16.5, 10.5), width=w)
+                Line(points=P(4, 15) + P(4, 4) + P(20, 4) + P(20, 15), width=w)
+            elif k == "library":           # four tiles
+                for x, y in ((4, 13), (13, 13), (4, 4), (13, 4)):
+                    Line(rounded_rectangle=(*P(x, y), 7 * u, 7 * u, 1.5 * u), width=w)
+            elif k == "gear":              # cog: ring + teeth
+                Line(circle=(cx, cy, 3.2 * u), width=w)
+                Line(circle=(cx, cy, 7 * u), width=w)
+                for n in range(8):
+                    a = n * math.pi / 4
+                    Line(points=[cx + 7 * u * math.cos(a), cy + 7 * u * math.sin(a),
+                                 cx + 10 * u * math.cos(a), cy + 10 * u * math.sin(a)], width=w)
+            elif k == "back":              # arrow left
+                Line(points=P(19, 12) + P(5, 12), width=w)
+                Line(points=P(11, 18) + P(5, 12) + P(11, 6), width=w)
+            elif k == "logo":              # VDL mark: a downward chevron over a bar
+                Line(points=P(5, 16) + P(12, 8) + P(19, 16), width=w * 1.3)
+                Line(points=P(5, 4) + P(19, 4), width=w * 1.3)
+            elif k == "dot":
+                Ellipse(pos=(cx - 3 * u, cy - 3 * u), size=(6 * u, 6 * u))
+
+
+class IconButton(ButtonBehavior, LineIcon):
+    pass
+
+
+class TabButton(ButtonBehavior, BoxLayout):
+    text = StringProperty("")
+    kind = StringProperty("collect")
+    active = BooleanProperty(False)
+    badge = StringProperty("")
+
+
+class SettingToggle(ButtonBehavior, BoxLayout):
+    title = StringProperty("")
+    sub = StringProperty("")
+    active = BooleanProperty(False)
+
+
+class _Row(RecycleDataViewBehavior, BoxLayout):
+    """Shared behaviour of list rows: up to two buttons, tap for details."""
+    key = StringProperty("")
+    title = StringProperty("")
+    status = StringProperty("")
+    progress = NumericProperty(0)
+    bar = ListProperty(hexc(SILVER))
+    status_color = ListProperty(hexc(MUTED))
+    action = StringProperty("")
+    action2 = StringProperty("")
+    action_style = StringProperty("ghost")
+    action2_style = StringProperty("ghost")
+
+    def do_action(self, which=1):
+        root = app_root()
+        if root:
+            root.row_action(self.key, self.action if which == 1 else self.action2)
+
+    def on_touch_up(self, touch):
+        if super().on_touch_up(touch):            # a button handled it
+            return True
+        if self.collide_point(*touch.pos) and abs(touch.y - touch.oy) < dp(12) \
+                and abs(touch.x - touch.ox) < dp(12):
+            root = app_root()
+            if root:
+                root.row_details(self.key)        # a tap (not a scroll)
+            return True
+        return False
+
+
+class JobRow(_Row):
+    """One download in the Activity list (data comes from Root.activity_data)."""
+
+
+class LibraryRow(_Row):
+    """One finished download in the Library (data comes from Root.library_data)."""
+    sub = StringProperty("")
+    missing = BooleanProperty(False)
+
+
+# ----------------------------------------------------------------- layout
+KV = """
+#:import hexc kivy.utils.get_color_from_hex
+#:import ui vdl_ui
+#:import NoTransition kivy.uix.screenmanager.NoTransition
+
+<FlatButton>:
+    background_normal: ''
+    background_down: ''
+    background_color: 0, 0, 0, 0
+    color: self.fg
+    font_size: '14sp'
+    bold: True
+    canvas.before:
+        Color:
+            rgba: self.bg if self.state == 'normal' else [c * 0.8 for c in self.bg[:3]] + [1]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(12)]
+
+<Option@SpinnerOption>:
+    background_normal: ''
+    background_color: hexc(ui.SURFACE2)
+    color: hexc(ui.WHITE)
+    height: dp(48)
+    font_size: '15sp'
+
+<FlatSpinner@Spinner>:
+    option_cls: 'Option'
+    background_normal: ''
+    background_down: ''
+    background_color: 0, 0, 0, 0
+    color: hexc(ui.WHITE)
+    font_size: '14sp'
+    canvas.before:
+        Color:
+            rgba: hexc(ui.SURFACE2)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(12)]
+
+<Muted@Label>:
+    color: hexc(ui.MUTED)
+    font_size: '13sp'
+    text_size: self.width, None
+    size_hint_y: None
+    height: self.texture_size[1]
+    halign: 'left'
+
+<Heading@Label>:
+    color: hexc(ui.WHITE)
+    bold: True
+    font_size: '22sp'
+    text_size: self.width, None
+    size_hint_y: None
+    height: dp(34)
+    halign: 'left'
+
+<SectionLabel@Label>:
+    color: hexc(ui.SILVER_DIM)
+    bold: True
+    font_size: '12sp'
+    text_size: self.width, None
+    size_hint_y: None
+    height: dp(34)
+    halign: 'left'
+    valign: 'bottom'
+
+<TabButton>:
+    orientation: 'vertical'
+    padding: 0, dp(8), 0, dp(6)
+    spacing: dp(2)
+    FloatLayout:
+        LineIcon:
+            kind: root.kind
+            tint: hexc(ui.WHITE) if root.active else hexc(ui.SILVER_DIM)
+            size_hint: None, None
+            size: dp(24), dp(24)
+            pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+        Label:
+            text: root.badge
+            font_size: '10sp'
+            bold: True
+            color: hexc(ui.BG)
+            size_hint: None, None
+            size: (max(dp(18), self.texture_size[0] + dp(8)), dp(16)) if root.badge else (0, 0)
+            pos_hint: {'center_x': 0.68, 'center_y': 0.85}
+            opacity: 1 if root.badge else 0
+            canvas.before:
+                Color:
+                    rgba: hexc(ui.SILVER)
+                RoundedRectangle:
+                    pos: self.pos
+                    size: self.size
+                    radius: [dp(8)]
+    Label:
+        text: root.text
+        font_size: '12sp'
+        bold: root.active
+        color: hexc(ui.WHITE) if root.active else hexc(ui.SILVER_DIM)
+        size_hint_y: None
+        height: dp(16)
+
+<SettingToggle>:
+    size_hint_y: None
+    height: dp(64)
+    spacing: dp(12)
+    BoxLayout:
+        orientation: 'vertical'
+        padding: 0, dp(10)
+        Label:
+            text: root.title
+            color: hexc(ui.WHITE)
+            font_size: '15sp'
+            text_size: self.size
+            halign: 'left'
+            valign: 'middle'
+        Label:
+            text: root.sub
+            color: hexc(ui.MUTED)
+            font_size: '12sp'
+            text_size: self.size
+            halign: 'left'
+            valign: 'middle'
+            shorten: True
+    Widget:
+        size_hint: None, None
+        size: dp(46), dp(26)
+        pos_hint: {'center_y': 0.5}
+        canvas:
+            Color:
+                rgba: hexc(ui.SILVER) if root.active else hexc(ui.LINE)
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(13)]
+            Color:
+                rgba: hexc(ui.BG) if root.active else hexc(ui.SILVER_DIM)
+            Ellipse:
+                pos: (self.right - dp(23), self.y + dp(3)) if root.active else (self.x + dp(3), self.y + dp(3))
+                size: dp(20), dp(20)
+
+<SettingChoice@BoxLayout>:
+    title: ''
+    size_hint_y: None
+    height: dp(56)
+    spacing: dp(12)
+    Label:
+        text: root.title
+        color: hexc(ui.WHITE)
+        font_size: '15sp'
+        text_size: self.size
+        halign: 'left'
+        valign: 'middle'
+
+<JobRow>:
+    orientation: 'horizontal'
+    padding: dp(14), dp(10), dp(10), dp(10)
+    spacing: dp(10)
+    canvas.before:
+        Color:
+            rgba: hexc(ui.SURFACE)
+        RoundedRectangle:
+            pos: self.x, self.y + dp(4)
+            size: self.width, self.height - dp(8)
+            radius: [dp(14)]
+    BoxLayout:
+        orientation: 'vertical'
+        spacing: dp(6)
+        padding: 0, dp(4)
+        Label:
+            text: root.title
+            bold: True
+            font_size: '14sp'
+            color: hexc(ui.WHITE)
+            text_size: self.width, None
+            shorten: True
+            shorten_from: 'right'
+            halign: 'left'
+            size_hint_y: None
+            height: dp(20)
+        Widget:
+            size_hint_y: None
+            height: dp(4)
+            canvas:
+                Color:
+                    rgba: hexc(ui.LINE)
+                RoundedRectangle:
+                    pos: self.pos
+                    size: self.size
+                    radius: [dp(2)]
+                Color:
+                    rgba: root.bar
+                RoundedRectangle:
+                    pos: self.pos
+                    size: self.width * max(0, min(1, root.progress)), self.height
+                    radius: [dp(2)]
+        Label:
+            text: root.status
+            font_size: '12sp'
+            color: root.status_color
+            text_size: self.width, None
+            shorten: True
+            halign: 'left'
+            size_hint_y: None
+            height: dp(18)
+    BoxLayout:
+        orientation: 'vertical'
+        spacing: dp(6)
+        size_hint: None, None
+        width: dp(84)
+        height: dp(70) if root.action2 else dp(34)
+        pos_hint: {'center_y': 0.5}
+        FlatButton:
+            text: root.action
+            style: root.action_style
+            font_size: '12sp'
+            opacity: 1 if root.action else 0
+            disabled: not root.action
+            on_release: root.do_action(1)
+        FlatButton:
+            text: root.action2
+            style: root.action2_style
+            font_size: '12sp'
+            size_hint_y: 1 if root.action2 else None
+            height: 0
+            opacity: 1 if root.action2 else 0
+            disabled: not root.action2
+            on_release: root.do_action(2)
+
+<LibraryRow>:
+    orientation: 'horizontal'
+    padding: dp(14), dp(10), dp(10), dp(10)
+    spacing: dp(10)
+    canvas.before:
+        Color:
+            rgba: hexc(ui.SURFACE)
+        RoundedRectangle:
+            pos: self.x, self.y + dp(4)
+            size: self.width, self.height - dp(8)
+            radius: [dp(14)]
+    BoxLayout:
+        orientation: 'vertical'
+        padding: 0, dp(8)
+        Label:
+            text: root.title
+            bold: True
+            font_size: '14sp'
+            color: hexc(ui.MUTED) if root.missing else hexc(ui.WHITE)
+            text_size: self.width, None
+            shorten: True
+            halign: 'left'
+        Label:
+            text: root.sub
+            font_size: '12sp'
+            color: hexc(ui.MUTED)
+            text_size: self.width, None
+            shorten: True
+            halign: 'left'
+    BoxLayout:
+        orientation: 'vertical'
+        spacing: dp(6)
+        size_hint: None, None
+        width: dp(84)
+        height: dp(70) if root.action2 else dp(34)
+        pos_hint: {'center_y': 0.5}
+        FlatButton:
+            text: root.action
+            style: root.action_style
+            font_size: '12sp'
+            opacity: 1 if root.action else 0
+            disabled: not root.action
+            on_release: root.do_action(1)
+        FlatButton:
+            text: root.action2
+            style: root.action2_style
+            font_size: '12sp'
+            size_hint_y: 1 if root.action2 else None
+            height: 0
+            opacity: 1 if root.action2 else 0
+            disabled: not root.action2
+            on_release: root.do_action(2)
+
+<ListView@RecycleView>:
+    bar_width: dp(3)
+    bar_color: hexc(ui.SILVER_DIM)
+    scroll_type: ['bars', 'content']
+    RecycleBoxLayout:
+        orientation: 'vertical'
+        default_size: None, dp(88)
+        default_size_hint: 1, None
+        size_hint_y: None
+        height: self.minimum_height
+
+<EmptyNote@Label>:
+    color: hexc(ui.MUTED)
+    font_size: '14sp'
+    halign: 'center'
+    valign: 'middle'
+    text_size: self.width * 0.8, None
+
+<AboutView>:
+    size_hint: 0.92, None
+    height: dp(540)
+    background: ''
+    background_color: 0, 0, 0, 0
+    overlay_color: 0, 0, 0, 0.8
+    BoxLayout:
+        orientation: 'vertical'
+        padding: dp(20)
+        spacing: dp(10)
+        canvas.before:
+            Color:
+                rgba: hexc(ui.SURFACE)
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(20)]
+        LineIcon:
+            kind: 'logo'
+            tint: hexc(ui.SILVER)
+            icon_size: dp(48)
+            size_hint_y: None
+            height: dp(56)
+        Label:
+            text: 'VDL'
+            bold: True
+            font_size: '24sp'
+            color: hexc(ui.WHITE)
+            size_hint_y: None
+            height: dp(30)
+        Label:
+            text: 'Collect. Understand. Organize. Continue.  -  version ' + root.version
+            font_size: '12sp'
+            color: hexc(ui.MUTED)
+            size_hint_y: None
+            height: dp(18)
+        Widget:
+            size_hint_y: None
+            height: dp(4)
+        Label:
+            text: 'Made by'
+            font_size: '13sp'
+            color: hexc(ui.MUTED)
+            size_hint_y: None
+            height: dp(18)
+        Label:
+            text: root.author
+            bold: True
+            font_size: '20sp'
+            color: hexc(ui.SILVER)
+            size_hint_y: None
+            height: dp(30)
+        Label:
+            text: 'Follow me for updates and new projects'
+            font_size: '13sp'
+            color: hexc(ui.MUTED)
+            size_hint_y: None
+            height: dp(20)
+        FlatButton:
+            text: 'GitHub  -  @Hybrid9053'
+            size_hint_y: None
+            height: dp(48)
+            on_release: root.visit(root.github)
+        FlatButton:
+            text: 'LinkedIn  -  Ibrahim Abdalla Sharif'
+            bg: hexc('#0A66C2')
+            size_hint_y: None
+            height: dp(48)
+            on_release: root.visit(root.linkedin)
+        FlatButton:
+            text: 'Source code & new versions'
+            size_hint_y: None
+            height: dp(48)
+            on_release: root.visit(root.repo)
+        Label:
+            text: 'Free & open source (MIT) - powered by yt-dlp, aria2 and Kivy.\\nOnly download content you have the right to save.'
+            font_size: '11sp'
+            color: hexc(ui.SILVER_DIM)
+            halign: 'center'
+            text_size: self.width, None
+            size_hint_y: None
+            height: dp(34)
+        FlatButton:
+            text: 'Close'
+            style: 'primary'
+            size_hint_y: None
+            height: dp(46)
+            on_release: root.dismiss()
+
+<Root>:
+    orientation: 'vertical'
+    canvas.before:
+        Color:
+            rgba: hexc(ui.BG)
+        Rectangle:
+            pos: self.pos
+            size: self.size
+
+    # ---------------- header
+    BoxLayout:
+        size_hint_y: None
+        height: dp(60)
+        padding: dp(12), dp(6), dp(8), dp(6)
+        spacing: dp(6)
+        IconButton:
+            kind: 'back' if root.tab == 'settings' else 'logo'
+            tint: hexc(ui.SILVER)
+            size_hint_x: None
+            width: dp(40)
+            on_release: root.go_back() if root.tab == 'settings' else None
+        Label:
+            text: root.title_text
+            bold: True
+            font_size: '20sp'
+            color: hexc(ui.WHITE)
+            text_size: self.size
+            halign: 'left'
+            valign: 'middle'
+        IconButton:
+            kind: 'gear'
+            tint: hexc(ui.WHITE) if root.tab == 'settings' else hexc(ui.SILVER_DIM)
+            size_hint_x: None
+            width: dp(48)
+            on_release: root.show_tab('settings')
+
+    FlatButton:
+        text: root.update_text
+        style: 'primary'
+        font_size: '14sp'
+        size_hint: 1, None
+        height: dp(44) if root.update_text else 0
+        opacity: 1 if root.update_text else 0
+        disabled: not root.update_text
+        on_release: root.open_update()
+
+    ScreenManager:
+        id: sm
+        transition: NoTransition()
+
+        # ---------------- COLLECT
+        Screen:
+            name: 'collect'
+            BoxLayout:
+                orientation: 'vertical'
+                padding: dp(16), dp(4), dp(16), dp(8)
+                spacing: dp(12)
+                Muted:
+                    text: 'Paste links here, or share them to VDL from any app (YouTube, TikTok, a browser...). Magnet links and .torrent files work too.'
+                TextInput:
+                    id: link_input
+                    hint_text: 'Paste one or more links'
+                    multiline: True
+                    size_hint_y: None
+                    height: dp(112)
+                    font_size: '15sp'
+                    padding: dp(14), dp(14)
+                    background_normal: ''
+                    background_active: ''
+                    background_color: hexc(ui.SURFACE)
+                    foreground_color: hexc(ui.WHITE)
+                    hint_text_color: hexc(ui.SILVER_DIM)
+                    cursor_color: hexc(ui.SILVER)
+                    selection_color: hexc(ui.SILVER)[:3] + [0.35]
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(50)
+                    spacing: dp(10)
+                    FlatButton:
+                        text: 'Paste'
+                        on_release: root.paste()
+                    FlatButton:
+                        text: 'Download'
+                        style: 'primary'
+                        font_size: '16sp'
+                        on_release: root.add_from_input()
+                SettingChoice:
+                    title: 'Quality'
+                    FlatSpinner:
+                        text: root.quality_label
+                        values: root.quality_values
+                        size_hint_x: None
+                        width: dp(170)
+                        on_text: root.set_choice('quality_label', self.text)
+                SettingToggle:
+                    title: 'Whole playlists'
+                    sub: 'A playlist or channel link downloads every video'
+                    active: root.playlist
+                    on_release: root.toggle('playlist')
+                Widget:
+                Muted:
+                    text: root.collect_note
+                    markup: True
+
+        # ---------------- ACTIVITY
+        Screen:
+            name: 'activity'
+            BoxLayout:
+                orientation: 'vertical'
+                padding: dp(12), dp(0), dp(12), dp(4)
+                spacing: dp(6)
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(40)
+                    spacing: dp(8)
+                    padding: dp(4), 0
+                    Label:
+                        text: root.activity_summary
+                        markup: True
+                        color: hexc(ui.SILVER)
+                        font_size: '13sp'
+                        text_size: self.size
+                        halign: 'left'
+                        valign: 'middle'
+                        shorten: True
+                    FlatButton:
+                        text: 'Pause all'
+                        font_size: '12sp'
+                        size_hint_x: None
+                        width: dp(88) if root.running else 0
+                        opacity: 1 if root.running else 0
+                        disabled: not root.running
+                        on_release: root.pause_all()
+                    FlatButton:
+                        text: 'Clear'
+                        font_size: '12sp'
+                        size_hint_x: None
+                        width: dp(70) if root.can_clear else 0
+                        opacity: 1 if root.can_clear else 0
+                        disabled: not root.can_clear
+                        on_release: root.clear_finished()
+                RelativeLayout:
+                    ListView:
+                        id: activity_list
+                        viewclass: 'JobRow'
+                        data: root.activity_data
+                    EmptyNote:
+                        text: 'Nothing in progress.\\nAdd links in Collect, or share them to VDL.'
+                        opacity: 0 if root.activity_data else 1
+
+        # ---------------- LIBRARY
+        Screen:
+            name: 'library'
+            BoxLayout:
+                orientation: 'vertical'
+                padding: dp(12), dp(0), dp(12), dp(4)
+                spacing: dp(6)
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(40)
+                    spacing: dp(8)
+                    padding: dp(4), 0
+                    Label:
+                        text: root.library_summary
+                        color: hexc(ui.SILVER)
+                        font_size: '13sp'
+                        text_size: self.size
+                        halign: 'left'
+                        valign: 'middle'
+                        shorten: True
+                    FlatButton:
+                        text: 'Open folder'
+                        font_size: '12sp'
+                        size_hint_x: None
+                        width: dp(104) if root.can_open_folder else 0
+                        opacity: 1 if root.can_open_folder else 0
+                        disabled: not root.can_open_folder
+                        on_release: root.open_folder()
+                RelativeLayout:
+                    ListView:
+                        id: library_list
+                        viewclass: 'LibraryRow'
+                        data: root.library_data
+                    EmptyNote:
+                        text: 'Finished downloads appear here.'
+                        opacity: 0 if root.library_data else 1
+
+        # ---------------- SETTINGS
+        Screen:
+            name: 'settings'
+            ScrollView:
+                do_scroll_x: False
+                bar_width: dp(3)
+                GridLayout:
+                    cols: 1
+                    size_hint_y: None
+                    height: self.minimum_height
+                    padding: dp(18), 0, dp(18), dp(18)
+                    spacing: dp(2)
+                    SectionLabel:
+                        text: 'DOWNLOADS'
+                    SettingChoice:
+                        title: 'Quality'
+                        FlatSpinner:
+                            text: root.quality_label
+                            values: root.quality_values
+                            size_hint_x: None
+                            width: dp(170)
+                            on_text: root.set_choice('quality_label', self.text)
+                    SettingChoice:
+                        title: 'At the same time'
+                        FlatSpinner:
+                            text: root.parallel_label
+                            values: root.parallel_values
+                            size_hint_x: None
+                            width: dp(170)
+                            on_text: root.set_choice('parallel_label', self.text)
+                    SettingToggle:
+                        title: 'Wi-Fi only'
+                        sub: 'Wait for Wi-Fi instead of using mobile data'
+                        active: root.wifi_only
+                        on_release: root.toggle('wifi_only')
+                    SettingToggle:
+                        title: 'Turbo'
+                        sub: 'Faster YouTube downloads (several connections)'
+                        active: root.turbo
+                        on_release: root.toggle('turbo')
+                    SettingToggle:
+                        title: 'Whole playlists'
+                        sub: 'A playlist or channel link downloads every video'
+                        active: root.playlist
+                        on_release: root.toggle('playlist')
+                    SettingToggle:
+                        title: 'Notifications'
+                        sub: 'Tell me when a download is ready or failed'
+                        active: root.notify
+                        on_release: root.toggle('notify')
+                    SectionLabel:
+                        text: 'STORAGE'
+                    Muted:
+                        text: 'Saving to: ' + root.folder
+                    Widget:
+                        size_hint_y: None
+                        height: dp(8)
+                    FlatButton:
+                        text: 'Open folder'
+                        size_hint_y: None
+                        height: dp(46) if root.can_open_folder else 0
+                        opacity: 1 if root.can_open_folder else 0
+                        disabled: not root.can_open_folder
+                        on_release: root.open_folder()
+                    SectionLabel:
+                        text: 'ABOUT'
+                    Muted:
+                        text: 'VDL ' + root.version + '  -  made by ' + root.author
+                    Widget:
+                        size_hint_y: None
+                        height: dp(8)
+                    FlatButton:
+                        text: 'About VDL & the author'
+                        size_hint_y: None
+                        height: dp(46)
+                        on_release: root.show_about()
+
+    # ---------------- message line (e.g. "Added 2 links")
+    Label:
+        text: root.message
+        markup: True
+        color: hexc(ui.WHITE)
+        font_size: '13sp'
+        size_hint_y: None
+        height: dp(30) if root.message else 0
+        opacity: 1 if root.message else 0
+        canvas.before:
+            Color:
+                rgba: hexc(ui.SURFACE2)
+            Rectangle:
+                pos: self.pos
+                size: self.size
+
+    # ---------------- tab bar
+    BoxLayout:
+        size_hint_y: None
+        height: dp(62)
+        canvas.before:
+            Color:
+                rgba: hexc(ui.SURFACE)
+            Rectangle:
+                pos: self.pos
+                size: self.size
+            Color:
+                rgba: hexc(ui.LINE)
+            Rectangle:
+                pos: self.x, self.top - 1
+                size: self.width, 1
+        TabButton:
+            text: 'Collect'
+            kind: 'collect'
+            active: root.tab == 'collect'
+            on_release: root.show_tab('collect')
+        TabButton:
+            text: 'Activity'
+            kind: 'activity'
+            active: root.tab == 'activity'
+            badge: root.activity_badge
+            on_release: root.show_tab('activity')
+        TabButton:
+            text: 'Library'
+            kind: 'library'
+            active: root.tab == 'library'
+            on_release: root.show_tab('library')
+"""

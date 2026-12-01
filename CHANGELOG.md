@@ -65,6 +65,23 @@ Step 3 of 7 - adaptive downloads:
 - Tests: 27 new (error table, every decision, scheduler, network check,
   complete-file check)
 
+Step 4 of 7 - new look:
+- **Three destinations** in a bottom tab bar: **Collect** (paste or share
+  links, quality, whole playlists), **Activity** (downloading, waiting,
+  paused and failed - with a count badge) and **Library** (finished
+  downloads from the history: site, size, date; files deleted outside VDL
+  are marked). **Settings** behind the gear icon
+- **Settings screen**: quality, downloads at the same time, **Wi-Fi only**
+  (now switchable), Turbo, whole playlists, notifications on/off, folder,
+  About
+- New identity: near-black, graphite, silver and white, red only for errors;
+  VDL's own line icons (no icon font or third-party artwork)
+- Lists use RecycleView (smooth with hundreds of downloads - audit item M12)
+- Links can be pasted several at once (multi-line box); adding links or
+  sharing to VDL switches to Activity; "Pause all" replaces "Cancel all"
+- Android back key: Settings -> previous tab -> Collect before leaving VDL
+- UI code moved to `vdl_ui.py`
+
 ## 2.5.0 - Reliability release
 Fixes from the engineering audit (docs/AUDIT.md):
 - **No duplicate downloads**: the same link or video added twice (double tap,

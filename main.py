@@ -23,7 +23,6 @@ from kivy.properties import (BooleanProperty, ListProperty, NumericProperty,  # 
                              StringProperty)
 from kivy.storage.jsonstore import JsonStore  # noqa: E402
 from kivy.uix.boxlayout import BoxLayout  # noqa: E402
-from kivy.uix.button import Button  # noqa: E402
 from kivy.uix.modalview import ModalView  # noqa: E402
 from kivy.utils import get_color_from_hex as hexc  # noqa: E402
 
@@ -35,399 +34,14 @@ if (hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ) and 
 import vdl_core as core  # noqa: E402
 import vdl_net  # noqa: E402
 import vdl_store  # noqa: E402
+import vdl_ui as ui  # noqa: E402
 
-COLORS = {
-    core.QUEUED: "#6B7280", core.WORKING: "#7C5CFF", core.MERGING: "#F59E0B",
-    core.DONE: "#22C55E", core.FAILED: "#EF4444", core.SKIPPED: "#9CA3AF",
-    core.CANCELLED: "#9CA3AF", core.MISSING: "#9CA3AF", core.PAUSED: "#C0C4CC",
-    core.RETRY_WAIT: "#F59E0B", core.WAITING_NETWORK: "#F59E0B",
-}
 WAITING = (core.RETRY_WAIT, core.WAITING_NETWORK)
 SERVICE_WAIT_LIMIT = 30 * 60   # keep the background service this long for waiting downloads
 HISTORY_ON_SCREEN = 100      # most recent downloads shown again when VDL opens
 QUALITY_LABELS = {v[0]: k for k, v in core.QUALITIES.items()}
 PARALLEL_LABELS = {f"{n} at a time": n for n in (1, 2, 3, 4, 5)}
 
-KV = """
-#:import hexc kivy.utils.get_color_from_hex
-
-<FlatButton>:
-    background_normal: ''
-    background_down: ''
-    background_color: 0, 0, 0, 0
-    color: hexc('#F3F4F6')
-    font_size: '15sp'
-    bold: True
-    canvas.before:
-        Color:
-            rgba: self.bg if self.state == 'normal' else [c * 0.75 for c in self.bg[:3]] + [1]
-        RoundedRectangle:
-            pos: self.pos
-            size: self.size
-            radius: [dp(10)]
-
-<Option@SpinnerOption>:
-    background_normal: ''
-    background_color: hexc('#262A33')
-    color: hexc('#F3F4F6')
-    height: dp(46)
-    font_size: '15sp'
-
-<FlatSpinner@Spinner>:
-    option_cls: 'Option'
-    background_normal: ''
-    background_down: ''
-    background_color: 0, 0, 0, 0
-    color: hexc('#F3F4F6')
-    font_size: '14sp'
-    canvas.before:
-        Color:
-            rgba: hexc('#262A33')
-        RoundedRectangle:
-            pos: self.pos
-            size: self.size
-            radius: [dp(10)]
-
-<JobCard>:
-    orientation: 'horizontal'
-    size_hint_y: None
-    height: dp(84)
-    padding: dp(12), dp(8), dp(8), dp(8)
-    spacing: dp(8)
-    canvas.before:
-        Color:
-            rgba: hexc('#1A1D24')
-        RoundedRectangle:
-            pos: self.pos
-            size: self.size
-            radius: [dp(12)]
-    BoxLayout:
-        orientation: 'vertical'
-        spacing: dp(4)
-        Label:
-            text: root.title
-            bold: True
-            font_size: '14sp'
-            color: hexc('#F3F4F6')
-            text_size: self.width, None
-            shorten: True
-            shorten_from: 'right'
-            halign: 'left'
-            size_hint_y: None
-            height: dp(22)
-        Widget:
-            size_hint_y: None
-            height: dp(6)
-            canvas:
-                Color:
-                    rgba: hexc('#2D313B')
-                RoundedRectangle:
-                    pos: self.pos
-                    size: self.size
-                    radius: [dp(3)]
-                Color:
-                    rgba: root.color
-                RoundedRectangle:
-                    pos: self.pos
-                    size: self.width * root.progress, self.height
-                    radius: [dp(3)]
-        Label:
-            text: root.status
-            font_size: '12sp'
-            color: root.color if root.color[0] > 0.8 else hexc('#9CA3AF')
-            text_size: self.width, None
-            shorten: True
-            halign: 'left'
-            size_hint_y: None
-            height: dp(20)
-    # Per-download buttons: Pause+Cancel (downloading), Resume+Cancel (paused),
-    # Retry+Remove (failed/cancelled), Remove (finished)
-    BoxLayout:
-        orientation: 'vertical'
-        spacing: dp(4)
-        size_hint: None, None
-        width: dp(78)
-        height: dp(68) if root.action2 else dp(36)
-        pos_hint: {'center_y': 0.5}
-        FlatButton:
-            text: root.action
-            bg: root.action_bg
-            font_size: '12sp'
-            opacity: 1 if root.action else 0
-            disabled: not root.action
-            on_release: root.do_action()
-        FlatButton:
-            text: root.action2
-            bg: root.action2_bg
-            font_size: '12sp'
-            size_hint_y: 1 if root.action2 else None
-            height: 0
-            opacity: 1 if root.action2 else 0
-            disabled: not root.action2
-            on_release: root.do_action(2)
-
-<AboutView>:
-    size_hint: 0.92, None
-    height: dp(560)
-    background: ''
-    background_color: 0, 0, 0, 0
-    overlay_color: 0, 0, 0, 0.75
-    BoxLayout:
-        orientation: 'vertical'
-        padding: dp(20)
-        spacing: dp(10)
-        canvas.before:
-            Color:
-                rgba: hexc('#1A1D24')
-            RoundedRectangle:
-                pos: self.pos
-                size: self.size
-                radius: [dp(18)]
-        Image:
-            source: 'assets/icon.png'
-            size_hint_y: None
-            height: dp(76)
-        Label:
-            text: 'VDL - Fast Video Downloader'
-            bold: True
-            font_size: '18sp'
-            color: hexc('#F3F4F6')
-            size_hint_y: None
-            height: dp(26)
-        Label:
-            text: 'Version ' + root.version
-            font_size: '13sp'
-            color: hexc('#9CA3AF')
-            size_hint_y: None
-            height: dp(18)
-        Widget:
-            size_hint_y: None
-            height: dp(4)
-        Label:
-            text: 'Made by'
-            font_size: '13sp'
-            color: hexc('#9CA3AF')
-            size_hint_y: None
-            height: dp(18)
-        Label:
-            text: root.author
-            bold: True
-            font_size: '20sp'
-            color: hexc('#A78BFA')
-            size_hint_y: None
-            height: dp(30)
-        Label:
-            text: 'Follow me for updates and new projects'
-            font_size: '13sp'
-            color: hexc('#D1D5DB')
-            size_hint_y: None
-            height: dp(20)
-        FlatButton:
-            text: 'GitHub  -  @Hybrid9053'
-            bg: hexc('#2D333B')
-            size_hint_y: None
-            height: dp(48)
-            on_release: root.visit(root.github)
-        FlatButton:
-            text: 'LinkedIn  -  Ibrahim Abdalla Sharif'
-            bg: hexc('#0A66C2')
-            size_hint_y: None
-            height: dp(48)
-            on_release: root.visit(root.linkedin)
-        FlatButton:
-            text: 'Source code & new versions'
-            bg: hexc('#3B2F75')
-            size_hint_y: None
-            height: dp(48)
-            on_release: root.visit(root.repo)
-        Label:
-            text: 'Free & open source (MIT) - powered by yt-dlp, aria2 and Kivy.\\nOnly download videos you have the right to save.'
-            font_size: '11sp'
-            color: hexc('#6B7280')
-            halign: 'center'
-            text_size: self.width, None
-            size_hint_y: None
-            height: dp(34)
-        FlatButton:
-            text: 'Close'
-            size_hint_y: None
-            height: dp(44)
-            on_release: root.dismiss()
-
-<Root>:
-    orientation: 'vertical'
-    padding: dp(14), dp(14), dp(14), dp(10)
-    spacing: dp(10)
-    canvas.before:
-        Color:
-            rgba: hexc('#0F1115')
-        Rectangle:
-            pos: self.pos
-            size: self.size
-
-    BoxLayout:
-        size_hint_y: None
-        height: dp(44)
-        spacing: dp(8)
-        Label:
-            text: 'VDL'
-            font_size: '26sp'
-            bold: True
-            color: hexc('#7C5CFF')
-            size_hint_x: None
-            width: self.texture_size[0]
-        Label:
-            text: 'Fast Video Downloader'
-            font_size: '15sp'
-            color: hexc('#9CA3AF')
-            text_size: self.size
-            halign: 'left'
-            valign: 'middle'
-        FlatButton:
-            text: 'About'
-            font_size: '13sp'
-            size_hint_x: None
-            width: dp(72)
-            on_release: root.show_about()
-
-    FlatButton:
-        text: root.update_text
-        bg: hexc('#16A34A')
-        font_size: '14sp'
-        size_hint_y: None
-        height: dp(46) if root.update_text else 0
-        opacity: 1 if root.update_text else 0
-        disabled: not root.update_text
-        on_release: root.open_update()
-
-    # Link input: paste one link (or several) and tap ADD - it starts right away,
-    # even while other downloads are running.
-    BoxLayout:
-        size_hint_y: None
-        height: dp(50)
-        spacing: dp(8)
-        TextInput:
-            id: link_input
-            hint_text: 'Paste a link (video, magnet or .torrent)'
-            multiline: False
-            write_tab: False
-            font_size: '14sp'
-            padding: dp(10), dp(15)
-            background_normal: ''
-            background_active: ''
-            background_color: hexc('#1A1D24')
-            foreground_color: hexc('#F3F4F6')
-            hint_text_color: hexc('#6B7280')
-            cursor_color: hexc('#7C5CFF')
-            on_text_validate: root.add_from_input()
-        FlatButton:
-            text: 'ADD'
-            bg: hexc('#7C5CFF')
-            font_size: '17sp'
-            size_hint_x: None
-            width: dp(84)
-            on_release: root.add_from_input()
-
-    BoxLayout:
-        size_hint_y: None
-        height: dp(44)
-        spacing: dp(8)
-        FlatButton:
-            text: 'Paste'
-            on_release: root.paste()
-        FlatButton:
-            text: 'Clear finished'
-            font_size: '13sp'
-            on_release: root.clear_finished()
-        FlatButton:
-            text: 'Turbo: ON' if root.turbo else 'Turbo: OFF'
-            bg: hexc('#9A3412') if root.turbo else hexc('#262A33')
-            font_size: '13sp'
-            on_release: root.turbo = not root.turbo; root.save_settings()
-
-    BoxLayout:
-        size_hint_y: None
-        height: dp(44)
-        spacing: dp(8)
-        FlatSpinner:
-            id: quality
-            text: root.quality_label
-            values: root.quality_values
-            on_text: root.save_settings()
-        FlatSpinner:
-            id: parallel
-            text: root.parallel_label
-            values: root.parallel_values
-            on_text: root.save_settings()
-        FlatButton:
-            id: playlist
-            text: 'Playlists: ON' if root.playlist else 'Playlists: OFF'
-            bg: hexc('#3B2F75') if root.playlist else hexc('#262A33')
-            font_size: '13sp'
-            on_release: root.playlist = not root.playlist; root.save_settings()
-
-    BoxLayout:
-        size_hint_y: None
-        height: dp(34)
-        spacing: dp(8)
-        Label:
-            text: root.summary
-            markup: True
-            color: hexc('#D1D5DB')
-            font_size: '13sp'
-            text_size: self.size
-            halign: 'left'
-            valign: 'middle'
-            shorten: True
-        FlatButton:
-            text: 'Cancel all'
-            bg: hexc('#7F1D1D')
-            font_size: '12sp'
-            size_hint_x: None
-            width: dp(92) if root.running else 0
-            opacity: 1 if root.running else 0
-            disabled: not root.running
-            on_release: root.cancel_all()
-
-    ScrollView:
-        do_scroll_x: False
-        bar_width: dp(4)
-        GridLayout:
-            id: job_list
-            cols: 1
-            spacing: dp(8)
-            size_hint_y: None
-            height: self.minimum_height
-
-    Label:
-        text: 'Made by ' + root.author + '  -  tap About to follow'
-        font_size: '11sp'
-        color: hexc('#7C5CFF')
-        size_hint_y: None
-        height: dp(16)
-
-    BoxLayout:
-        size_hint_y: None
-        height: dp(36)
-        spacing: dp(8)
-        Label:
-            text: 'Saving to: ' + root.folder
-            font_size: '11sp'
-            color: hexc('#6B7280')
-            text_size: self.size
-            halign: 'left'
-            valign: 'middle'
-            shorten: True
-            shorten_from: 'left'
-        FlatButton:
-            text: 'Open folder'
-            font_size: '12sp'
-            size_hint_x: None
-            width: dp(100) if root.can_open_folder else 0
-            opacity: 1 if root.can_open_folder else 0
-            disabled: not root.can_open_folder
-            on_release: root.open_folder()
-"""
 
 
 # --------------------------------------------------------------------------- std streams
@@ -736,41 +350,16 @@ class AboutView(ModalView):
         open_url(url)
 
 
-class FlatButton(Button):
-    bg = ListProperty(hexc("#262A33"))
-
-
-class JobCard(BoxLayout):
-    title = StringProperty("")
-    status = StringProperty("")
-    progress = NumericProperty(0)
-    color = ListProperty(hexc("#6B7280"))
-    action = StringProperty("")                  # "Pause" / "Resume" / "Retry" / "Remove"
-    action_bg = ListProperty(hexc("#262A33"))
-    action2 = StringProperty("")                 # "Cancel" / "Remove" (or none)
-    action2_bg = ListProperty(hexc("#262A33"))
-
-    def __init__(self, root, job, manager, number, **kw):
-        super().__init__(**kw)
-        self.root_widget, self.job, self.manager, self.number = root, job, manager, number
-
-    def do_action(self, which=1):     # (not "on_action": Kivy reserves on_<property> names)
-        self.root_widget.card_action(self, self.action if which == 1 else self.action2)
-
-    def on_touch_up(self, touch):
-        if super().on_touch_up(touch):            # the card's own button handled it
-            return True
-        if self.collide_point(*touch.pos) and abs(touch.y - touch.oy) < dp(12):
-            self.root_widget.show_job_details(self.job)   # a tap (not a scroll)
-            return True
-        return False
-
-
 ACTIVE = (core.QUEUED, core.WORKING, core.MERGING)
+FINISHED = (core.DONE, core.SKIPPED, core.MISSING)      # these live in the Library
+# Activity order: what is moving first, then what waits, then what needs the user
+ORDER = {core.WORKING: 0, core.MERGING: 0, core.QUEUED: 1, core.RETRY_WAIT: 2,
+         core.WAITING_NETWORK: 2, core.PAUSED: 3, core.FAILED: 4, core.CANCELLED: 5}
+TITLES = {"collect": "Collect", "activity": "Activity", "library": "Library", "settings": "Settings"}
 
 
 class RestoredBatch:
-    """Finished downloads loaded from history; looks like an ended DownloadManager to the UI."""
+    """Downloads loaded from history; looks like an ended DownloadManager to the UI."""
     _finished = True
     cancelled = False
 
@@ -780,26 +369,38 @@ class RestoredBatch:
     def cancel_job(self, job):
         pass
 
+    def pause_job(self, job):
+        pass
+
     def cancel(self):
         pass
 
 
 class Root(BoxLayout):
     author = StringProperty(core.AUTHOR)
+    version = StringProperty(core.__version__)
+    tab = StringProperty("collect")
+    title_text = StringProperty("Collect")
     update_text = StringProperty("")
-    summary = StringProperty("")
+    message = StringProperty("")
+    collect_note = StringProperty("")
+    activity_summary = StringProperty("")
+    library_summary = StringProperty("")
+    activity_badge = StringProperty("")
+    activity_data = ListProperty([])
+    library_data = ListProperty([])
     folder = StringProperty("")
     running = BooleanProperty(False)
+    can_clear = BooleanProperty(False)
     playlist = BooleanProperty(False)
     turbo = BooleanProperty(True)
     wifi_only = BooleanProperty(False)
+    notify = BooleanProperty(True)
     can_open_folder = BooleanProperty(not core.IS_ANDROID)
     quality_values = ListProperty(list(QUALITY_LABELS))
     parallel_values = ListProperty(list(PARALLEL_LABELS))
     quality_label = StringProperty("Best available")
     parallel_label = StringProperty("3 at a time")
-
-    IDLE_TEXT = "Paste a link and tap ADD - add more any time"
 
     def __init__(self, store, history=None, **kw):
         self.store = store
@@ -813,15 +414,19 @@ class Root(BoxLayout):
             # v2.2.0 turns Turbo on by default (stored under a new key)
             self.turbo = s.get("turbo_v2", True)
             self.wifi_only = s.get("wifi_only", False)
+            self.notify = s.get("notify", True)
         super().__init__(**kw)
         self.manager = None            # the batch new links are added to
-        self.managers = []             # every batch that still has cards on screen
-        self.cards = {}                # id(job) -> JobCard
-        self._card_count = 0
+        self.managers = []             # every batch whose downloads are still listed
+        self.rows = {}                 # Activity row key -> (job, manager)
+        self.library_items = {}        # Library row key -> history item / Job
+        self._library_dirty = True
         self._cancel_time = None
+        self._message_until = 0
+        self._previous_tab = "collect"
         self.service = ServiceKeeper(self)
         self.folder = self.default_folder()
-        self.summary = self.IDLE_TEXT
+        self.collect_note = self._collect_note()
         self._submit_lock = threading.RLock()
         self.scheduler = None
         self._restore_history()
@@ -832,17 +437,49 @@ class Root(BoxLayout):
             self.service.ensure_running()
         self._loading = False
         self._update = None
-        Clock.schedule_interval(self._refresh, 0.4)
+        Clock.schedule_interval(self._refresh, 0.5)
         threading.Thread(target=self._check_update, daemon=True).start()
+
+    def _collect_note(self):
+        if self.history is None:
+            return "History is off in this window (another VDL window is open)."
+        return "Downloads continue in the background and after VDL is closed."
+
+    # ----- navigation
+    def show_tab(self, name):
+        if name == self.tab:
+            return
+        if self.tab != "settings":
+            self._previous_tab = self.tab
+        self.tab = name
+        self.title_text = TITLES[name]
+        self.ids.sm.current = name
+        if name == "library":
+            self._library_dirty = True
+            self._refresh_library()
+
+    def go_back(self):
+        """Android back key / the back arrow. True when it was handled."""
+        if self.tab == "settings":
+            self.show_tab(self._previous_tab)
+            return True
+        if self.tab != "collect":
+            self.show_tab("collect")
+            return True
+        return False
+
+    def say(self, text, seconds=4):
+        self.message = text
+        self._message_until = time.time() + seconds
 
     # ----- history
     def _restore_history(self):
-        """Show recent downloads from earlier sessions (oldest first, like new ones)."""
+        """Unfinished downloads from earlier sessions go back to Activity; the rest is the Library."""
         if self.history is None:
             return
         try:
-            shown = [s for s in vdl_store.STATES if s not in vdl_store.ACTIVE_STATES] + [
-                vdl_store.PAUSED, vdl_store.RETRY_WAIT, vdl_store.WAITING_NETWORK]
+            shown = (vdl_store.PAUSED, vdl_store.RETRY_WAIT, vdl_store.WAITING_NETWORK,
+                     vdl_store.FAILED, vdl_store.CANCELLED)
             items = self.history.list_items(states=shown, limit=HISTORY_ON_SCREEN)
             resume = [self.history.get(i) for i in getattr(self.history, "recovered", ())]
         except Exception as e:
@@ -853,8 +490,8 @@ class Root(BoxLayout):
             self.managers.append(RestoredBatch(jobs))
         gave_up = len(getattr(self.history, "gave_up", ()))
         if gave_up:
-            self.summary = (f"[color=#F59E0B]{gave_up} download{'s were' if gave_up != 1 else ' was'}"
-                            " interrupted several times - tap Retry[/color]")
+            self.say(f"{gave_up} download{'s were' if gave_up != 1 else ' was'} interrupted "
+                     "several times - see Activity", 8)
         resume = [item for item in resume if item]
         if resume:
             # downloads interrupted by closing VDL continue by themselves
@@ -863,10 +500,11 @@ class Root(BoxLayout):
     def _continue(self, items):
         self._submit(items)
         n = len(items)
-        self.summary = f"Continuing {n} download{'s' if n != 1 else ''} from last time"
+        self.say(f"Continuing {n} download{'s' if n != 1 else ''} from last time", 6)
+        self.show_tab("activity")
 
     def _forget(self, job):
-        """Remove a finished download from history (Remove / Clear finished / Retry)."""
+        """Remove a download from history (Remove / Clear)."""
         if self.history is None or job.item_id is None or job.status in ACTIVE:
             return
         try:
@@ -880,11 +518,24 @@ class Root(BoxLayout):
             return android_output_dir()
         return os.path.expanduser(os.path.join("~", "Downloads", "Videos"))
 
+    def set_choice(self, name, value):
+        if getattr(self, name) != value:
+            setattr(self, name, value)
+            self.save_settings()
+
+    def toggle(self, name):
+        setattr(self, name, not getattr(self, name))
+        if name == "wifi_only":                    # applies to downloads already running too
+            for manager in self.managers:
+                manager.wifi_only = self.wifi_only
+        self.save_settings()
+
     def save_settings(self):
-        if self._loading or not hasattr(self, "ids") or "quality" not in self.ids:
+        if self._loading:
             return
-        self.store.put("settings", quality=self.ids.quality.text, parallel=self.ids.parallel.text,
-                       playlist=self.playlist, turbo_v2=self.turbo, wifi_only=self.wifi_only)
+        self.store.put("settings", quality=self.quality_label, parallel=self.parallel_label,
+                       playlist=self.playlist, turbo_v2=self.turbo, wifi_only=self.wifi_only,
+                       notify=self.notify)
 
     def open_folder(self):
         os.makedirs(self.folder, exist_ok=True)
@@ -924,28 +575,31 @@ class Root(BoxLayout):
     # ----- adding links
     def paste(self):
         box = self.ids.link_input
-        box.text = (box.text + " " + (Clipboard.paste() or "")).strip()
+        box.text = (box.text + "\n" + (Clipboard.paste() or "")).strip()
         box.focus = True
 
     def add_from_input(self):
         box = self.ids.link_input
         if self.add_links(box.text):
             box.text = ""
+            box.focus = False
 
     def add_links(self, text):
         """Start the links in `text` right away (joining running downloads)."""
         urls = core.extract_urls(text if isinstance(text, str) else " ".join(text))
         if not urls:
-            self.summary = "[color=#F59E0B]That doesn't look like a link (http://, https:// or magnet:)[/color]"
+            self.say("That doesn't look like a link (http://, https:// or magnet:)")
             return False
         new = [u for u in urls if not core.is_downloading(u)]
         if not new:
-            self.summary = "[color=#F59E0B]Already downloading - see the list below[/color]"
+            self.say("Already downloading - see Activity")
+            self.show_tab("activity")
             return True
         self._submit(new)
         n, skipped = len(new), len(urls) - len(new)
-        self.summary = f"Added {n} link{'s' if n != 1 else ''}" + (
-            f" ({skipped} already downloading)" if skipped else "")
+        self.say(f"Added {n} link{'s' if n != 1 else ''}" + (
+            f" ({skipped} already downloading)" if skipped else ""))
+        self.show_tab("activity")
         return True
 
     def _submit(self, entries):
@@ -960,8 +614,8 @@ class Root(BoxLayout):
 
     def _start_batch(self, urls):
         self.folder = self.default_folder()
-        quality = QUALITY_LABELS.get(self.ids.quality.text, "best")
-        jobs = PARALLEL_LABELS.get(self.ids.parallel.text, 3)
+        quality = QUALITY_LABELS.get(self.quality_label, "best")
+        jobs = PARALLEL_LABELS.get(self.parallel_label, 3)
         fix_std_streams()
         manager = core.DownloadManager(
             self.folder, quality=quality, jobs=jobs, playlist=self.playlist, turbo=self.turbo,
@@ -975,19 +629,26 @@ class Root(BoxLayout):
 
     def _job_changed(self, job):
         """Called from download threads on every change: notify when one is finished."""
+        if job.status == core.SKIPPED:
+            self._library_dirty = True
         if job.status in (core.DONE, core.FAILED) and not getattr(job, "_notified", False):
             job._notified = True
-            notify_finished(job)
+            if job.status == core.DONE:
+                self._library_dirty = True
+            if self.notify:
+                notify_finished(job)
 
-    # ----- per-download buttons
-    def card_action(self, card, action):
-        job = card.job
+    # ----- row buttons
+    def row_action(self, key, action):
+        if key.startswith("lib:"):
+            return self.library_action(key, action)
+        job, manager = self.rows.get(key, (None, None))
+        if job is None:
+            return
         if action == "Pause" and job.status in ACTIVE:
-            card.manager.pause_job(job)
-            card.status, card.action, card.action2 = "Pausing...", "", ""
+            manager.pause_job(job)
         elif action == "Cancel" and job.status in ACTIVE:
-            card.manager.cancel_job(job)
-            card.status, card.action, card.action2 = "Cancelling...", "", ""
+            manager.cancel_job(job)
         elif action == "Cancel" and job.status in (core.PAUSED,) + WAITING:
             self._set_history_state(job, vdl_store.CANCELLED)
             job.status = core.CANCELLED
@@ -995,10 +656,12 @@ class Root(BoxLayout):
                 core.PAUSED, core.FAILED, core.CANCELLED) + WAITING:
             self.resume(job)
         elif action == "Remove":
-            self._remove_card(card)
+            self._forget(job)
+            job.hidden = True
+        self._refresh(0)
 
     def resume(self, job):
-        """Resume / Retry: the same history item continues (old card is replaced)."""
+        """Resume / Retry: the same history item continues (its old row is replaced)."""
         item = None
         if self.history is not None and job.item_id is not None:
             try:
@@ -1006,10 +669,10 @@ class Root(BoxLayout):
             except Exception as e:
                 print("VDL: could not read history:", e)
         if core.is_downloading(job.url):
-            self.summary = "[color=#F59E0B]Already downloading - see the list below[/color]"
+            self.say("Already downloading")
             return
         self._submit([item] if item else [job.url])
-        self.summary = "Resuming..." if job.status == core.PAUSED else "Trying again..."
+        self.say("Resuming..." if job.status == core.PAUSED else "Trying again...")
 
     def _set_history_state(self, job, state):
         if self.history is None or job.item_id is None:
@@ -1019,12 +682,14 @@ class Root(BoxLayout):
         except Exception as e:
             print("VDL: could not update history:", e)
 
-    def _remove_card(self, card, forget=True):
-        if forget:
-            self._forget(card.job)
-        self.ids.job_list.remove_widget(card)
-        self.cards.pop(id(card.job), None)
-        card.job.hidden = True
+    def row_details(self, key):
+        if key.startswith("lib:"):
+            entry = self.library_items.get(key)
+            job = core.Job.from_item(entry) if isinstance(entry, dict) else entry
+        else:
+            job = self.rows.get(key, (None, None))[0]
+        if job is not None:
+            self.show_job_details(job)
 
     def show_job_details(self, job):
         """Full details of one download - including the complete error message."""
@@ -1037,30 +702,97 @@ class Root(BoxLayout):
             lines += ["", "[b]Error[/b]", esc(job.error)]
         if job.filepath:
             lines += ["", f"Saved to: {esc(job.filepath)}"]
-        if job.resumable is not None and job.status not in (core.DONE, core.SKIPPED, core.MISSING):
+        if job.resumable is not None and job.status not in FINISHED:
             lines += ["", "If paused or interrupted: " + (
                 "continues where it stopped" if job.resumable else "starts again from the beginning")]
         label = Label(text="\n".join(lines), markup=True, font_size="13sp", halign="left",
-                      valign="top", size_hint_y=None, color=hexc("#E5E7EB"))
+                      valign="top", size_hint_y=None, color=hexc(ui.WHITE))
         label.bind(width=lambda w, v: setattr(w, "text_size", (v, None)),
                    texture_size=lambda w, v: setattr(w, "height", v[1]))
         scroll = ScrollView(do_scroll_x=False)
         scroll.add_widget(label)
         Popup(title="Download details", content=scroll, size_hint=(0.92, 0.6),
-              separator_color=hexc("#7C5CFF"), background_color=hexc("#1A1D24")).open()
+              title_color=hexc(ui.WHITE), separator_color=hexc(ui.SILVER),
+              background="", background_color=hexc(ui.SURFACE)).open()
 
     def clear_finished(self):
-        for card in list(self.cards.values()):
-            if card.job.status not in ACTIVE:
-                self._remove_card(card)
-        if not self.cards:
-            self.summary = self.IDLE_TEXT
+        """Activity: remove failed / cancelled downloads from the list (and history)."""
+        for job, _ in list(self.rows.values()):
+            if job.status in (core.FAILED, core.CANCELLED):
+                self._forget(job)
+                job.hidden = True
+        self._refresh(0)
+
+    def pause_all(self):
+        for manager in self.managers:
+            for job in list(manager.all_jobs):
+                if job.status in ACTIVE and not job.stop_requested:
+                    manager.pause_job(job)
+        self.say("Pausing all downloads - tap Resume to continue")
 
     def cancel_all(self):
         for manager in self.managers:
             manager.cancel()
         self._cancel_time = time.time()
-        self.summary = "Cancelling..."
+
+    # ----- library
+    def library_action(self, key, action):
+        entry = self.library_items.get(key)
+        if entry is None:
+            return
+        if action == "Remove":
+            if isinstance(entry, dict):
+                try:
+                    self.history.delete(entry["id"])
+                except Exception as e:
+                    print("VDL: could not update history:", e)
+            else:
+                entry.hidden = True
+            self._library_dirty = True
+            self._refresh_library()
+
+    def _refresh_library(self):
+        if not self._library_dirty:
+            return
+        self._library_dirty = False
+        entries = []
+        if self.history is not None:
+            try:
+                entries = self.history.list_items(states=(vdl_store.DONE, vdl_store.MISSING,
+                                                          vdl_store.SKIPPED), limit=1000)
+            except Exception as e:
+                print("VDL: could not read history:", e)
+        else:                                   # no history: this session's finished downloads
+            entries = [j for m in reversed(self.managers) for j in reversed(list(m.all_jobs))
+                       if j.status in FINISHED and not getattr(j, "hidden", False)]
+        data, self.library_items, total = [], {}, 0
+        for entry in entries:
+            if isinstance(entry, dict):
+                key, title = f"lib:{entry['id']}", entry.get("title") or entry["url"]
+                size, missing = entry.get("bytes_total") or 0, entry["state"] == vdl_store.MISSING
+                when, site = entry.get("finished_at"), entry.get("site")
+                skipped = entry["state"] == vdl_store.SKIPPED
+            else:
+                key, title = f"lib:j{id(entry)}", entry.title
+                size, missing, when, site = entry.total or 0, False, entry.finished, entry.site
+                skipped = entry.status == core.SKIPPED
+            self.library_items[key] = entry
+            total += size if not missing else 0
+            parts = [site] if site else []
+            if missing:
+                parts.append("file was deleted or moved")
+            elif skipped:
+                parts.append("already downloaded before")
+            elif size:
+                parts.append(core.human_size(size))
+            if when:
+                parts.append(time.strftime("%d %b %Y, %H:%M", time.localtime(when)))
+            data.append({"key": key, "title": title, "sub": "  -  ".join(parts), "missing": missing,
+                         "action": "Remove", "action_style": "ghost", "action2": ""})
+        self.library_data = data
+        n = len(data)
+        self.library_summary = (f"{n} download{'s' if n != 1 else ''}"
+                                + (f"  -  {core.human_size(total)}" if total else "") if n else "")
 
     # ----- screen refresh
     def _batch_over(self, manager):
@@ -1079,6 +811,21 @@ class Root(BoxLayout):
         self.opacity = 0.99
         Clock.schedule_once(lambda dt: setattr(self, "opacity", 1), 0.05)
 
+    def _listed_jobs(self):
+        """(job, manager) pairs for Activity: newest copy of each history item only."""
+        seen_items, out = set(), []
+        for manager in reversed(self.managers):
+            for job in reversed(list(manager.all_jobs)):
+                if getattr(job, "hidden", False):
+                    continue
+                if job.item_id is not None:
+                    if job.item_id in seen_items:
+                        continue                 # resumed/retried: the newer job replaces it
+                    seen_items.add(job.item_id)
+                out.append((job, manager))
+        out.reverse()
+        return out
+
     def _refresh(self, dt):
         # The clock stops while VDL is in the background: a long gap between
         # ticks means we just came back, so repaint the screen.
@@ -1086,95 +833,84 @@ class Root(BoxLayout):
         if now - getattr(self, "_last_tick", now) > 1.5:
             self.force_redraw()
         self._last_tick = now
-        jobs = []
-        for manager in self.managers:
-            for job in list(manager.all_jobs):
-                if getattr(job, "hidden", False):
-                    continue
-                jobs.append(job)
-                card = self.cards.get(id(job))
-                if card is None:
-                    if job.item_id is not None:          # resumed: replaces its old card
-                        for old in [c for c in self.cards.values()
-                                    if c.job is not job and c.job.item_id == job.item_id]:
-                            self._remove_card(old, forget=False)
-                    self._card_count += 1
-                    card = self.cards[id(job)] = JobCard(self, job, manager, self._card_count)
-                    self.ids.job_list.add_widget(card)
-                self._update_card(card, job, manager)
-        # Forget batches that are over and have no cards left on screen
+        if self.message and now > self._message_until:
+            self.message = ""
+
+        listed = self._listed_jobs()
+        active_rows = [(j, m) for j, m in listed if j.status not in FINISHED]
+        active_rows.sort(key=lambda jm: ORDER.get(jm[0].status, 9))
+        self.rows = {f"j{id(j)}": (j, m) for j, m in active_rows}
+        data = [self._row_data(j, m) for j, m in active_rows]
+        if data != self.activity_data:
+            self.activity_data = data
+
+        # Forget batches that are over and have nothing left in Activity
+        listed_ids = {id(j) for j, _ in active_rows}
         self.managers = [m for m in self.managers if not self._batch_over(m)
-                         or any(id(j) in self.cards for j in m.all_jobs)]
+                         or any(id(j) in listed_ids for j in m.all_jobs)]
         if self.manager is not None and self._batch_over(self.manager):
             self.manager = None
 
-        running = any(not self._batch_over(m) for m in self.managers)
-        done = sum(j.status == core.DONE for j in jobs)
-        failed = sum(j.status == core.FAILED for j in jobs)
-        active = sum(j.status in (core.WORKING, core.MERGING) for j in jobs)
-        waiting = sum(j.status == core.QUEUED for j in jobs)
+        jobs = [j for j, _ in active_rows]
+        running = any(not self._batch_over(m) and not isinstance(m, RestoredBatch) for m in self.managers)
+        moving = sum(j.status in (core.WORKING, core.MERGING) for j in jobs)
+        queued = sum(j.status == core.QUEUED for j in jobs)
+        waiting = sum(j.status in WAITING for j in jobs)
         paused = sum(j.status == core.PAUSED for j in jobs)
-        waiting_n = sum(j.status in WAITING for j in jobs)
+        failed = sum(j.status == core.FAILED for j in jobs)
         speed = sum((j.speed or 0) for j in jobs if j.status == core.WORKING)
+        self.running = running and (moving + queued) > 0
+        self.can_clear = any(j.status in (core.FAILED, core.CANCELLED) for j in jobs)
+        parts = []
+        if moving:
+            parts.append(f"{moving} downloading" + (f"  -  [b]{core.human_size(speed)}/s[/b]" if speed else ""))
+        if queued:
+            parts.append(f"{queued} queued")
+        if waiting:
+            parts.append(f"{waiting} waiting")
+        if paused:
+            parts.append(f"{paused} paused")
+        if failed:
+            parts.append(f"[color={ui.RED}]{failed} failed[/color]")
+        self.activity_summary = "  -  ".join(parts)
+        busy = moving + queued + waiting
+        self.activity_badge = str(busy) if busy else ""
+        if self._library_dirty and self.tab == "library":
+            self._refresh_library()
 
-        if running != self.running:
-            self.running = running             # (the notification is handled by ServiceKeeper)
-        if running:
-            parts = [f"{active} downloading"]
-            if waiting:
-                parts.append(f"{waiting} waiting")
-            parts.append(f"[b]{core.human_size(speed)}/s[/b]")
-            if paused:
-                parts.append(f"{paused} paused")
-            if waiting_n:
-                parts.append(f"{waiting_n} will retry")
-            parts.append(f"{done}/{len(jobs)} done")
-            self.summary = "  -  ".join(parts)
-        elif waiting_n and not self.summary.startswith("[color=#F59E0B]"):
-            self.summary = (f"[color=#F59E0B]{waiting_n} waiting[/color] - VDL continues "
-                            f"{'them' if waiting_n != 1 else 'it'} automatically  -  {done}/{len(jobs)} done")
-        elif jobs and not self.summary.startswith(("Added", "[color=#F59E0B]")):
-            self.summary = (f"[b]Finished:[/b] [color=#22C55E]{done} downloaded[/color]"
-                            + (f"  [color=#EF4444]{failed} failed[/color]" if failed else "")
-                            + (f"  [color=#C0C4CC]{paused} paused[/color]" if paused else "")
-                            + (f"  [color=#F59E0B]{waiting_n} will retry[/color]" if waiting_n else ""))
-        elif not jobs and not self.summary.startswith("[color=#F59E0B]"):
-            self.summary = self.IDLE_TEXT
-
-    def _update_card(self, card, job, manager):
-        card.title = f"{card.number}. {job.title}"
-        card.status = job.status_text()
-        card.color = hexc(COLORS.get(job.status, "#6B7280"))
+    def _row_data(self, job, manager):
+        status = job.status_text()
+        bar, status_color = ui.PROGRESS["active"], ui.MUTED
+        progress = job.percent / 100.0 if job.status == core.WORKING else 0
         over = self._batch_over(manager)
-        purple, red, grey = hexc("#3B2F75"), hexc("#7F1D1D"), hexc("#262A33")
+        a1 = a2 = ""
+        s1 = s2 = "ghost"
         if job.status in ACTIVE and (job.stop_requested or manager.cancelled):
             pausing = job.pause_requested and not manager.cancelled
-            card.status = ("Paused" if pausing else "Cancelled") if over else (
+            status = ("Paused" if pausing else "Cancelled") if over else (
                 "Pausing..." if pausing else "Cancelling...")
-            card.color = hexc(COLORS[core.CANCELLED])
-            card.action = card.action2 = ""
         elif job.status == core.MERGING:              # almost done: pausing would only lose time
-            card.action, card.action_bg, card.action2 = "Cancel", red, ""
+            a1, s1, progress = "Cancel", "danger", 1
+            status_color = ui.SILVER
         elif job.status in ACTIVE:
-            card.action, card.action_bg = "Pause", grey
-            card.action2, card.action2_bg = "Cancel", red
+            a1, a2, s2 = "Pause", "Cancel", "danger"
+            status_color = ui.SILVER if job.status == core.WORKING else ui.MUTED
         elif job.status == core.PAUSED:
-            card.action, card.action_bg = "Resume", purple
-            card.action2, card.action2_bg = "Cancel", grey
+            a1, s1, a2 = "Resume", "primary", "Cancel"
+            bar = ui.PROGRESS["idle"]
+            progress = job.downloaded / job.total if job.total else 0
         elif job.status in WAITING:
-            card.action, card.action_bg = "Try now", purple
-            card.action2, card.action2_bg = "Cancel", grey
-        elif job.status in (core.FAILED, core.CANCELLED):
-            card.action, card.action_bg = "Retry", purple
-            card.action2, card.action2_bg = "Remove", grey
-        else:
-            card.action, card.action_bg, card.action2 = "Remove", grey, ""
-        if job.status == core.PAUSED and job.total:
-            card.progress = job.downloaded / job.total
-        if job.status in (core.DONE, core.SKIPPED):
-            card.progress = 1
-        elif job.status == core.WORKING:
-            card.progress = job.percent / 100.0
+            a1, s1, a2 = "Try now", "primary", "Cancel"
+            bar = ui.PROGRESS["idle"]
+            progress = job.downloaded / job.total if job.total else 0
+        elif job.status == core.FAILED:
+            a1, s1, a2 = "Retry", "primary", "Remove"
+            bar, status_color = ui.PROGRESS["error"], ui.RED
+        else:                                          # cancelled
+            a1, s1, a2 = "Retry", "primary", "Remove"
+        return {"key": f"j{id(job)}", "title": job.title, "status": status,
+                "progress": progress, "bar": hexc(bar), "status_color": hexc(status_color),
+                "action": a1, "action_style": s1, "action2": a2, "action2_style": s2}
 
 
 def open_history(folder):
@@ -1203,9 +939,10 @@ class VDLApp(App):
 
     def build(self):
         fix_std_streams()
-        Window.clearcolor = hexc("#0F1115")
+        Window.clearcolor = hexc(ui.BG)
         Window.softinput_mode = "below_target"
-        Builder.load_string(KV)
+        Builder.load_string(ui.KV)
+        Window.bind(on_keyboard=self._on_key)
         store = JsonStore(os.path.join(self.user_data_dir, "settings.json"))
         self.history = open_history(self.user_data_dir)
         self.root_widget = Root(store, history=self.history)
@@ -1231,6 +968,12 @@ class VDLApp(App):
         FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY = 0x00100000
         if start_intent is not None and not (start_intent.getFlags() & FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY):
             Clock.schedule_once(lambda dt: self._on_new_intent(start_intent), 0.5)
+
+    def _on_key(self, window, key, *args):
+        """Android back key: close Settings / go to Collect before leaving the app."""
+        if key == 27 and getattr(self, "root_widget", None) is not None:
+            return self.root_widget.go_back()
+        return False
 
     def on_stop(self):
         scheduler = getattr(getattr(self, "root_widget", None), "scheduler", None)
