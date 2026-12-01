@@ -1,7 +1,35 @@
 # Changelog
 
-## Unreleased (2.6.0 in progress - see docs/V2.6-DESIGN.md)
-Step 1 of 7 - history database:
+## 2.6.0 - Collect. Understand. Organize. Continue.
+VDL becomes a download manager that remembers, recovers and explains
+(design: docs/V2.6-DESIGN.md).
+
+**Highlights**
+- **New look** with three tabs - **Collect** (bring links in), **Activity**
+  (in progress) and **Library** (finished) - plus a Settings screen
+- **Preview before downloading**: thumbnail, length, the qualities you can
+  get and their size; choose quality per link, Get / Get all; playlists
+  expand into their videos; "Already in your Library" for repeats
+- **Pause / Resume**, and downloads **continue by themselves** after VDL is
+  closed, crashes or the phone restarts - from the data already downloaded
+- **Automatic retry** of temporary errors, **waiting for the connection**
+  instead of failing, **Wi-Fi only** option, storage check
+- **"Ready" notifications** when a download finishes
+- **Library**: search, Video / Audio / Torrents / Files filters, **Open** and
+  **Share** downloaded files from VDL
+- **Fix**: a dropped connection could save a YouTube video with missing
+  pieces (yt-dlp skipped what it couldn't fetch) - affects 2.5.0 and earlier
+- **Fix (Android 15/16)**: VDL no longer draws under the status bar and the
+  gesture bar
+- **Fix**: a link shared to VDL while it was still starting could be lost
+
+**Good to know**: the Library starts with 2.6.0 - videos downloaded with an
+older version are still in `Download/VDL` but not listed. VDL still knows it
+downloaded them and skips them; to get one again, use **Preview**, then **Get**.
+
+**Details, in the order they were built:**
+
+### Step 1 - history database
 - **Downloads are remembered**: every download is saved in a local SQLite
   database (`vdl_store.py`, private app storage). After closing and reopening
   VDL the recent downloads (last 100) are shown again, with Remove / Retry
@@ -20,7 +48,7 @@ Step 1 of 7 - history database:
 - Tests: 33 new (every state transition, recovery, migrations, damaged file,
   8-thread stress test, engine + history)
 
-Step 2 of 7 - continuity:
+### Step 2 - continuity
 - **Pause / Resume** on every download card (Pause + Cancel while downloading,
   Resume + Cancel when paused, Retry + Remove when failed). Paused downloads
   keep their partial files and continue where they stopped - also after
@@ -38,7 +66,7 @@ Step 2 of 7 - continuity:
 - The details popup tells whether a download continues or restarts
 - Android: partial files of paused downloads are kept 7 days (was 3)
 
-Step 3 of 7 - adaptive downloads:
+### Step 3 - adaptive downloads
 - **Errors are sorted** (`classify_error`): temporary problems (timeouts,
   server errors 5xx/429, expired links) are **tried again automatically**
   after 30 s, 2 min and 10 min; permanent ones (removed, private, unsupported,
@@ -65,7 +93,7 @@ Step 3 of 7 - adaptive downloads:
 - Tests: 27 new (error table, every decision, scheduler, network check,
   complete-file check)
 
-Step 4 of 7 - new look:
+### Step 4 - new look
 - **Three destinations** in a bottom tab bar: **Collect** (paste or share
   links, quality, whole playlists), **Activity** (downloading, waiting,
   paused and failed - with a count badge) and **Library** (finished
@@ -82,7 +110,7 @@ Step 4 of 7 - new look:
 - Android back key: Settings -> previous tab -> Collect before leaving VDL
 - UI code moved to `vdl_ui.py`
 
-Step 5 of 7 - Library:
+### Step 5 - Library
 - **Search** the Library as you type (title, site, channel or file name;
   every word must match)
 - **Category filters** with counts: All / Video / Audio / Torrents / Files
@@ -100,7 +128,7 @@ Step 5 of 7 - Library:
   restored downloads showed a wrong "Done in" time
 - Tests: 12 new (search incl. wildcards, filters, counts, file helpers)
 
-Step 6 of 7 - Collect (preview before downloading):
+### Step 6 - Collect (preview before downloading)
 - **Preview** button next to Download: links go to a "Collected" list and are
   read in the background - thumbnail, title, site, length, channel and the
   **qualities you can get with an estimated size** (the same format choice
@@ -120,6 +148,25 @@ Step 6 of 7 - Collect (preview before downloading):
 - New modules: `vdl_sense.py` (read a link), `vdl_collect.py` (Collect)
 - Tests: 18 new (size estimates for Android / desktop / no-ffmpeg, labels,
   previews, playlists, duplicates, errors, restarts, Get)
+
+### Step 7 - release checks
+Found and fixed while testing the release candidate on Android 14 and 16,
+including as an update over the published 2.5.0:
+- Android 15+ draws apps edge to edge: the header and tabs now keep clear of
+  the status bar and gesture bar (system bar sizes read from Android)
+- Links shared while VDL was starting were dropped by python-for-android
+  before VDL listened; they are now kept (`tools/patch_p4a.sh` fix 4) and
+  handled at start-up, once
+- "Get" in Collect downloads even if VDL downloaded the video before (2.5.0's
+  "already downloaded" list no longer blocks a deliberate choice); the
+  "already downloaded" message says how to get it again
+- The background service no longer starts before Android's classes are ready
+- Longer subtitles are shortened at the end; GitHub release text now comes
+  from this CHANGELOG (`tools/release_notes.py`); `verify_release.sh --dir`
+  can run the install tests too
+- Checked: 153 unit tests on Python 3.10 and 3.13, real-network resume test,
+  command-line download, signed APKs (signature, release key, contents) and
+  fresh + update installs on Android 14 and 16 emulators
 
 ## 2.5.0 - Reliability release
 Fixes from the engineering audit (docs/AUDIT.md):

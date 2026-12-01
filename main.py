@@ -122,6 +122,25 @@ def android_preload_classes():
     vdl_net.set_android_context(_JAVA["activity"])
 
 
+def android_system_bar_insets():
+    """
+    (top, bottom) pixels covered by the status bar and the navigation / gesture
+    bar. Android 15+ draws apps that target it edge to edge, so VDL must keep
+    its header and tab bar out of those areas itself. (0, 0) on older Android,
+    where the window already excludes the bars.
+    """
+    from jnius import autoclass
+    if autoclass("android.os.Build$VERSION").SDK_INT < 35:
+        return 0, 0
+    view = _JAVA["activity"].getWindow().getDecorView()
+    insets = view.getRootWindowInsets()
+    if insets is None:
+        return None                                   # not attached yet: try again later
+    kinds = autoclass("android.view.WindowInsets$Type")
+    bars = insets.getInsets(kinds.systemBars() | kinds.displayCutout())
+    return bars.top, bars.bottom
+
+
 def notify_finished(job):
     """'Ready: <title>' / 'Failed: <title>' notification (Android; desktop: notify-send if present)."""
     done = job.status == core.DONE
@@ -187,6 +206,10 @@ class ServiceKeeper:
     def _loop(self):
         last = None
         busy_at = time.time()
+        for _ in range(120):                    # the app's Java classes load on the main thread
+            if "service" in _JAVA:            # (loaded last)
+                break
+            time.sleep(0.5)
         try:
             android_keep_screen_on(True)
             while True:
@@ -400,6 +423,8 @@ class Root(BoxLayout):
     chip_labels = ListProperty(["All", "Video", "Audio", "Torrents", "Files"])
     folder = StringProperty("")
     running = BooleanProperty(False)
+    inset_top = NumericProperty(0)          # Android 15+: status bar / gesture bar areas
+    inset_bottom = NumericProperty(0)
     can_clear = BooleanProperty(False)
     playlist = BooleanProperty(False)
     turbo = BooleanProperty(True)
@@ -657,7 +682,8 @@ class Root(BoxLayout):
         """Called from download threads on every change: notify when one is finished."""
         if job.status == core.SKIPPED and not getattr(job, "_notified", False):
             job._notified = True
-            self._say_soon(f"Already downloaded before: {job.title} - see Library")
+            self._say_soon(f"Already downloaded before: {job.title}. "
+                           "To get it again: Preview, then Get")
         if job.status in (core.DONE, core.FAILED) and not getattr(job, "_notified", False):
             job._notified = True
             if job.status == core.DONE:
@@ -1215,16 +1241,33 @@ class VDLApp(App):
             from android.permissions import Permission, request_permissions
             request_permissions([Permission.WRITE_EXTERNAL_STORAGE, Permission.READ_EXTERNAL_STORAGE],
                                 lambda *a: self._refresh_folder())
+        # The link VDL was opened with (or shared while it was starting - see
+        # tools/patch_p4a.sh fix 4) is read BEFORE listening for new ones, so
+        # one link is never handled twice.
+        start_intent = autoclass("org.kivy.android.PythonActivity").mActivity.getIntent()
         activity.bind(on_new_intent=self._on_new_intent)
         android_preload_classes()             # before any background thread needs them
+        self._apply_insets()
         # Start the download engine for torrents / 16-connection files now, while idle
         core.prestart_aria2(self.root_widget.default_folder(),
                             os.path.join(self.user_data_dir, "aria2"))
         android_ask_notification_permission()
-        start_intent = autoclass("org.kivy.android.PythonActivity").mActivity.getIntent()
         FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY = 0x00100000
         if start_intent is not None and not (start_intent.getFlags() & FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY):
             Clock.schedule_once(lambda dt: self._on_new_intent(start_intent), 0.5)
+
+    def _apply_insets(self, tries=10):
+        """Keep the layout out of the system bars (Android 15+ edge to edge)."""
+        try:
+            insets = android_system_bar_insets()
+        except Exception as e:
+            print("VDL: could not read the system bar sizes:", e)
+            return
+        if insets is None:
+            if tries:
+                Clock.schedule_once(lambda dt: self._apply_insets(tries - 1), 0.3)
+            return
+        self.root_widget.inset_top, self.root_widget.inset_bottom = insets
 
     def _on_key(self, window, key, *args):
         """Android back key: close Settings / go to Collect before leaving the app."""
@@ -1249,6 +1292,8 @@ class VDLApp(App):
         # changes.
         def redraw(dt):
             try:
+                if core.IS_ANDROID:
+                    self._apply_insets(0)
                 Window.update_viewport()
                 if self.root_widget:
                     self.root_widget.force_redraw()

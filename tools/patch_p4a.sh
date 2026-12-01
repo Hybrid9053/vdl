@@ -15,6 +15,7 @@
 #   -> pass the same --platform tags to the install step.
 #
 # Fix 3 - background downloads (see below).
+# Fix 4 - links shared while VDL is still starting (see below).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -84,4 +85,28 @@ for path in sys.argv[1:]:
         print(f"p4a fix applied: VDL download service ({path.split('/')[-4]})")
     else:
         print(f"p4a fix NOT applied (upstream code changed): VDL download service ({path})", file=sys.stderr)
+PY
+
+# Fix 4 - links shared while VDL is still starting: p4a's PythonActivity drops
+#   onNewIntent() when no Python listener is registered yet (the app was opened
+#   but Python had not finished starting), so the shared link was lost.
+#   -> remember it with setIntent(); VDL reads getIntent() when it starts.
+python3 - "$P4A_DIR/pythonforandroid/bootstraps/sdl2/build/src/main/java/org/kivy/android/PythonActivity.java" \
+  .buildozer/android/platform/build-*/dists/*/src/main/java/org/kivy/android/PythonActivity.java <<'PY'
+import sys
+
+old = """    protected void onNewIntent(Intent intent) {
+        if (this.newIntentListeners == null) return;"""
+new = """    protected void onNewIntent(Intent intent) {
+        setIntent(intent);  // vdl-patch: keep links that arrive before Python listens
+        if (this.newIntentListeners == null) return;"""
+for path in sys.argv[1:]:
+    src = open(path).read()
+    if "vdl-patch: keep links" in src:
+        print(f"p4a fix already applied: keep early intents ({path.split('/')[-9]})")
+    elif old in src:
+        open(path, "w").write(src.replace(old, new, 1))
+        print(f"p4a fix applied: keep early intents ({path.split('/')[-9]})")
+    else:
+        print(f"p4a fix NOT applied (upstream code changed): keep early intents ({path})", file=sys.stderr)
 PY

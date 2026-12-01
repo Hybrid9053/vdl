@@ -32,7 +32,7 @@ import vdl_net
 import vdl_store
 import vdl_torrent
 
-__version__ = "2.5.0"
+__version__ = "2.6.0"
 AUTHOR = "Ibrahim Abdalla Sharif"
 GITHUB_URL = "https://github.com/Hybrid9053"
 LINKEDIN_URL = "https://www.linkedin.com/in/ibrahimabdallasharif/"
@@ -365,6 +365,7 @@ class Job:
         self.quality = None      # None = the manager's quality
         self.method = None       # see METHOD_RESUMES
         self.stop_as = None      # status to take when stopped on purpose (PAUSED / WAITING_NETWORK)
+        self.force = False       # download even if it was downloaded before (chosen in Collect)
         self.attempts = 0        # automatic attempts used (retries and restarts)
         self.next_attempt_at = None
         self.wait_reason = None  # WAITING_NETWORK: WAIT_NETWORK_TEXT / WAIT_WIFI_TEXT
@@ -821,6 +822,8 @@ class DownloadManager:
                     job.attempts = 0
                 self.store.transition(job.item_id, vdl_store.QUEUED, detail=detail,
                                       **({"attempts": 0} if manual else {}))
+                if current["state"] == vdl_store.PENDING:
+                    job.force = True              # chosen after a preview: no "already downloaded" skip
                 if current["state"] == vdl_store.RETRY_WAIT:
                     job.note = "Trying again..."
                 elif current["state"] == vdl_store.WAITING_NETWORK:
@@ -1165,7 +1168,7 @@ class DownloadManager:
                 return
             if info.get("is_live") or info.get("live_status") in ("is_live", "is_upcoming"):
                 job.method = "live"
-            if self.archive and self._archive_has(info):
+            if self.archive and not job.force and self._archive_has(info):
                 job.status = SKIPPED
                 return
             video_key = (info.get("extractor_key") or info.get("ie_key"), info.get("id"))

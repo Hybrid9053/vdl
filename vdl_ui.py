@@ -478,6 +478,7 @@ KV = """
             color: root.sub_color
             text_size: self.width, None
             shorten: True
+            shorten_from: 'right'
             halign: 'left'
             size_hint_y: None
             height: dp(18)
@@ -547,6 +548,7 @@ KV = """
             color: hexc(ui.MUTED)
             text_size: self.width, None
             shorten: True
+            shorten_from: 'right'
             halign: 'left'
     BoxLayout:
         orientation: 'vertical'
@@ -684,12 +686,18 @@ KV = """
 
 <Root>:
     orientation: 'vertical'
+    padding: 0, root.inset_top, 0, root.inset_bottom
     canvas.before:
         Color:
             rgba: hexc(ui.BG)
         Rectangle:
             pos: self.pos
             size: self.size
+        Color:
+            rgba: hexc(ui.SURFACE)          # under the gesture bar: same colour as the tabs
+        Rectangle:
+            pos: self.pos
+            size: self.width, root.inset_bottom
 
     # ---------------- header
     BoxLayout:

@@ -5,7 +5,7 @@
 # starts - both as a fresh install and as an update.
 #
 #   tools/verify_release.sh v2.4.0 [emulator-serial]     check a published release
-#   tools/verify_release.sh --dir DIR 2.4.0               check local APKs (used in CI
+#   tools/verify_release.sh --dir DIR 2.4.0 [serial]      check local APKs (used in CI
 #                                                          before publishing)
 #
 # Needs: gh, Android SDK build-tools (apksigner, aapt2, zipalign), optional adb + emulator.
@@ -14,7 +14,7 @@ LOCAL_DIR=""
 if [ "${1:-}" = "--dir" ]; then
   LOCAL_DIR="${2:?usage: verify_release.sh --dir DIR VERSION}"
   TAG="v${3:?usage: verify_release.sh --dir DIR VERSION}"
-  SERIAL=""
+  SERIAL="${4:-}"
 else
   TAG="${1:?usage: verify_release.sh vX.Y.Z [emulator-serial]}"
   SERIAL="${2:-}"

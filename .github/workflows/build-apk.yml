@@ -139,11 +139,16 @@ jobs:
 
       # The universal APK is uploaded FIRST: VDL 2.0.x picks the first APK of
       # a release for its update, and this one installs on every phone.
+      - name: Release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/')
+        run: python3 tools/release_notes.py "$VERSION" > release-notes.md
+
       - name: Attach universal APK to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.apk
+          body_path: release-notes.md
           generate_release_notes: true
 
       - name: Attach per-CPU APKs to the GitHub Release

@@ -4,7 +4,8 @@
 
 # VDL — Fast Video Downloader
 
-**Paste many video links → download them all at once, fast.**
+**Collect. Understand. Organize. Continue.**
+A fast download manager for videos, files and torrents that remembers, recovers and explains.
 Android app · Desktop app · Command line
 
 Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasharif/)** ([@Hybrid9053](https://github.com/Hybrid9053))
@@ -15,7 +16,7 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Platforms](https://img.shields.io/badge/platform-Android%20%7C%20Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)
 
-<img src="docs/screenshot.png" width="320" alt="VDL app screenshot">
+<img src="docs/screenshot.png" width="760" alt="VDL screens: Collect, Activity and Library">
 
 </div>
 
@@ -23,24 +24,28 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
 
 ## Features
 
-- **Download manager**: paste a link and tap **ADD** - it starts right away, even while others are downloading. Every download has its own **Cancel / Retry / Remove** button (plus **Cancel all** and **Clear finished**). Pasting several links at once also works
-- **Fast, like IDM**:
-  - several videos download **at the same time**
-  - files from most sites download over **16 parallel connections** (aria2), on Android and desktop, with live speed and ETA
-  - **Turbo** (on by default) splits big YouTube files into 4 parallel pieces
-  - streaming formats (HLS/DASH) download their pieces **in parallel**
-- **Torrents**: tap a **magnet link** in your browser (VDL opens and starts it, like a torrent app), open a **.torrent** file, or paste either. Powered by aria2. Downloads stop when they finish (no seeding)
-- **Quality choice**: Best, 1080p, 720p, 480p or Audio only
-- **Works on 1000+ sites**: YouTube, TikTok, Instagram, Facebook, X/Twitter, Vimeo, Dailymotion, SoundCloud… (everything [yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md))
-- **Playlists**: optionally expand a playlist link into all of its videos
-- **Android app**:
-  - full HD (up to 1080p) without ffmpeg, using Android's built-in video merger
-  - appears in the **Share** menu: share a video from the YouTube app straight to VDL
-  - files are saved to `Download/VDL` and show up in your Gallery
-- **Resume and skip**: interrupted downloads resume; videos you already downloaded are skipped
-- **Live progress**: per-video progress bars with speed and ETA
-- **About screen** with the author's GitHub and LinkedIn links
-- **Update notifications**: the app tells you when a new version is released, and offers the right APK for your phone
+**Collect** - bring links in
+- Paste one or many links, or **share** them to VDL from any app (YouTube, TikTok, a browser...). Magnet links and `.torrent` files work too
+- **Preview before downloading**: thumbnail, title, length, channel and **every quality you can get with its size** (e.g. *1080p - 80 MB, 720p - 28 MB, Audio only - 3 MB*). Choose the quality per link, then **Get** or **Get all**
+- Playlists expand into their videos so you pick what you want; a video you already have says **"Already in your Library"**
+
+**Activity** - downloads that look after themselves
+- **Pause / Resume** any download; it continues from the data already downloaded
+- Closed VDL, crashed or restarted the phone? Downloads **continue by themselves** next time
+- **Automatic retry** after temporary errors (30 s, 2 min, 10 min); **waits for the connection** instead of failing; optional **Wi-Fi only**; pauses with a clear message when storage is full
+- Keeps downloading **in the background**, with a **"Ready"** notification when something finishes
+
+**Library** - everything you downloaded
+- **Search**, filter by **Video / Audio / Torrents / Files**, and **Open** or **Share** a file straight from VDL
+- History is kept on the device (SQLite), nothing is sent anywhere
+
+**Fast**
+- Several downloads at the same time; files from most sites over **16 parallel connections** (aria2); **Turbo** splits big YouTube files into parallel pieces; streaming formats download their pieces in parallel
+- **Torrents** via aria2 (no seeding after the download)
+- **1000+ sites**: YouTube, TikTok, Instagram, Facebook, X/Twitter, Vimeo, Dailymotion, SoundCloud... (everything [yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md))
+- **Android**: up to 1080p without ffmpeg (Android's own video merger); files are saved to `Download/VDL` and appear in your Gallery
+- **Verified downloads**: every part is checked against its expected size before it is saved, and resuming is only offered where it was tested to give an identical file
+- Update notifications for new releases (only `api.github.com` is contacted)
 
 ## Download the Android app
 
@@ -56,7 +61,7 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
    The per-phone APKs are about **22–26 MB** to download and use about **95 MB** after installing.
 
 2. Open it on your phone. If Android asks, allow **Install unknown apps** for your browser or file manager.
-3. Open **VDL**, paste a link and tap **ADD** (or share a link to VDL from another app). Add more links any time.
+3. Open **VDL**, paste a link and tap **Download** - or **Preview** to see qualities and sizes first. You can also share a link to VDL from another app.
 
 > Downloads **keep running in the background**: switch to other apps or lock the screen and watch the progress in VDL's notification. On Android 13+ allow notifications when asked so you can see it.
 
@@ -66,7 +71,7 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
 
 ### Updates
 
-When a new version is published, VDL shows a green **"Update available – tap to download"** bar when you open it.
+When a new version is published, VDL shows an **"Update available – tap to download"** bar when you open it.
 Tap it, download the new APK and install it **over** the old one. You don't need to uninstall, and your settings are kept.
 (The update check only contacts `api.github.com` to read the latest release number.)
 
@@ -194,7 +199,13 @@ Maintainer checklist:
 vdl/
 ├── main.py              # Graphical app (Kivy) – Android + desktop
 ├── vdl.py               # Command-line app
-├── vdl_core.py          # Shared download engine (parallel jobs, format choice, progress)
+├── vdl_core.py          # Shared download engine (parallel jobs, format choice, retry, scheduler)
+├── vdl_store.py         # History database (SQLite): items, state changes, recovery
+├── vdl_sense.py         # Reads a link before downloading (qualities, sizes, thumbnail)
+├── vdl_collect.py       # Collect: links waiting for a preview / decision
+├── vdl_net.py           # Connection / Wi-Fi detection
+├── vdl_files.py         # Open / share downloaded files
+├── vdl_ui.py            # Look: colours, icons, screens (Kivy)
 ├── android_muxer.py     # Merges video+audio on Android with MediaMuxer (no ffmpeg)
 ├── buildozer.spec       # Android build configuration
 ├── vdl_torrent.py       # Torrent / magnet downloads through aria2 (XML-RPC)
@@ -203,10 +214,12 @@ vdl/
 │   ├── prepare_android.sh  # p4a fixes + aria2 (checksum-verified) + yt_dlp.zip
 │   ├── patch_p4a.sh        # Fixes two python-for-android bugs in multi-CPU builds
 │   ├── make_ytdlp_zip.py   # Packs yt-dlp as one zip (smaller Android install)
-│   └── split_apk.py        # Makes small per-CPU APKs from the universal one
+│   ├── split_apk.py        # Makes small per-CPU APKs from the universal one
+│   ├── verify_release.sh   # Checks APKs (signature, contents) + install tests
+│   └── release_notes.py    # GitHub release text from CHANGELOG.md
 ├── android_res/         # Share-menu intent filter, size blacklist
 ├── assets/              # App icon and splash screen
-├── tests/               # Offline unit tests
+├── tests/               # Offline unit tests (+ resume_check.py: real-network resume test)
 └── .github/workflows/   # CI: tests + APK build/release
 ```
 
@@ -218,6 +231,8 @@ vdl/
 | `HTTP Error 403` on YouTube | Update yt-dlp; on desktop install Node.js or Deno. |
 | Desktop video has low quality | Install **ffmpeg** so the best separate video and audio streams can be merged. |
 | Android: files not in `Download/VDL` | On some phones the app falls back to its own folder. The path is shown at the bottom of the app. |
+| A download says "Waiting for connection" | It continues by itself when the connection is back. With **Wi-Fi only** on, it waits for Wi-Fi - turn the option off in Settings to use mobile data. |
+| Preview shows a different resolution than the quality I chose | Some videos don't have that resolution in a format your device can save; the preview shows what you will really get. |
 | Downloads stop in the background | Make sure VDL's notification is allowed. Some phones (e.g. Samsung, Xiaomi) also need **Settings → Apps → VDL → Battery → Unrestricted**. |
 | Downloads are slow | VDL already uses parallel connections like IDM, so it reaches your connection's full speed; no app can go faster than your line. Check your speed at fast.com. "3 at a time" shares the speed between 3 videos: use "1 at a time" for one urgent video. |
 | Torrent stuck at "Getting torrent info" | Nobody is sharing that torrent right now, or your network blocks BitTorrent. Try another link or network. |

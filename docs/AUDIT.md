@@ -1,5 +1,9 @@
 # VDL engineering audit — v2.4.1 (2026-11-30)
 
+> **Status (v2.6.0):** M12 (long lists) is fixed (RecycleView); the feature gaps
+> in section 3 are covered by v2.6.0 except bandwidth limit, queue priority and
+> torrent file selection. See docs/V2.6-DESIGN.md and CHANGELOG 2.6.0.
+>
 > **Status (v2.5.0):** H1–H4, M5–M11, M13 and the listed Low items are fixed
 > (see CHANGELOG 2.5.0). Still open: M12 RecycleView for very long lists,
 > torrents downloading straight into the public folder, pinning of the build

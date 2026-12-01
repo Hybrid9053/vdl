@@ -190,6 +190,17 @@ class CollectorTests(unittest.TestCase):
         self.assertIn((st.PENDING, st.QUEUED, "started from Collect"),
                       [(e["from_state"], e["to_state"], e["detail"]) for e in self.store.events(item["id"])])
 
+    def test_get_from_collect_downloads_even_if_downloaded_before(self):
+        item_id = self.store.create_item("https://y/1", state=st.PENDING, meta={"probed": True})
+        forced = []
+        m = core.DownloadManager(self.tmp.name, archive=True, store=self.store)
+        m._process = lambda job: (forced.append(job.force), setattr(job, "status", core.DONE))
+        m.run([self.store.get(item_id)])
+        m2 = core.DownloadManager(self.tmp.name, archive=True, store=self.store)
+        m2._process = lambda job: (forced.append(job.force), setattr(job, "status", core.DONE))
+        m2.run(["https://y/2"])
+        self.assertEqual(forced, [True, False])               # a plain link keeps the archive check
+
     def test_pending_links_are_not_library_or_activity(self):
         self.store.create_item("https://y/1", state=st.PENDING)
         self.assertEqual(self.store.library(), [])
