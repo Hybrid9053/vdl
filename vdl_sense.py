@@ -17,6 +17,7 @@ import yt_dlp
 from yt_dlp.utils import determine_ext, determine_protocol
 
 import vdl_core as core
+import vdl_subtitles
 import vdl_torrent
 
 MAX_PLAYLIST_ENTRIES = 200
@@ -242,4 +243,5 @@ def probe(url):
     duration = info.get("duration")
     live = info.get("is_live") or info.get("live_status") in ("is_live", "is_upcoming")
     return dict(base, kind="live" if live else "video", duration=duration,
-                qualities=[] if live else qualities(formats, duration))
+                qualities=[] if live else qualities(formats, duration),
+                subtitles=vdl_subtitles.source_tracks(info))

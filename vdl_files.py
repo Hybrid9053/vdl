@@ -147,3 +147,67 @@ def share_file(path):
     if not IS_ANDROID:
         raise FileProblem("Sharing is available on Android")
     _android_intent(target, share=True)
+
+
+# ----------------------------------------------------------------- picking a file (v2.7)
+PICK_REQUEST = 7301
+
+
+def pick_file(on_picked, mime="*/*"):
+    """
+    Android: let the user pick one file with the system picker. VDL copies it
+    into its own cache (the picker grants only temporary access) and calls
+    on_picked(path, display_name) on the main thread; nothing when cancelled.
+    """
+    from android import activity as android_activity
+    from jnius import autoclass
+    from kivy.clock import Clock
+    Intent = autoclass("android.content.Intent")
+    act = _activity()
+
+    def result(request, code, data):
+        if request != PICK_REQUEST:
+            return
+        android_activity.unbind(on_activity_result=result)
+        if code != -1 or data is None or data.getData() is None:         # RESULT_OK = -1
+            return
+        try:
+            path, name = _copy_picked(act, data.getData())
+        except Exception as e:
+            print("VDL: could not read the picked file:", e)
+            path, name = None, None
+        Clock.schedule_once(lambda dt: on_picked(path, name), 0)
+
+    android_activity.bind(on_activity_result=result)
+    intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+    intent.addCategory(Intent.CATEGORY_OPENABLE)
+    intent.setType(mime)
+    act.startActivityForResult(intent, PICK_REQUEST)
+
+
+def _copy_picked(act, uri, limit=20 * 1024 * 1024):
+    resolver = act.getContentResolver()
+    name = "picked"
+    cursor = resolver.query(uri, ["_display_name"], None, None, None)
+    if cursor is not None:
+        try:
+            if cursor.moveToFirst() and cursor.getString(0):
+                name = cursor.getString(0)
+        finally:
+            cursor.close()
+    name = os.path.basename(name.replace("\\", "/")) or "picked"
+    pfd = resolver.openFileDescriptor(uri, "r")
+    folder = os.path.join(str(act.getFilesDir().getAbsolutePath()), "picked")
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, name)
+    with os.fdopen(pfd.detachFd(), "rb") as src, open(dest, "wb") as out:
+        copied = 0
+        while True:
+            chunk = src.read(65536)
+            if not chunk:
+                break
+            copied += len(chunk)
+            if copied > limit:
+                raise ValueError("file too large")
+            out.write(chunk)
+    return dest, name

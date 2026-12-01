@@ -76,10 +76,16 @@ for apk in "$WORK"/*.apk; do
   files="main.pyc vdl_core.pyc vdl_torrent.pyc android_muxer.pyc yt_dlp.zip"
   # the history database module exists since v2.6.0
   [ "$(printf '%s\n' 2.6.0 "$VERSION" | sort -V | head -1)" = 2.6.0 ] && files="$files vdl_store.pyc vdl_net.pyc vdl_ui.pyc vdl_files.pyc vdl_sense.pyc vdl_collect.pyc"
+  # player, subtitles, Library pictures, older downloads: since v2.7.0
+  [ "$(printf '%s\n' 2.7.0 "$VERSION" | sort -V | head -1)" = 2.7.0 ] && files="$files vdl_player.pyc vdl_subtitles.pyc vdl_thumbs.pyc vdl_legacy.pyc"
   for f in $files; do
     grep -qx "$f" <<<"$app_files" || bad "app file $f missing"
   done
   grep -qx "yt_dlp.zip" <<<"$app_files" && ok "app code + yt-dlp present"
+  if [ "$(printf '%s\n' 2.7.0 "$VERSION" | sort -V | head -1)" = 2.7.0 ]; then    # in-app player (Media3)
+    unzip -p "$apk" AndroidManifest.xml 2>/dev/null | LC_ALL=C grep -aq "V.d.l.P.l.a.y.e.r.A.c.t.i.v.i.t.y" \
+      && ok "player screen declared" || bad "VdlPlayerActivity missing from the manifest"
+  fi
   for abi in $abis; do      # history database (v2.6+) needs Python's sqlite3 module
     bundle="$(unzip -p "$apk" "lib/$abi/libpybundle.so" | gunzip 2>/dev/null | tar -t 2>/dev/null)"
     grep -q "modules/_sqlite3\." <<<"$bundle" && unzip -l "$apk" "lib/$abi/libsqlite3.so" >/dev/null 2>&1 \

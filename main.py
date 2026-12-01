@@ -34,14 +34,24 @@ if (hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ) and 
 import vdl_core as core  # noqa: E402
 import vdl_net  # noqa: E402
 import vdl_store  # noqa: E402
+import vdl_subtitles as subs  # noqa: E402
 import vdl_collect  # noqa: E402
 import vdl_files  # noqa: E402
+import vdl_player  # noqa: E402
+import vdl_thumbs  # noqa: E402
+import vdl_legacy  # noqa: E402
 import vdl_ui as ui  # noqa: E402
 
 WAITING = (core.RETRY_WAIT, core.WAITING_NETWORK)
 SERVICE_WAIT_LIMIT = 30 * 60   # keep the background service this long for waiting downloads
 HISTORY_ON_SCREEN = 100      # most recent downloads shown again when VDL opens
 QUALITY_LABELS = {v[0]: k for k, v in core.QUALITIES.items()}
+PLAYER_LABELS = {"vdl": "In VDL", "ask": "Ask every time", "external": "In another app"}
+PLAYER_KEYS = {v: k for k, v in PLAYER_LABELS.items()}
+SUB_MODE_LABELS = {"ask": "Ask me", "auto": "Automatic", "never": "Never"}
+SUB_MODE_KEYS = {v: k for k, v in SUB_MODE_LABELS.items()}
+SUB_LANG_CHOICES = {"English, then Swahili": ["en", "sw"], "Swahili, then English": ["sw", "en"],
+                    "English only": ["en"], "Swahili only": ["sw"]}
 PARALLEL_LABELS = {f"{n} at a time": n for n in (1, 2, 3, 4, 5)}
 
 
@@ -417,8 +427,18 @@ class Root(BoxLayout):
     collect_data = ListProperty([])
     collect_summary = StringProperty("")
     share_starts = BooleanProperty(True)
+    player_label = StringProperty("In VDL")
+    player_values = ListProperty(["In VDL", "Ask every time", "In another app"])
+    subtitle_mode_label = StringProperty("Ask me")
+    subtitle_mode_values = ListProperty(list(SUB_MODE_KEYS))
+    subtitle_langs_label = StringProperty("English, then Swahili")
+    subtitle_langs_values = ListProperty(list(SUB_LANG_CHOICES))
+    auto_captions = BooleanProperty(True)
     library_query = StringProperty("")
     library_category = StringProperty("All")
+    library_space = NumericProperty(-1)     # -1: every Space
+    continue_count = NumericProperty(0)
+    has_history = BooleanProperty(False)
     library_empty = StringProperty("Finished downloads appear here.")
     chip_labels = ListProperty(["All", "Video", "Audio", "Torrents", "Files"])
     folder = StringProperty("")
@@ -431,6 +451,7 @@ class Root(BoxLayout):
     wifi_only = BooleanProperty(False)
     notify = BooleanProperty(True)
     can_open_folder = BooleanProperty(not core.IS_ANDROID)
+    is_android = BooleanProperty(core.IS_ANDROID)
     quality_values = ListProperty(list(QUALITY_LABELS))
     parallel_values = ListProperty(list(PARALLEL_LABELS))
     quality_label = StringProperty("Best available")
@@ -439,6 +460,8 @@ class Root(BoxLayout):
     def __init__(self, store, history=None, **kw):
         self.store = store
         self.history = history         # vdl_store.Store, or None when unavailable
+        self.legacy_import = ""        # older downloads: "" not offered yet / "done" / "declined"
+        self.has_history = history is not None
         self._loading = True
         if store.exists("settings"):
             s = store.get("settings")
@@ -450,12 +473,19 @@ class Root(BoxLayout):
             self.wifi_only = s.get("wifi_only", False)
             self.notify = s.get("notify", True)
             self.share_starts = s.get("share_starts", True)
+            self.player_label = PLAYER_LABELS.get(s.get("player", vdl_player.DEFAULT_PREFERENCE), "In VDL")
+            self.subtitle_mode_label = SUB_MODE_LABELS.get(s.get("subtitles", subs.DEFAULT_MODE), "Ask me")
+            if s.get("subtitle_languages") in SUB_LANG_CHOICES:
+                self.subtitle_langs_label = s["subtitle_languages"]
+            self.auto_captions = s.get("auto_captions", True)
+            self.legacy_import = s.get("legacy_import", "")
         super().__init__(**kw)
         self.manager = None            # the batch new links are added to
         self.managers = []             # every batch whose downloads are still listed
         self.rows = {}                 # Activity row key -> (job, manager)
         self.library_items = {}        # Library row key -> history item / Job
         self._library_dirty = True
+        self._sidecars = {}            # video path -> has subtitle files next to it (Library CC mark)
         self._library_search = Clock.create_trigger(self._search_now, 0.3)
         self._cancel_time = None
         self._message_until = 0
@@ -466,7 +496,18 @@ class Root(BoxLayout):
         self._submit_lock = threading.RLock()
         self.scheduler = None
         self._restore_history()
+        Clock.schedule_once(lambda dt: self.apply_player_results(), 1)
+        self.thumbs = None
+        if self.history is not None:
+            self.thumbs = vdl_thumbs.Maker(
+                self.history, os.path.join(App.get_running_app().user_data_dir, "library_thumbs"),
+                on_change=self._thumbs_changed)
+        Clock.schedule_once(lambda dt: self.refresh_spaces(), 0)
+        if self.history is not None and not self.legacy_import:
+            Clock.schedule_once(lambda dt: self.find_older_downloads(), 4)
         self.collector = None
+        self.subtitle_fetcher = None
+        self._asked_subtitles = set()
         self._collect_dirty = True
         self.collect_items = {}
         if self.history is not None:
@@ -474,6 +515,8 @@ class Root(BoxLayout):
             self.collector = vdl_collect.Collector(
                 self.history, os.path.join(App.get_running_app().user_data_dir, "thumbs"),
                 on_change=self._mark_collect_dirty).start()
+            self.subtitle_fetcher = subs.Fetcher(self.history, self._subtitle_prefs,
+                                                 on_done=self._subtitles_done)
         if self.history is not None:
             # starts downloads again after a temporary error / when the connection is back
             self.scheduler = core.Scheduler(self.history, self._submit,
@@ -586,7 +629,10 @@ class Root(BoxLayout):
             return
         self.store.put("settings", quality=self.quality_label, parallel=self.parallel_label,
                        playlist=self.playlist, turbo_v2=self.turbo, wifi_only=self.wifi_only,
-                       notify=self.notify, share_starts=self.share_starts)
+                       notify=self.notify, share_starts=self.share_starts,
+                       player=PLAYER_KEYS.get(self.player_label, vdl_player.DEFAULT_PREFERENCE),
+                       subtitles=self.subtitle_mode, subtitle_languages=self.subtitle_langs_label,
+                       auto_captions=self.auto_captions, legacy_import=self.legacy_import)
 
     def open_folder(self):
         os.makedirs(self.folder, exist_ok=True)
@@ -688,8 +734,57 @@ class Root(BoxLayout):
             job._notified = True
             if job.status == core.DONE:
                 self._library_dirty = True
+                self._subtitles_after_download(job)
             if self.notify:
                 notify_finished(job)
+
+    # ----- subtitles
+    @property
+    def subtitle_mode(self):
+        return SUB_MODE_KEYS.get(self.subtitle_mode_label, subs.DEFAULT_MODE)
+
+    @property
+    def subtitle_languages(self):
+        return SUB_LANG_CHOICES.get(self.subtitle_langs_label, list(subs.DEFAULT_LANGUAGES))
+
+    def _subtitle_prefs(self):                 # (read by the fetcher thread)
+        return {"languages": self.subtitle_languages, "auto_captions": self.auto_captions}
+
+    def request_subtitles(self, item_id, picks=None, asked=False):
+        """Fetch source subtitles for a finished download (background)."""
+        if self.subtitle_fetcher is None or item_id is None:
+            return
+        if asked:
+            self._asked_subtitles.add(item_id)
+        self.subtitle_fetcher.request(item_id, picks)
+
+    def _subtitles_done(self, item_id, saved, problem):     # (fetcher thread)
+        self._sidecars = {}
+        self._library_dirty = True
+        if item_id in self._asked_subtitles:
+            self._asked_subtitles.discard(item_id)
+            if problem:
+                self._say_soon(f"Subtitles: {problem}")
+            elif saved:
+                self._say_soon("Subtitles added: " + ", ".join(subs.label(x["language"], x["kind"])
+                                                              for x in saved))
+            else:
+                self._say_soon("No subtitles in your languages for this video")
+
+    def _subtitles_after_download(self, job):  # (download thread)
+        """Automatic mode, or the subtitles chosen on the Preview card."""
+        try:
+            item = self.history.get(job.item_id) if self.history and job.item_id else None
+        except Exception:
+            item = None
+        if not item:
+            return
+        meta = item.get("meta") or {}
+        if "want_subs" in meta:                 # chosen on the Preview card ([] = none)
+            if meta["want_subs"]:
+                self.request_subtitles(item["id"], meta["want_subs"])
+        elif self.subtitle_mode == "auto":
+            self.request_subtitles(item["id"])
 
     # ----- collect (preview before downloading)
     def _mark_collect_dirty(self):
@@ -756,9 +851,11 @@ class Root(BoxLayout):
                 chip = labels.get(item.get("quality") or "best", "Best available")
             if meta.get("playlist") and not meta.get("error"):
                 sub = f"{meta['playlist']}  -  {sub}" if sub else meta["playlist"]
+            chip2 = self._subtitle_chip_text(meta) if meta.get("probed") and not meta.get("error") \
+                and not meta.get("duplicate") else ""
             data.append({"key": key, "title": item.get("title") or item["url"], "sub": sub,
                          "sub_color": hexc(sub_color), "thumb": meta.get("thumb") or "",
-                         "chip": chip, "chip_style": chip_style,
+                         "chip": chip, "chip_style": chip_style, "chip2": chip2,
                          "action": a1, "action_style": s1, "action2": a2, "action2_style": "ghost"})
         self.collect_data = data
         n = len(data)
@@ -803,6 +900,67 @@ class Root(BoxLayout):
             dropdown.add_widget(button)
         anchor = [c for c in row.walk(restrict=True) if isinstance(c, ui.FlatButton) and c.text == row.chip]
         dropdown.open(anchor[0] if anchor else row)
+
+    def _subtitle_options(self, meta):
+        """[(label, [code, kind, translated])] the source offers, preferred languages first."""
+        tracks = meta.get("subtitles") or {}
+        langs = self.subtitle_languages
+        order = lambda base: (langs.index(base) if base in langs else len(langs), base)  # noqa: E731
+        out = []
+        for base, code in sorted((tracks.get("uploader") or {}).items(), key=lambda kv: order(kv[0])):
+            out.append((subs.label(base, "uploader"), [code, "uploader", False]))
+        for base, code in sorted((tracks.get("auto") or {}).items(), key=lambda kv: order(kv[0])):
+            out.append((subs.label(base, "auto"), [code, "auto", False]))
+        for base in langs:                                   # translations: only your languages
+            code = (tracks.get("translated") or {}).get(base)
+            if code and base not in (tracks.get("uploader") or {}):
+                out.append((subs.label(base, "auto", translated=True), [code, "auto", True]))
+        return out
+
+    def _subtitle_choice(self, meta):
+        """What will be fetched for this card: an explicit choice, or Automatic mode's pick."""
+        if "want_subs" in meta:
+            return meta["want_subs"]
+        if self.subtitle_mode == "auto":
+            tracks = meta.get("subtitles") or {"uploader": {}, "auto": {}, "translated": {}}
+            return [[c, k, False] for c, k in subs.choose(tracks, self.subtitle_languages,
+                                                          allow_auto=self.auto_captions)]
+        return []
+
+    def _subtitle_chip_text(self, meta):
+        if self.subtitle_mode == "never" or not self._subtitle_options(meta):
+            return ""
+        chosen = self._subtitle_choice(meta)
+        if not chosen:
+            return "Subtitles: off"
+        names = [subs.label(subs.base_language(c), k, translated=bool(t)).replace(" (from None)", "")
+                 for c, k, t in chosen]
+        return "CC: " + ", ".join(n.replace(" (subtitles)", "") for n in names)
+
+    def collect_subtitle_chip(self, key, row):
+        item = self.collect_items.get(key)
+        if item is None or self.collector is None:
+            return
+        meta = item.get("meta") or {}
+        from kivy.uix.dropdown import DropDown
+        dropdown = DropDown(auto_width=False, width=dp(260))
+        chosen = self._subtitle_choice(meta)
+        for text, pick in [("No subtitles", None)] + self._subtitle_options(meta):
+            button = ui.FlatButton(text=text, size_hint_y=None, height=dp(44), font_size="13sp")
+            selected = (pick is None and not chosen) or (pick is not None and pick in chosen)
+            button.style = "primary" if selected else "ghost"
+            button.bind(on_release=lambda b, p=pick: (self._set_subtitle_choice(item, p), dropdown.dismiss()))
+            dropdown.add_widget(button)
+        anchor = [c for c in row.walk(restrict=True) if isinstance(c, ui.FlatButton) and c.text == row.chip2]
+        dropdown.open(anchor[0] if anchor else row)
+
+    def _set_subtitle_choice(self, item, pick):
+        meta = dict(item.get("meta") or {}, want_subs=[pick] if pick else [])
+        try:
+            self.history.update(item["id"], meta=meta)
+        except Exception as e:
+            print("VDL: could not save the subtitle choice:", e)
+        self._mark_collect_dirty()
 
     def collect_get_all(self):
         if self.collector is None:
@@ -888,8 +1046,11 @@ class Root(BoxLayout):
             if job is not None:
                 actions = []
                 if job.filepath and job.status == core.DONE:
-                    actions += ["Open", "Share" if core.IS_ANDROID else "Folder"]
-                actions.append("Remove")
+                    first = "Play" if vdl_player.can_play_in_vdl(job.filepath) else "Open"
+                    actions += [first, "Share" if core.IS_ANDROID else "Folder"]
+                    if first == "Play" and core.IS_ANDROID:
+                        actions.insert(1, "Open with")
+                actions.append("More" if isinstance(entry, dict) else "Remove")
                 self.show_job_details(job, actions=[(a, lambda a=a: self.library_action(key, a))
                                                     for a in actions])
         else:
@@ -972,7 +1133,11 @@ class Root(BoxLayout):
             return
         path = entry.get("file_path") if isinstance(entry, dict) else entry.filepath
         try:
-            if action == "Open":
+            if action == "Play":
+                self.play(entry)
+            elif action == "Play from start":
+                self.play(entry, from_start=True)
+            elif action in ("Open", "Open with"):
                 vdl_files.open_file(path)
             elif action == "Share":
                 vdl_files.share_file(path)
@@ -980,6 +1145,8 @@ class Root(BoxLayout):
                 vdl_files.show_in_folder(path)
             elif action == "Remove":
                 self._remove_from_library(entry)
+            elif action == "More":
+                self.item_menu(key)
         except vdl_files.FileProblem as e:
             self.say(str(e))
             if "deleted or moved" in str(e):
@@ -988,6 +1155,80 @@ class Root(BoxLayout):
             print("VDL: could not open the file:", e)
             self.say("Could not open the file")
 
+    # ----- playing downloads (vdl_player)
+    def play(self, entry, from_start=False, choice=None):
+        """Play a download: VDL's player, another app or (desktop) the default player."""
+        item = entry if isinstance(entry, dict) else None
+        path = item.get("file_path") if item else entry.filepath
+        target = vdl_files.main_file(path) if path else None
+        if not target or not os.path.exists(target):
+            raise vdl_files.FileProblem("The file was deleted or moved")
+        preference = choice or PLAYER_KEYS.get(self.player_label, vdl_player.DEFAULT_PREFERENCE)
+        if not core.IS_ANDROID or not vdl_player.can_play_in_vdl(target) or item is None \
+                or self.history is None:
+            vdl_player.play_elsewhere(target)       # desktop / not audio-video / no history
+            return
+        if preference == "external":
+            vdl_player.play_elsewhere(target)
+        elif preference == "ask":
+            self._ask_player(entry, from_start)
+        else:
+            self._play_in_vdl(item, target, from_start)
+
+    def _play_in_vdl(self, item, target, from_start=False):
+        start, choice = 0, ""
+        try:
+            pb = self.history.get_playback(item["id"])
+            if pb:
+                choice = pb.get("subtitle") or ""
+                if from_start:
+                    self.history.restart_playback(item["id"])
+                elif not pb.get("finished"):
+                    start = pb.get("position_ms") or 0
+        except Exception as e:
+            print("VDL: could not read the playback position:", e)
+        vdl_player.play_in_vdl(item["id"], target, title=item.get("title"), start_ms=start,
+                               subtitles=self._subtitles_for(item, target),
+                               lang=self._preferred_subtitle_language(), subtitle_choice=choice)
+
+    def _subtitles_for(self, item, target):
+        """Subtitle files to offer in the player, labelled by where they came from."""
+        try:
+            rows = self.history.item_subtitles(item["id"])
+        except Exception as e:
+            print("VDL: could not read subtitles:", e)
+            rows = []
+        return subs.subtitles_for_player(rows, target, site=item.get("site"))
+
+    def _preferred_subtitle_language(self):
+        return self.subtitle_languages[0] if self.subtitle_languages else ""
+
+    def _ask_player(self, entry, from_start):
+        title = entry.get("title") if isinstance(entry, dict) else getattr(entry, "title", "")
+        self._sheet(title or "Play", [
+            ("Play in VDL", lambda: self._play_safely(entry, from_start, "vdl"), "primary"),
+            ("Open with another app", lambda: self._play_safely(entry, from_start, "external"), "ghost")])
+
+    def _play_safely(self, entry, from_start, choice):
+        try:
+            self.play(entry, from_start=from_start, choice=choice)
+        except vdl_files.FileProblem as e:
+            self.say(str(e))
+        except Exception as e:
+            print("VDL: could not play:", e)
+            self.say("Could not play this file")
+
+    def apply_player_results(self):
+        """Positions etc. the player screen left behind (called when VDL comes back)."""
+        if self.history is None:
+            return
+        try:
+            folder = vdl_player.hand_back_dir(App.get_running_app().user_data_dir)
+            if vdl_player.apply_hand_backs(self.history, folder):
+                self._library_dirty = True
+        except Exception as e:
+            print("VDL: could not save playback positions:", e)
+
     def _remove_from_library(self, entry):
         """Removes the entry from VDL's list only - the file itself is kept."""
         if isinstance(entry, dict):
@@ -995,6 +1236,12 @@ class Root(BoxLayout):
                 self.history.delete(entry["id"])
             except Exception as e:
                 print("VDL: could not update history:", e)
+            picture = vdl_thumbs.usable(entry.get("library_thumb"))
+            if picture:                     # VDL's own small picture (never the download)
+                try:
+                    os.remove(picture)
+                except OSError:
+                    pass
         else:
             entry.hidden = True
         self.say("Removed from the Library (the file is kept)")
@@ -1012,8 +1259,10 @@ class Root(BoxLayout):
         query, category = self.library_query.strip(), self.library_category
         category = None if category == "All" else category
         if self.history is not None:
+            space = self.library_space if self.library_space >= 0 else None
             try:
-                return self.history.library(query, category), self.history.library_counts()
+                return (self.history.library(query, category, space_id=space),
+                        self.history.library_counts(space_id=space))
             except Exception as e:
                 print("VDL: could not read history:", e)
                 return [], {}
@@ -1034,6 +1283,7 @@ class Root(BoxLayout):
         if not self._library_dirty:
             return
         self._library_dirty = False
+        self.refresh_spaces()                   # counts change as downloads finish
         entries, counts = self._library_entries()
         self.chip_labels = [f"{c}  {counts.get(c, 0)}" if counts.get(c) else c
                             for c in ("All",) + vdl_store.Store.CATEGORIES]
@@ -1045,14 +1295,19 @@ class Root(BoxLayout):
                 when, site = entry.get("finished_at"), entry.get("site")
                 skipped = entry["state"] == vdl_store.SKIPPED
                 has_file = bool(entry.get("file_path"))
+                thumb = vdl_thumbs.usable(entry.get("library_thumb"))
+                pos, dur = entry.get("position_ms") or 0, entry.get("duration_ms") or 0
+                progress = min(1.0, pos / dur) if pos and dur and not entry.get("finished") else 0
+                cc = bool(entry.get("has_subtitles")) or self._has_sidecars(entry)
             else:
                 key, title = f"lib:j{id(entry)}", entry.title
                 size, missing, when, site = entry.total or 0, False, entry.finished, entry.site
                 skipped = entry.status == core.SKIPPED
                 has_file = bool(entry.filepath)
+                thumb, progress, cc = "", 0, False
             self.library_items[key] = entry
             total += size if not missing else 0
-            parts = [site] if site else []
+            parts = (["CC"] if cc and not missing else []) + ([site] if site else [])
             if missing:
                 parts.append("file was deleted or moved")
             elif skipped:
@@ -1061,20 +1316,515 @@ class Root(BoxLayout):
                 parts.append(core.human_size(size))
             if when:
                 parts.append(time.strftime("%d %b %Y, %H:%M", time.localtime(when)))
+            more = "More" if isinstance(entry, dict) else ("" if missing or not has_file else
+                                                           "Share" if core.IS_ANDROID else "Folder")
             if missing or not has_file:
-                actions = ("Remove", "ghost", "", "ghost")
+                actions = ("Remove", "ghost", more if more == "More" else "", "ghost")
             else:
-                actions = ("Open", "primary", "Share" if core.IS_ANDROID else "Folder", "ghost")
+                path = entry.get("file_path") if isinstance(entry, dict) else entry.filepath
+                first = "Play" if vdl_player.can_play_in_vdl(path) else "Open"
+                actions = (first, "primary", more, "ghost")
             data.append({"key": key, "title": title, "sub": "  -  ".join(parts), "missing": missing,
+                         "thumb": thumb, "progress": progress, "icon": "library",
                          "action": actions[0], "action_style": actions[1],
                          "action2": actions[2], "action2_style": actions[3]})
+        if self.thumbs is not None:
+            self.thumbs.want([e for e in entries if isinstance(e, dict) and e["state"] == vdl_store.DONE])
+        self._refresh_continue()
         self.library_data = data
         n = len(data)
-        filtered = bool(self.library_query.strip()) or self.library_category != "All"
+        filtered = (bool(self.library_query.strip()) or self.library_category != "All"
+                    or self.library_space >= 0)
         self.library_summary = (f"{n} {'found' if filtered else 'download' + ('s' if n != 1 else '')}"
                                 + (f"  -  {core.human_size(total)}" if total else "") if n else "")
         self.library_empty = ("Nothing matches - try other words or All."
                               if filtered else "Finished downloads appear here.")
+
+
+    # ----- Library pictures, Continue Watching, Spaces (v2.7)
+    def _thumbs_changed(self):                    # (picture thread)
+        self._library_dirty = True
+
+    def _refresh_continue(self):
+        strip = self.ids.get("continue_strip")
+        if strip is None:
+            return
+        strip.clear_widgets()
+        rows = []
+        unfiltered = not self.library_query.strip() and self.library_category == "All" \
+            and self.library_space < 0
+        if self.history is not None and unfiltered:
+            try:
+                rows = [r for r in self.history.continue_watching(10)
+                        if r.get("file_path") and os.path.exists(vdl_files.main_file(r["file_path"]) or "")]
+            except Exception as e:
+                print("VDL: could not read Continue Watching:", e)
+        for r in rows:
+            pos, dur = r.get("position_ms") or 0, r.get("duration_ms") or 0
+            left = max(0, (dur - pos) // 1000) if dur else 0
+            sub = (f"{left // 60} min left" if left >= 60 else f"{left} s left") if dur else ""
+            strip.add_widget(ui.ContinueCard(key=f"lib:{r['id']}", title=r.get("title") or "",
+                                             sub=sub, thumb=vdl_thumbs.usable(r.get("library_thumb")),
+                                             progress=min(1.0, pos / dur) if dur else 0))
+            self.library_items[f"lib:{r['id']}"] = r
+        self.continue_count = len(rows)
+
+    def _has_sidecars(self, entry):
+        path = entry.get("file_path")
+        if not path or entry.get("category") != "Video" or entry["state"] != vdl_store.DONE:
+            return False
+        if path not in self._sidecars:
+            try:
+                self._sidecars[path] = bool(subs.find_sidecars(vdl_files.main_file(path) or path))
+            except Exception:
+                self._sidecars[path] = False
+        return self._sidecars[path]
+
+    def continue_play(self, key):
+        entry = self.library_items.get(key)
+        if entry is not None:
+            self._play_safely(entry, False, None)
+
+    def refresh_spaces(self):
+        """The Space chips: All, each Space (with how many downloads), Edit."""
+        box = self.ids.get("space_chips")
+        if box is None or self.history is None:
+            return
+        try:
+            spaces = self.history.spaces()
+        except Exception as e:
+            print("VDL: could not read Spaces:", e)
+            spaces = []
+        if self.library_space >= 0 and all(sp["id"] != self.library_space for sp in spaces):
+            self.library_space = -1
+        box.clear_widgets()
+        chips = [("All", -1)] + [(f"{sp['name']}  {sp['count']}" if sp["count"] else sp["name"], sp["id"])
+                                 for sp in spaces]
+        for text, space_id in chips:
+            chip = ui.SpaceChip(text=text, space_id=space_id, font_size="12sp", size_hint_x=None)
+            chip.style = "primary" if space_id == self.library_space else "ghost"
+            chip.bind(texture_size=lambda c, v: setattr(c, "width", v[0] + dp(24)))
+            chip.bind(on_release=lambda c: self.set_library_space(c.space_id))
+            box.add_widget(chip)
+        edit = ui.FlatButton(text="Edit Spaces", font_size="12sp", size_hint_x=None)
+        edit.bind(texture_size=lambda c, v: setattr(c, "width", v[0] + dp(24)))
+        edit.bind(on_release=lambda c: self.manage_spaces())
+        box.add_widget(edit)
+
+    def set_library_space(self, space_id):
+        self.library_space = space_id
+        self._search_now()
+
+    def _library_changed(self):
+        self._search_now()
+
+    # small dialogs shared by the Library menus
+    def _sheet(self, title, buttons, note=""):
+        """A list of choices. buttons: [(text, callback, style)] - style 'primary'/'ghost'/'' (label)."""
+        from kivy.uix.label import Label
+        from kivy.uix.scrollview import ScrollView
+        sheet = ModalView(size_hint=(0.92, None), background="", background_color=hexc(ui.SURFACE),
+                          overlay_color=(0, 0, 0, 0.7))
+        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(16), size_hint_y=None)
+        box.bind(minimum_height=box.setter("height"))
+        if title:
+            head = Label(text=title, bold=True, font_size="15sp", color=hexc(ui.WHITE), size_hint_y=None,
+                         height=dp(32), halign="left", valign="middle", shorten=True)
+            head.bind(size=lambda w, v: setattr(w, "text_size", v))
+            box.add_widget(head)
+        if note:
+            info = Label(text=note, font_size="12sp", color=hexc(ui.MUTED), size_hint_y=None,
+                         halign="left", valign="top")
+            info.bind(width=lambda w, v: setattr(w, "text_size", (v, None)),
+                      texture_size=lambda w, v: setattr(w, "height", v[1]))
+            box.add_widget(info)
+        for text, callback, style in buttons:
+            if callback is None:
+                label = Label(text=text, font_size="13sp", color=hexc(ui.SILVER), size_hint_y=None,
+                              height=dp(28), halign="left", valign="middle", shorten=True)
+                label.bind(size=lambda w, v: setattr(w, "text_size", v))
+                box.add_widget(label)
+                continue
+            button = ui.FlatButton(text=text, size_hint_y=None, height=dp(48), font_size="14sp")
+            button.style = style or "ghost"
+            button.bind(on_release=lambda b, cb=callback: (sheet.dismiss(), cb()))
+            box.add_widget(button)
+        scroll = ScrollView(do_scroll_x=False)
+        scroll.add_widget(box)
+        sheet.add_widget(scroll)
+        sheet.height = min(Window.height * 0.85, box.height + dp(4)) if box.height else dp(300)
+        box.bind(height=lambda w, v: setattr(sheet, "height", min(Window.height * 0.85, v + dp(4))))
+        sheet.open()
+        return sheet
+
+    def _ask_text(self, title, text, ok_label, on_ok):
+        from kivy.uix.textinput import TextInput
+        sheet = ModalView(size_hint=(0.92, None), height=dp(176), background="",
+                          background_color=hexc(ui.SURFACE), overlay_color=(0, 0, 0, 0.7))
+        box = BoxLayout(orientation="vertical", spacing=dp(10), padding=dp(16))
+        from kivy.uix.label import Label
+        head = Label(text=title, bold=True, font_size="15sp", color=hexc(ui.WHITE), size_hint_y=None,
+                     height=dp(28), halign="left", valign="middle")
+        head.bind(size=lambda w, v: setattr(w, "text_size", v))
+        field = TextInput(text=text, multiline=False, size_hint_y=None, height=dp(44), font_size="15sp",
+                          background_normal="", background_active="", background_color=hexc(ui.LINE),
+                          foreground_color=hexc(ui.WHITE), cursor_color=hexc(ui.SILVER),
+                          padding=(dp(12), dp(11)))
+        row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+        cancel = ui.FlatButton(text="Cancel")
+        ok = ui.FlatButton(text=ok_label)
+        ok.style = "primary"
+
+        def done(*_):
+            sheet.dismiss()
+            on_ok(field.text)
+        cancel.bind(on_release=lambda b: sheet.dismiss())
+        ok.bind(on_release=done)
+        field.bind(on_text_validate=done)
+        row.add_widget(cancel)
+        row.add_widget(ok)
+        for w in (head, field, row):
+            box.add_widget(w)
+        sheet.add_widget(box)
+        sheet.open()
+        Clock.schedule_once(lambda dt: setattr(field, "focus", True), 0.2)
+
+    def _confirm(self, title, note, ok_label, on_ok):
+        self._sheet(title, [(ok_label, on_ok, "primary"), ("Cancel", lambda: None, "ghost")], note=note)
+
+    # Spaces: create, rename, delete (downloads and files always stay)
+    def manage_spaces(self):
+        if self.history is None:
+            return
+        try:
+            spaces = self.history.spaces()
+        except Exception as e:
+            print("VDL: could not read Spaces:", e)
+            return
+        buttons = [("New Space", self._new_space, "primary")]
+        for sp in spaces:
+            buttons.append((sp["name"], lambda sp=sp: self._space_options(sp), "ghost"))
+        self._sheet("Spaces", buttons,
+                    note="Group downloads your way. A download can be in several Spaces; "
+                         "deleting a Space never deletes downloads or files.")
+
+    def _new_space(self, then=None):
+        def create(name):
+            try:
+                space_id = self.history.create_space(name)
+            except vdl_store.StoreError as e:
+                self.say(str(e).capitalize())
+                return
+            self._library_changed()
+            if then:
+                then(space_id)
+        self._ask_text("New Space", "", "Create", create)
+
+    def _space_options(self, sp):
+        self._sheet(sp["name"], [
+            ("Rename", lambda: self._rename_space(sp), "ghost"),
+            ("Delete", lambda: self._delete_space(sp), "ghost"),
+            ("Back", self.manage_spaces, "ghost")])
+
+    def _rename_space(self, sp):
+        def rename(name):
+            try:
+                self.history.rename_space(sp["id"], name)
+            except vdl_store.StoreError as e:
+                self.say(str(e).capitalize())
+                return
+            self._library_changed()
+        self._ask_text("Rename Space", sp["name"], "Rename", rename)
+
+    def _delete_space(self, sp):
+        n = sp.get("count") or 0
+        note = (f"Its {n} download{'s' if n != 1 else ''} stay{'s' if n == 1 else ''} in your Library "
+                "and the files are not touched." if n else "It is empty. Your files are not touched.")
+
+        def delete():
+            try:
+                self.history.delete_space(sp["id"])
+            except Exception as e:
+                print("VDL: could not delete the Space:", e)
+                return
+            self.say(f"Space \"{sp['name']}\" deleted")
+            self._library_changed()
+        self._confirm(f"Delete \"{sp['name']}\"?", note, "Delete Space", delete)
+
+    # one download: the More menu
+    def item_menu(self, key):
+        entry = self.library_items.get(key)
+        if not isinstance(entry, dict):
+            return
+        path = entry.get("file_path")
+        target = vdl_files.main_file(path) if path else None
+        exists = bool(target and os.path.exists(target))
+        playable = exists and vdl_player.can_play_in_vdl(target)
+        buttons = []
+        if playable:
+            try:
+                pb = self.history.get_playback(entry["id"]) or {}
+            except Exception:
+                pb = {}
+            if pb.get("position_ms"):
+                buttons.append(("Play from the beginning", lambda: self._act(key, "Play from start"), "ghost"))
+            if core.IS_ANDROID:
+                buttons.append(("Open with another app", lambda: self._act(key, "Open with"), "ghost"))
+        if exists:
+            buttons.append(("Share" if core.IS_ANDROID else "Show in folder",
+                            lambda: self._act(key, "Share" if core.IS_ANDROID else "Folder"), "ghost"))
+        if playable and entry.get("category") != "Audio":
+            buttons.append(("Subtitles", lambda: self.subtitles_menu(key), "ghost"))
+        buttons.append(("Spaces", lambda: self.item_spaces_menu(key), "ghost"))
+        buttons.append(("Details", lambda: self.row_details(key), "ghost"))
+        buttons.append(("Remove from Library", lambda: self._confirm(
+            "Remove from the Library?", "The file itself is kept.", "Remove",
+            lambda: self._act(key, "Remove")), "ghost"))
+        self._sheet(entry.get("title") or "Download", buttons)
+
+    def _act(self, key, action):
+        self.library_action(key, action)
+
+    def item_spaces_menu(self, key):
+        entry = self.library_items.get(key)
+        if not isinstance(entry, dict) or self.history is None:
+            return
+        try:
+            spaces, inside = self.history.spaces(), self.history.item_spaces(entry["id"])
+        except Exception as e:
+            print("VDL: could not read Spaces:", e)
+            return
+        current = self.library_space if self.library_space in inside else None
+        buttons = []
+        for sp in spaces:
+            if sp["id"] in inside:
+                buttons.append((f"In {sp['name']}  -  tap to remove",
+                                lambda sp=sp: self._space_change(entry, "remove", sp), "primary"))
+            elif current is not None:
+                buttons.append((f"Move to {sp['name']}",
+                                lambda sp=sp: self._space_change(entry, "move", sp, current), "ghost"))
+            else:
+                buttons.append((f"Add to {sp['name']}",
+                                lambda sp=sp: self._space_change(entry, "add", sp), "ghost"))
+        if current is not None:
+            others = [sp for sp in spaces if sp["id"] not in inside]
+            if others:
+                buttons.append(("Add to another Space instead of moving",
+                                lambda: self._space_add_only(entry, others), "ghost"))
+        buttons.append(("New Space", lambda: self._new_space(
+            then=lambda sid: self._space_change(entry, "add", {"id": sid, "name": "the new Space"})), "ghost"))
+        self._sheet("Spaces", buttons)
+
+    def _space_add_only(self, entry, others):
+        self._sheet("Add to", [(sp["name"], lambda sp=sp: self._space_change(entry, "add", sp), "ghost")
+                               for sp in others])
+
+    def _space_change(self, entry, how, sp, from_id=None):
+        try:
+            if how == "add":
+                self.history.add_to_space(entry["id"], sp["id"])
+                self.say(f"Added to {sp['name']}")
+            elif how == "remove":
+                self.history.remove_from_space(entry["id"], sp["id"])
+                self.say(f"Removed from {sp['name']} (still in your Library)")
+            else:
+                self.history.move_to_space(entry["id"], from_id, sp["id"])
+                self.say(f"Moved to {sp['name']}")
+        except Exception as e:
+            print("VDL: could not change Spaces:", e)
+            self.say("Could not change Spaces")
+            return
+        self._library_changed()
+
+    # subtitles of one download
+    def subtitles_menu(self, key):
+        entry = self.library_items.get(key)
+        if not isinstance(entry, dict) or self.history is None:
+            return
+        target = vdl_files.main_file(entry.get("file_path") or "")
+        try:
+            rows = self.history.item_subtitles(entry["id"])
+        except Exception:
+            rows = []
+        ids = {os.path.abspath(r["path"]): r["id"] for r in rows if r.get("path")}
+        have = subs.subtitles_for_player(rows, target, site=entry.get("site"))
+        buttons = [(f"Remove  {s['label']}", lambda s=s: self._remove_subtitle(key, s, ids), "ghost")
+                   for s in have]
+        url = entry.get("url") or ""
+        if self.subtitle_fetcher is not None and url.startswith(("http://", "https://")):
+            buttons.append(("Get from the source", lambda: self._subtitles_from_source(key), "primary"))
+        buttons.append(("Pick a subtitle file", lambda: self.pick_subtitle_file(key), "ghost"))
+        note = ("No subtitles yet." if not have else
+                "Subtitles marked \"automatic captions\" or \"machine-translated\" are made by a computer "
+                "and can contain mistakes.")
+        self._sheet("Subtitles", buttons, note=note)
+
+    def _remove_subtitle(self, key, sub, ids):
+        def remove():
+            sub_id = ids.get(os.path.abspath(sub["path"]))
+            try:
+                if sub_id is not None:
+                    self.history.remove_subtitle(sub_id)
+                os.remove(sub["path"])
+            except FileNotFoundError:
+                pass
+            except Exception as e:
+                print("VDL: could not remove the subtitle:", e)
+                self.say("Could not remove the subtitle file")
+                return
+            self.say("Subtitle removed")
+            self._sidecars = {}
+            self._search_now()
+        self._confirm(f"Remove {sub['label']}?", "The subtitle file next to the video is deleted. "
+                      "The video is not touched.", "Remove", remove)
+
+    def _subtitles_from_source(self, key):
+        entry = self.library_items.get(key)
+        if not isinstance(entry, dict):
+            return
+        options = self._subtitle_options(entry.get("meta") or {})
+        if not options:                       # not read yet: your languages, by your settings
+            self.request_subtitles(entry["id"], None, asked=True)
+            self.say("Looking for subtitles in your languages...")
+            return
+        buttons = [(text, lambda p=pick: (self.request_subtitles(entry["id"], [p], asked=True),
+                                          self.say("Getting subtitles...")), "ghost")
+                   for text, pick in options]
+        self._sheet("Get subtitles", buttons)
+
+    def pick_subtitle_file(self, key):
+        entry = self.library_items.get(key)
+        if not isinstance(entry, dict):
+            return
+        if core.IS_ANDROID:
+            vdl_files.pick_file(lambda path, name: self._subtitle_file_picked(key, path, name))
+        else:
+            self._desktop_pick(lambda path: self._subtitle_file_picked(key, path, os.path.basename(path)))
+
+    def _desktop_pick(self, on_pick):
+        from kivy.uix.filechooser import FileChooserListView
+        sheet = ModalView(size_hint=(0.92, 0.85), background="", background_color=hexc(ui.SURFACE),
+                          overlay_color=(0, 0, 0, 0.7))
+        box = BoxLayout(orientation="vertical", spacing=dp(8), padding=dp(12))
+        chooser = FileChooserListView(path=os.path.expanduser("~"),
+                                      filters=["*" + e for e in sorted(subs.SUB_EXTS)])
+        row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
+        cancel, ok = ui.FlatButton(text="Cancel"), ui.FlatButton(text="Use this file")
+        ok.style = "primary"
+        cancel.bind(on_release=lambda b: sheet.dismiss())
+        ok.bind(on_release=lambda b: chooser.selection and (sheet.dismiss(), on_pick(chooser.selection[0])))
+        row.add_widget(cancel)
+        row.add_widget(ok)
+        box.add_widget(chooser)
+        box.add_widget(row)
+        sheet.add_widget(box)
+        sheet.open()
+
+    def _subtitle_file_picked(self, key, path, name):
+        entry = self.library_items.get(key)
+        if not isinstance(entry, dict) or not path:
+            return
+        language = subs.guess_language_from_name(name or "")
+        if language:
+            self._attach_subtitle_file(entry, path, language)
+            return
+        # not sure which language: ask (never attach an uncertain guess)
+        choices = list(dict.fromkeys(self.subtitle_languages + ["en", "sw", "fr", "ar", "es"]))
+        buttons = [(subs.language_name(c), lambda c=c: self._attach_subtitle_file(entry, path, c), "ghost")
+                   for c in choices]
+        buttons.append(("Not sure", lambda: self._attach_subtitle_file(entry, path, None), "ghost"))
+        self._sheet("Which language is this subtitle?", buttons, note=name or "")
+
+    def _attach_subtitle_file(self, entry, path, language):
+        video = vdl_files.main_file(entry.get("file_path") or "")
+        try:
+            new = subs.import_file(path, video, language)
+            self.history.add_subtitle(entry["id"], new, "file", language,
+                                      os.path.splitext(new)[1].lstrip(".").lower(), match="manual")
+        except ValueError as e:
+            self.say(str(e))
+            return
+        except Exception as e:
+            print("VDL: could not add the subtitle file:", e)
+            self.say("Could not add the subtitle file")
+            return
+        finally:
+            if core.IS_ANDROID and path.startswith(App.get_running_app().user_data_dir):
+                try:
+                    os.remove(path)                # VDL's temporary copy of the picked file
+                except OSError:
+                    pass
+        self.say("Subtitle added: " + subs.label(language, "file"))
+        self._sidecars = {}
+        self._search_now()
+
+
+    # ----- older downloads (saved before VDL kept a history; v2.7)
+    def _archive_file(self):
+        if core.IS_ANDROID:
+            return os.path.join(App.get_running_app().user_data_dir, "aria2", ".downloaded.txt")
+        return os.path.join(self.folder, ".downloaded.txt")
+
+    def find_older_downloads(self, asked=False):
+        """Look for them in the background; offer once (or whenever asked from Settings)."""
+        if self.history is None:
+            return
+        folder, archive = self.folder, self._archive_file()
+
+        def work():
+            try:
+                found = vdl_legacy.discover(folder, self.history.known_paths(), archive)
+            except Exception as e:
+                print("VDL: could not look for older downloads:", e)
+                found = []
+            Clock.schedule_once(lambda dt: self._older_found(found, asked), 0)
+        if asked:
+            self.say("Looking for older downloads...")
+        threading.Thread(target=work, daemon=True).start()
+
+    def _older_found(self, found, asked):
+        if not found:
+            if asked:
+                self.say("No older downloads to add - your Library has them all")
+            if not self.legacy_import:
+                self._set_legacy("done")
+            return
+        where = "Download/VDL" if core.IS_ANDROID else self.folder
+        self._sheet("Older downloads found", [
+            ("Add to Library", lambda: self._import_older(found), "primary"),
+            ("See the list", lambda: self._older_list(found), "ghost"),
+            ("No thanks", self._decline_older, "ghost")],
+            note=f"VDL found {vdl_legacy.summary(found)} in {where} saved before it kept a history. "
+                 "Add them to your Library? Files stay where they are and are not changed.")
+
+    def _older_list(self, found):
+        shown = found[:60]
+        rows = [(f"{e['title']}  -  {core.human_size(e['size'])}" if e["size"] else e["title"], None, "")
+                for e in shown]
+        if len(found) > len(shown):
+            rows.append((f"... and {len(found) - len(shown)} more", None, ""))
+        rows += [("Add to Library", lambda: self._import_older(found), "primary"),
+                 ("No thanks", self._decline_older, "ghost")]
+        self._sheet(f"{len(found)} older downloads", rows)
+
+    def _import_older(self, found):
+        try:
+            added = self.history.import_legacy(found)
+        except Exception as e:
+            print("VDL: could not add older downloads:", e)
+            self.say("Could not add the older downloads")
+            return
+        self._set_legacy("done")
+        self.say(f"Added {added} older download{'s' if added != 1 else ''} to your Library")
+        self._search_now()
+
+    def _decline_older(self):
+        self._set_legacy("declined")
+        self.say("OK - you can add them later in Settings")
+
+    def _set_legacy(self, value):
+        self.legacy_import = value
+        self.save_settings()
 
     # ----- screen refresh
     def _batch_over(self, manager):
@@ -1299,8 +2049,12 @@ class VDLApp(App):
                     self.root_widget.force_redraw()
             except Exception:
                 pass
-        for delay in (0.1, 1.0):
+        # (after the player screen Android can take a few seconds to hand the
+        # surface back on slow phones: redraw a few more times)
+        for delay in (0.1, 1.0, 2.5, 4.5):
             Clock.schedule_once(redraw, delay)
+        if self.root_widget:
+            self.root_widget.apply_player_results()
 
     @mainthread
     def _refresh_folder(self):

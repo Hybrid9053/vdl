@@ -40,6 +40,10 @@ android.add_libs_arm64_v8a = android_res/libs/arm64-v8a/*.so
 # (declared in the manifest by tools/patch_p4a.sh)
 android.add_src = android_res/java
 
+# In-app video player (AndroidX Media3, Apache-2.0) - android_res/java/.../VdlPlayerActivity.java
+android.enable_androidx = True
+android.gradle_dependencies = androidx.media3:media3-exoplayer:1.11.1, androidx.media3:media3-ui:1.11.1
+
 icon.filename = %(source.dir)s/assets/icon.png
 presplash.filename = %(source.dir)s/assets/presplash.png
 android.presplash_color = #0F1115

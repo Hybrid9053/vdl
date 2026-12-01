@@ -59,10 +59,10 @@ class Schema(StoreCase):
         st.SCHEMA_VERSION = len(st.MIGRATIONS)
         try:
             self.store = st.Store(self.path)
-            self.assertEqual(self.store.schema_version, 2)
+            self.assertEqual(self.store.schema_version, len(saved) + 1)
             self.assertEqual(self.store.get(item)["title"], "Kept")
             self.assertIn("rating", self.store.get(item))
-            self.assertTrue(os.path.exists(self.path + ".bak-v1"))
+            self.assertTrue(os.path.exists(self.path + f".bak-v{len(saved)}"))
         finally:
             st.MIGRATIONS[:] = saved
             st.SCHEMA_VERSION = len(saved)

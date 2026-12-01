@@ -16,6 +16,7 @@
 #
 # Fix 3 - background downloads (see below).
 # Fix 4 - links shared while VDL is still starting (see below).
+# Fix 5 - in-app player screen (see below).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -109,4 +110,35 @@ for path in sys.argv[1:]:
         print(f"p4a fix applied: keep early intents ({path.split('/')[-9]})")
     else:
         print(f"p4a fix NOT applied (upstream code changed): keep early intents ({path})", file=sys.stderr)
+PY
+
+# Fix 5 - declare VDL's in-app player screen (org.vdlapp.vdl.VdlPlayerActivity, not exported:
+#   only VDL can open it), handling rotation itself so playback is not restarted.
+python3 - "$P4A_DIR/pythonforandroid/bootstraps/_sdl_common/build/templates/AndroidManifest.tmpl.xml" \
+  .buildozer/android/platform/build-*/dists/*/templates/AndroidManifest.tmpl.xml <<'PY'
+import sys
+
+marker = "{% for name in native_services %}"
+activity = """{% if args.package == "org.vdlapp.vdl" %}
+        <activity android:name="org.vdlapp.vdl.VdlPlayerActivity"
+                  android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+                  android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+                  android:exported="false" />
+        {% endif %}
+        """
+start = '{% if args.package == "org.vdlapp.vdl" %}\n        <activity android:name="org.vdlapp.vdl.VdlPlayerActivity"'
+for path in sys.argv[1:]:
+    src = open(path).read()
+    if activity in src:
+        print("p4a fix already applied: player screen")
+        continue
+    if start in src:                            # an older version of the entry: replace it
+        i = src.index(start)
+        j = src.index("{% endif %}", i) + len("{% endif %}")
+        src = src[:i] + src[j:].lstrip()
+    if marker in src:
+        open(path, "w").write(src.replace(marker, activity + marker, 1))
+        print("p4a fix applied: player screen")
+    else:
+        print("p4a fix NOT applied (upstream code changed): player screen", file=sys.stderr)
 PY

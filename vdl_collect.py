@@ -141,7 +141,8 @@ class Collector:
 
     def _apply(self, item, result, thumb_url=None):
         meta = {"probed": True, "kind": result.get("kind"), "error": result.get("error"),
-                "qualities": result.get("qualities") or []}
+                "qualities": result.get("qualities") or [],
+                "subtitles": result.get("subtitles") or {"uploader": {}, "auto": {}, "translated": {}}}
         fields = {}
         for key, column in (("title", "title"), ("site", "site"), ("uploader", "uploader"),
                             ("duration", "duration_s"), ("thumbnail", "thumbnail_url")):

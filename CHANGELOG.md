@@ -1,5 +1,40 @@
 # Changelog
 
+## 2.7.0 - Media Experience & Personal Organization
+Watch, understand and organise what you downloaded - inside VDL
+(design: docs/V2.7-DESIGN.md).
+
+**Highlights**
+- **Play in VDL** (Android): a built-in player (AndroidX Media3) with
+  play/pause, seeking, fullscreen, playback speed, audio-track and subtitle
+  choice. Settings > Play videos: *In VDL* (default), *Ask every time* or
+  *In another app*; if a file can't be played, VDL offers another app
+- **Continue Watching**: VDL remembers where you stopped and continues from
+  there; finished videos leave the list; *Play from the beginning* in the menu
+- **Subtitles** from four sources: the video file itself, the uploader's
+  subtitles, automatic captions (clearly labelled - they are machine-made)
+  and a subtitle file you pick (.srt, .vtt, .ass, .ssa, .ttml). Settings >
+  Subtitles: *Ask me* / *Automatic* / *Never*, your languages, and a switch
+  for automatic captions. Machine translations are only used when you pick them
+- **Spaces**: group downloads your way - Learning, Work, Entertainment and
+  Personal to start with; create, rename and delete your own. A download can
+  be in several Spaces; deleting a Space never deletes downloads or files
+- **New Library**: pictures for every download, a progress line on
+  part-watched videos, a **CC** mark when subtitles are available, Play and a
+  **More** menu (Play from the beginning, Open with another app, Share,
+  Subtitles, Spaces, Details, Remove)
+- **Older downloads**: files saved by VDL 2.5 and older can be added to the
+  Library once (VDL asks; Settings > Find older downloads). Files are never
+  moved, renamed or deleted
+- **Desktop**: Play opens your computer's player; subtitles are saved next to
+  the video with the same name, so VLC, mpv and most players show them
+
+**Good to know**
+- The Android app is about 3.6 MB bigger (the Media3 player library)
+- The history database is upgraded once to a new version (a backup of the
+  old one is kept as `vdl.db.bak-v1`); everything from 2.6.0 is kept
+- The download engine is unchanged
+
 ## 2.6.0 - Collect. Understand. Organize. Continue.
 VDL becomes a download manager that remembers, recovers and explains
 (design: docs/V2.6-DESIGN.md).

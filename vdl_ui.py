@@ -176,17 +176,42 @@ class PendingRow(_Row):
     thumb = StringProperty("")
     chip = StringProperty("")
     chip_style = StringProperty("ghost")
+    chip2 = StringProperty("")                 # subtitles chip (Ask / Automatic mode)
 
-    def do_chip(self):
+    def do_chip(self, which=1):
         root = app_root()
         if root:
-            root.collect_chip(self.key, self)
+            if which == 2:
+                root.collect_subtitle_chip(self.key, self)
+            else:
+                root.collect_chip(self.key, self)
 
 
 class LibraryRow(_Row):
     """One finished download in the Library (data comes from Root.library_data)."""
     sub = StringProperty("")
     missing = BooleanProperty(False)
+    thumb = StringProperty("")
+    icon = StringProperty("library")
+    progress = NumericProperty(0)
+
+
+class ContinueCard(ButtonBehavior, BoxLayout):
+    """A part-watched video in Continue Watching: tap to continue."""
+    key = StringProperty("")
+    title = StringProperty("")
+    sub = StringProperty("")
+    thumb = StringProperty("")
+    progress = NumericProperty(0)
+
+    def on_release(self):
+        root = app_root()
+        if root:
+            root.continue_play(self.key)
+
+
+class SpaceChip(FlatButton):
+    space_id = NumericProperty(-1)
 
 
 # ----------------------------------------------------------------- layout
@@ -482,8 +507,8 @@ KV = """
             halign: 'left'
             size_hint_y: None
             height: dp(18)
-        AnchorLayout:
-            anchor_x: 'left'
+        BoxLayout:
+            spacing: dp(6)
             FlatButton:
                 text: root.chip
                 style: root.chip_style
@@ -494,6 +519,16 @@ KV = """
                 opacity: 1 if root.chip else 0
                 disabled: not root.chip
                 on_release: root.do_chip()
+            FlatButton:
+                text: root.chip2
+                font_size: '12sp'
+                size_hint: None, None
+                height: dp(26)
+                width: (self.texture_size[0] + dp(20)) if root.chip2 else 0
+                opacity: 1 if root.chip2 else 0
+                disabled: not root.chip2
+                on_release: root.do_chip(2)
+            Widget:
     BoxLayout:
         orientation: 'vertical'
         spacing: dp(6)
@@ -520,9 +555,72 @@ KV = """
             disabled: not root.action2
             on_release: root.do_action(2)
 
+<ContinueCard>:
+    orientation: 'vertical'
+    size_hint: None, None
+    size: dp(160), dp(118)
+    spacing: dp(4)
+    FloatLayout:
+        size_hint_y: None
+        height: dp(90)
+        canvas.before:
+            Color:
+                rgba: hexc(ui.SURFACE2)
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(10)]
+        LineIcon:
+            kind: 'activity'
+            tint: hexc(ui.SILVER_DIM)
+            size_hint: None, None
+            size: dp(24), dp(24)
+            pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+            opacity: 0 if root.thumb else 1
+        Image:
+            source: root.thumb
+            fit_mode: 'cover'
+            size_hint: 1, 1
+            pos_hint: {'x': 0, 'y': 0}
+            opacity: 1 if root.thumb else 0
+        Label:
+            text: root.sub
+            font_size: '11sp'
+            bold: True
+            color: hexc(ui.WHITE)
+            size_hint: None, None
+            size: self.texture_size[0] + dp(10), dp(18)
+            pos_hint: {'right': 0.97, 'y': 0.06}
+            canvas.before:
+                Color:
+                    rgba: 0, 0, 0, 0.7
+                RoundedRectangle:
+                    pos: self.pos
+                    size: self.size
+                    radius: [dp(4)]
+        Widget:
+            size_hint: None, None
+            pos_hint: {'x': 0, 'y': 0}
+            size: self.parent.width * root.progress, dp(3)
+            canvas:
+                Color:
+                    rgba: hexc(ui.SILVER)
+                Rectangle:
+                    pos: self.pos
+                    size: self.size
+    Label:
+        text: root.title
+        font_size: '12sp'
+        color: hexc(ui.WHITE)
+        text_size: self.width, None
+        shorten: True
+        halign: 'left'
+        size_hint_y: None
+        height: dp(20)
+
 <LibraryRow>:
     orientation: 'horizontal'
-    padding: dp(14), dp(10), dp(10), dp(10)
+    padding: dp(10), dp(10), dp(10), dp(10)
     spacing: dp(10)
     canvas.before:
         Color:
@@ -531,9 +629,45 @@ KV = """
             pos: self.x, self.y + dp(4)
             size: self.width, self.height - dp(8)
             radius: [dp(14)]
+    FloatLayout:
+        size_hint: None, None
+        size: dp(92), dp(52)
+        pos_hint: {'center_y': 0.5}
+        canvas.before:
+            Color:
+                rgba: hexc(ui.LINE)
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(8)]
+        LineIcon:
+            kind: root.icon
+            tint: hexc(ui.SILVER_DIM)
+            size_hint: None, None
+            size: dp(22), dp(22)
+            pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+            opacity: 0 if root.thumb else 1
+        Image:
+            source: root.thumb
+            fit_mode: 'cover'
+            size_hint: 1, 1
+            pos_hint: {'x': 0, 'y': 0}
+            opacity: (0.45 if root.missing else 1) if root.thumb else 0
+        # watched so far: a thin silver line along the bottom of the thumbnail
+        Widget:
+            size_hint: None, None
+            pos_hint: {'x': 0, 'y': 0}
+            size: self.parent.width * root.progress, dp(3)
+            opacity: 1 if root.progress > 0 else 0
+            canvas:
+                Color:
+                    rgba: hexc(ui.SILVER)
+                Rectangle:
+                    pos: self.pos
+                    size: self.size
     BoxLayout:
         orientation: 'vertical'
-        padding: 0, dp(8)
+        padding: 0, dp(6)
         Label:
             text: root.title
             bold: True
@@ -554,10 +688,9 @@ KV = """
         orientation: 'vertical'
         spacing: dp(6)
         size_hint: None, None
-        width: dp(84)
+        width: dp(76)
         height: dp(70) if root.action2 else dp(32)
         pos_hint: {'center_y': 0.5}
-        # fixed heights: recycled rows switch between one and two buttons
         FlatButton:
             text: root.action
             style: root.action_style
@@ -899,50 +1032,79 @@ KV = """
                     hint_text_color: hexc(ui.SILVER_DIM)
                     cursor_color: hexc(ui.SILVER)
                     on_text: root.set_library_query(self.text)
+                # Spaces: All - each Space - Edit (filled in by Root.refresh_spaces)
                 ScrollView:
                     do_scroll_y: False
                     size_hint_y: None
-                    height: dp(40)
+                    height: dp(38) if root.has_history else 0
+                    opacity: 1 if root.has_history else 0
+                    bar_width: 0
+                    BoxLayout:
+                        id: space_chips
+                        size_hint_x: None
+                        width: self.minimum_width
+                        spacing: dp(8)
+                ScrollView:
+                    do_scroll_y: False
+                    size_hint_y: None
+                    height: dp(34)
                     bar_width: 0
                     BoxLayout:
                         size_hint_x: None
                         width: self.minimum_width
-                        spacing: dp(8)
+                        spacing: dp(6)
                         FlatButton:
                             text: root.chip_labels[0]
                             style: 'primary' if root.library_category == 'All' else 'ghost'
-                            font_size: '13sp'
+                            font_size: '12sp'
                             size_hint_x: None
-                            width: self.texture_size[0] + dp(28)
+                            width: self.texture_size[0] + dp(22)
                             on_release: root.set_library_category('All')
                         FlatButton:
                             text: root.chip_labels[1]
                             style: 'primary' if root.library_category == 'Video' else 'ghost'
-                            font_size: '13sp'
+                            font_size: '12sp'
                             size_hint_x: None
-                            width: self.texture_size[0] + dp(28)
+                            width: self.texture_size[0] + dp(22)
                             on_release: root.set_library_category('Video')
                         FlatButton:
                             text: root.chip_labels[2]
                             style: 'primary' if root.library_category == 'Audio' else 'ghost'
-                            font_size: '13sp'
+                            font_size: '12sp'
                             size_hint_x: None
-                            width: self.texture_size[0] + dp(28)
+                            width: self.texture_size[0] + dp(22)
                             on_release: root.set_library_category('Audio')
                         FlatButton:
                             text: root.chip_labels[3]
                             style: 'primary' if root.library_category == 'Torrents' else 'ghost'
-                            font_size: '13sp'
+                            font_size: '12sp'
                             size_hint_x: None
-                            width: self.texture_size[0] + dp(28)
+                            width: self.texture_size[0] + dp(22)
                             on_release: root.set_library_category('Torrents')
                         FlatButton:
                             text: root.chip_labels[4]
                             style: 'primary' if root.library_category == 'Files' else 'ghost'
-                            font_size: '13sp'
+                            font_size: '12sp'
                             size_hint_x: None
-                            width: self.texture_size[0] + dp(28)
+                            width: self.texture_size[0] + dp(22)
                             on_release: root.set_library_category('Files')
+                # Continue Watching (only when something is part-watched and no filter is on)
+                BoxLayout:
+                    orientation: 'vertical'
+                    size_hint_y: None
+                    height: dp(146) if root.continue_count else 0
+                    opacity: 1 if root.continue_count else 0
+                    SectionLabel:
+                        text: 'CONTINUE WATCHING'
+                        height: dp(24)
+                    ScrollView:
+                        do_scroll_y: False
+                        bar_width: 0
+                        BoxLayout:
+                            id: continue_strip
+                            size_hint_x: None
+                            width: self.minimum_width
+                            spacing: dp(10)
                 BoxLayout:
                     size_hint_y: None
                     height: dp(30)
@@ -1031,6 +1193,46 @@ KV = """
                         active: root.notify
                         on_release: root.toggle('notify')
                     SectionLabel:
+                        text: 'PLAYBACK'
+                    SettingChoice:
+                        title: 'Play videos'
+                        height: dp(56) if root.is_android else 0
+                        opacity: 1 if root.is_android else 0
+                        disabled: not root.is_android
+                        FlatSpinner:
+                            text: root.player_label
+                            values: root.player_values
+                            size_hint_x: None
+                            width: dp(170)
+                            on_text: root.set_choice('player_label', self.text)
+                    Muted:
+                        text: "You can always choose another app from a video's menu." if root.is_android else "Videos open in your computer's player. Subtitle files saved next to a video are picked up by VLC, mpv and most players."
+                    SectionLabel:
+                        text: 'SUBTITLES'
+                    SettingChoice:
+                        title: 'Get subtitles'
+                        FlatSpinner:
+                            text: root.subtitle_mode_label
+                            values: root.subtitle_mode_values
+                            size_hint_x: None
+                            width: dp(170)
+                            on_text: root.set_choice('subtitle_mode_label', self.text)
+                    SettingChoice:
+                        title: 'Languages'
+                        FlatSpinner:
+                            text: root.subtitle_langs_label
+                            values: root.subtitle_langs_values
+                            size_hint_x: None
+                            width: dp(210)
+                            on_text: root.set_choice('subtitle_langs_label', self.text)
+                    SettingToggle:
+                        title: 'Use automatic captions'
+                        sub: "Machine-made captions when the uploader gave no subtitles"
+                        active: root.auto_captions
+                        on_release: root.toggle('auto_captions')
+                    Muted:
+                        text: "Ask me: choose on the Preview card or from a video's menu. Automatic: uploader subtitles in your languages, else automatic captions. Machine translations are only used when you choose them."
+                    SectionLabel:
                         text: 'STORAGE'
                     Muted:
                         text: 'Saving to: ' + root.folder
@@ -1044,6 +1246,18 @@ KV = """
                         opacity: 1 if root.can_open_folder else 0
                         disabled: not root.can_open_folder
                         on_release: root.open_folder()
+                    Widget:
+                        size_hint_y: None
+                        height: dp(8) if root.has_history else 0
+                    FlatButton:
+                        text: 'Find older downloads'
+                        size_hint_y: None
+                        height: dp(46) if root.has_history else 0
+                        opacity: 1 if root.has_history else 0
+                        disabled: not root.has_history
+                        on_release: root.find_older_downloads(asked=True)
+                    Muted:
+                        text: "Adds files saved by older versions of VDL to your Library. Files are not moved or changed." if root.has_history else ""
                     SectionLabel:
                         text: 'ABOUT'
                     Muted:

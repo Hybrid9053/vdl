@@ -37,6 +37,11 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
 
 **Library** - everything you downloaded
 - **Search**, filter by **Video / Audio / Torrents / Files**, and **Open** or **Share** a file straight from VDL
+- **Play in VDL** (Android): built-in player with seeking, fullscreen, speed, audio-track and subtitle choice - or always/sometimes use another app (Settings > Play videos). On a computer, Play opens your usual player
+- **Continue Watching**: carries on where you stopped; a thin line shows how far you got
+- **Subtitles**: from the video, the uploader, automatic captions (always labelled as machine-made) or a file you pick; *Ask me* / *Automatic* / *Never*, in your languages
+- **Spaces**: Learning, Work, Entertainment, Personal - or your own - to group downloads; deleting a Space never deletes files
+- Pictures for every download, a **CC** mark when subtitles exist, and older downloads (VDL 2.5 and earlier) can be added once
 - History is kept on the device (SQLite), nothing is sent anywhere
 
 **Fast**
@@ -205,6 +210,10 @@ vdl/
 ├── vdl_collect.py       # Collect: links waiting for a preview / decision
 ├── vdl_net.py           # Connection / Wi-Fi detection
 ├── vdl_files.py         # Open / share downloaded files
+├── vdl_player.py        # Play: VDL's player (Android, Media3) or another app; positions
+├── vdl_subtitles.py     # Subtitles: source / automatic captions / files, labels, choice
+├── vdl_thumbs.py        # Library pictures (made once, in the background)
+├── vdl_legacy.py        # Finds downloads from before the history (one-time import)
 ├── vdl_ui.py            # Look: colours, icons, screens (Kivy)
 ├── android_muxer.py     # Merges video+audio on Android with MediaMuxer (no ffmpeg)
 ├── buildozer.spec       # Android build configuration
@@ -217,7 +226,7 @@ vdl/
 │   ├── split_apk.py        # Makes small per-CPU APKs from the universal one
 │   ├── verify_release.sh   # Checks APKs (signature, contents) + install tests
 │   └── release_notes.py    # GitHub release text from CHANGELOG.md
-├── android_res/         # Share-menu intent filter, size blacklist
+├── android_res/         # Share-menu intent filter, size blacklist, player screen (Java)
 ├── assets/              # App icon and splash screen
 ├── tests/               # Offline unit tests (+ resume_check.py: real-network resume test)
 └── .github/workflows/   # CI: tests + APK build/release

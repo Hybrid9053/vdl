@@ -79,7 +79,10 @@ TOO_MANY_RESTARTS_MESSAGE = ("VDL was closed several times while downloading thi
 FIELDS = ("url", "url_key", "source_key", "kind", "category", "site", "title", "uploader",
           "duration_s", "thumbnail_url", "quality", "method", "resumable", "bytes_done",
           "bytes_total", "file_path", "error", "error_kind", "attempts", "next_attempt_at",
-          "started_at", "meta")
+          "started_at", "meta", "library_thumb")
+SUBTITLE_KINDS = ("embedded", "uploader", "auto", "file", "provider")
+FINISHED_FRACTION = 0.95      # watched this much (or to the last 10 s) = finished
+MIN_RESUME_MS = 5000          # less than this watched = start from the beginning
 
 
 class StoreError(Exception):
@@ -152,7 +155,59 @@ def _migration_1(conn):
     """)
 
 
-MIGRATIONS = [_migration_1]          # MIGRATIONS[n] upgrades user_version n -> n+1
+DEFAULT_SPACES = ("Learning", "Work", "Entertainment", "Personal")
+
+
+def _migration_2(conn):
+    """
+    v2.7.0: Spaces, playback positions, subtitles, Library thumbnails.
+    Only adds tables and one nullable column - v2.6 rows are not touched.
+    Runs in ONE transaction (DDL included): an interrupted upgrade leaves the
+    database at schema 1, and it is simply run again on the next start.
+    """
+    if not conn.in_transaction:
+        conn.execute("BEGIN")
+    for sql in (
+        """CREATE TABLE spaces (
+               id         INTEGER PRIMARY KEY AUTOINCREMENT,
+               name       TEXT    NOT NULL COLLATE NOCASE UNIQUE,
+               created_at REAL    NOT NULL,
+               sort       INTEGER NOT NULL DEFAULT 0)""",
+        """CREATE TABLE space_items (
+               space_id INTEGER NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+               item_id  INTEGER NOT NULL REFERENCES items(id)  ON DELETE CASCADE,
+               added_at REAL    NOT NULL,
+               PRIMARY KEY (space_id, item_id))""",
+        "CREATE INDEX space_items_item ON space_items(item_id)",
+        """CREATE TABLE playback (
+               item_id        INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+               position_ms    INTEGER NOT NULL DEFAULT 0,
+               duration_ms    INTEGER,
+               finished       INTEGER NOT NULL DEFAULT 0,
+               last_played_at REAL    NOT NULL,
+               subtitle       TEXT,
+               audio_track    TEXT)""",
+        "CREATE INDEX playback_recent ON playback(last_played_at)",
+        """CREATE TABLE subtitles (
+               id       INTEGER PRIMARY KEY AUTOINCREMENT,
+               item_id  INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+               language TEXT,
+               kind     TEXT    NOT NULL,      -- embedded | uploader | auto | file | provider
+               path     TEXT    NOT NULL,
+               format   TEXT,
+               match    TEXT,                  -- exact | manual (uncertain matches are never stored)
+               added_at REAL    NOT NULL,
+               UNIQUE (item_id, path))""",
+        "CREATE INDEX subtitles_item ON subtitles(item_id)",
+        "ALTER TABLE items ADD COLUMN library_thumb TEXT",
+    ):
+        conn.execute(sql)
+    now = time.time()
+    conn.executemany("INSERT INTO spaces(name, created_at, sort) VALUES (?, ?, ?)",
+                     [(name, now, n) for n, name in enumerate(DEFAULT_SPACES)])
+
+
+MIGRATIONS = [_migration_1, _migration_2]   # MIGRATIONS[n] upgrades user_version n -> n+1
 SCHEMA_VERSION = len(MIGRATIONS)
 
 # The active-states list in the unique index must match ACTIVE_STATES
@@ -391,40 +446,215 @@ class Store:
     LIBRARY_STATES = (DONE, MISSING)        # (skipped items are not kept - see vdl_core)
     CATEGORIES = ("Video", "Audio", "Torrents", "Files")
 
-    def library(self, query=None, category=None, limit=1000):
+    def library(self, query=None, category=None, limit=1000, space_id=None):
         """
         Finished downloads, newest first. `query` matches title, site, uploader
         or file name (case-insensitive, every word must match); `category` is
-        one of CATEGORIES or None for all.
+        one of CATEGORIES or None for all; `space_id` limits to one Space.
+        Each row also carries `has_subtitles`, `position_ms`, `duration_ms`,
+        `finished` and `last_played_at` (playback; None when never played).
         """
-        sql = f"SELECT * FROM items WHERE state IN ({','.join('?' * len(self.LIBRARY_STATES))})"
+        states = ",".join("?" * len(self.LIBRARY_STATES))
+        sql = (f"SELECT i.*, p.position_ms, p.duration_ms, p.finished, p.last_played_at,"
+               f" EXISTS(SELECT 1 FROM subtitles s WHERE s.item_id = i.id) AS has_subtitles"
+               f" FROM items i LEFT JOIN playback p ON p.item_id = i.id"
+               f" WHERE i.state IN ({states})")
         args = list(self.LIBRARY_STATES)
         if category:
-            sql += " AND category = ?"
+            sql += " AND i.category = ?"
             args.append(category)
+        if space_id is not None:
+            sql += " AND i.id IN (SELECT item_id FROM space_items WHERE space_id = ?)"
+            args.append(int(space_id))
         for word in (query or "").split()[:8]:
             like = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            sql += (" AND (title LIKE ? ESCAPE '\\' OR site LIKE ? ESCAPE '\\'"
-                    " OR uploader LIKE ? ESCAPE '\\' OR file_path LIKE ? ESCAPE '\\')")
+            sql += (" AND (i.title LIKE ? ESCAPE '\\' OR i.site LIKE ? ESCAPE '\\'"
+                    " OR i.uploader LIKE ? ESCAPE '\\' OR i.file_path LIKE ? ESCAPE '\\')")
             args += [like] * 4
-        sql += " ORDER BY COALESCE(finished_at, updated_at) DESC, id DESC LIMIT ?"
+        sql += " ORDER BY COALESCE(i.finished_at, i.updated_at) DESC, i.id DESC LIMIT ?"
         args.append(int(limit))
         with self._lock:
             rows = self._conn.execute(sql, args).fetchall()
         return [self._row(r) for r in rows]
 
-    def library_counts(self):
-        """{'All': n, 'Video': n, ...} for the category filters."""
+    def library_counts(self, space_id=None):
+        """{'All': n, 'Video': n, ...} for the category filters (within a Space if given)."""
+        sql = (f"SELECT category, COUNT(*) FROM items WHERE state IN "
+               f"({','.join('?' * len(self.LIBRARY_STATES))})")
+        args = list(self.LIBRARY_STATES)
+        if space_id is not None:
+            sql += " AND id IN (SELECT item_id FROM space_items WHERE space_id = ?)"
+            args.append(int(space_id))
         with self._lock:
-            rows = self._conn.execute(
-                f"SELECT category, COUNT(*) FROM items WHERE state IN "
-                f"({','.join('?' * len(self.LIBRARY_STATES))}) GROUP BY category",
-                self.LIBRARY_STATES).fetchall()
+            rows = self._conn.execute(sql + " GROUP BY category", args).fetchall()
         counts = {c: 0 for c in self.CATEGORIES}
         for category, n in rows:
             counts[category if category in counts else "Files"] += n
         counts["All"] = sum(counts.values())
         return counts
+
+    # ----- Spaces (personal organisation; files are never copied or deleted)
+    def spaces(self):
+        """[{id, name, sort, count}] in their order."""
+        states = ",".join("?" * len(self.LIBRARY_STATES))
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT s.id, s.name, s.sort, COUNT(i.id) AS count FROM spaces s"
+                f" LEFT JOIN space_items si ON si.space_id = s.id"
+                f" LEFT JOIN items i ON i.id = si.item_id AND i.state IN ({states})"
+                f" GROUP BY s.id ORDER BY s.sort, s.id", self.LIBRARY_STATES).fetchall()
+        return [dict(r) for r in rows]
+
+    @staticmethod
+    def _space_name(name):
+        name = " ".join((name or "").split())[:40]
+        if not name:
+            raise StoreError("a Space needs a name")
+        return name
+
+    def create_space(self, name):
+        name = self._space_name(name)
+        with self._lock:
+            try:
+                with self._conn:
+                    sort = self._conn.execute("SELECT COALESCE(MAX(sort), -1) + 1 FROM spaces").fetchone()[0]
+                    cur = self._conn.execute("INSERT INTO spaces(name, created_at, sort) VALUES (?, ?, ?)",
+                                             (name, time.time(), sort))
+                    return cur.lastrowid
+            except sqlite3.IntegrityError:
+                raise StoreError(f"there is already a Space called \"{name}\"") from None
+
+    def rename_space(self, space_id, name):
+        name = self._space_name(name)
+        with self._lock:
+            try:
+                with self._conn:
+                    self._conn.execute("UPDATE spaces SET name = ? WHERE id = ?", (name, space_id))
+            except sqlite3.IntegrityError:
+                raise StoreError(f"there is already a Space called \"{name}\"") from None
+
+    def delete_space(self, space_id):
+        """Removes the Space and its memberships only - downloads and files stay."""
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM spaces WHERE id = ?", (space_id,))
+
+    def add_to_space(self, item_id, space_id):
+        with self._lock, self._conn:
+            self._conn.execute("INSERT OR IGNORE INTO space_items(space_id, item_id, added_at) VALUES (?, ?, ?)",
+                               (space_id, item_id, time.time()))
+
+    def remove_from_space(self, item_id, space_id):
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM space_items WHERE space_id = ? AND item_id = ?", (space_id, item_id))
+
+    def move_to_space(self, item_id, from_space_id, to_space_id):
+        """One step, so the item is never in neither or both."""
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM space_items WHERE space_id = ? AND item_id = ?",
+                               (from_space_id, item_id))
+            self._conn.execute("INSERT OR IGNORE INTO space_items(space_id, item_id, added_at) VALUES (?, ?, ?)",
+                               (to_space_id, item_id, time.time()))
+
+    def item_spaces(self, item_id):
+        with self._lock:
+            rows = self._conn.execute("SELECT space_id FROM space_items WHERE item_id = ?", (item_id,)).fetchall()
+        return {r[0] for r in rows}
+
+    # ----- playback positions (Continue Watching)
+    def save_playback(self, item_id, position_ms, duration_ms=None, subtitle=None, audio_track=None):
+        """
+        Called once when the player closes (not during playback). Near the end
+        counts as finished and the next play starts from the beginning.
+        """
+        position_ms = max(0, int(position_ms or 0))
+        duration_ms = int(duration_ms) if duration_ms and duration_ms > 0 else None
+        finished = bool(duration_ms and (position_ms >= duration_ms * FINISHED_FRACTION
+                                         or duration_ms - position_ms <= 10000))
+        if finished or position_ms < MIN_RESUME_MS:
+            position_ms = 0
+        with self._lock, self._conn:
+            if self._conn.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone() is None:
+                return None
+            self._conn.execute(
+                "INSERT INTO playback(item_id, position_ms, duration_ms, finished, last_played_at,"
+                " subtitle, audio_track) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT(item_id) DO UPDATE SET position_ms = excluded.position_ms,"
+                " duration_ms = COALESCE(excluded.duration_ms, duration_ms), finished = excluded.finished,"
+                " last_played_at = excluded.last_played_at,"
+                " subtitle = COALESCE(excluded.subtitle, subtitle),"
+                " audio_track = COALESCE(excluded.audio_track, audio_track)",
+                (item_id, position_ms, duration_ms, int(finished), time.time(), subtitle, audio_track))
+        return {"position_ms": position_ms, "finished": finished}
+
+    def get_playback(self, item_id):
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM playback WHERE item_id = ?", (item_id,)).fetchone()
+        return dict(row) if row else None
+
+    def restart_playback(self, item_id):
+        """'Play from the beginning': forget the saved position."""
+        with self._lock, self._conn:
+            self._conn.execute("UPDATE playback SET position_ms = 0 WHERE item_id = ?", (item_id,))
+
+    def continue_watching(self, limit=10):
+        """Partly watched downloads whose file still exists, most recently played first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT i.*, p.position_ms, p.duration_ms, p.last_played_at FROM playback p"
+                " JOIN items i ON i.id = p.item_id WHERE p.finished = 0 AND p.position_ms > 0"
+                " AND i.state = ? ORDER BY p.last_played_at DESC LIMIT ?", (DONE, int(limit))).fetchall()
+        return [self._row(r) for r in rows]
+
+    # ----- subtitles (files next to the video; see vdl_subtitles.py)
+    def add_subtitle(self, item_id, path, kind, language=None, fmt=None, match="exact"):
+        if kind not in SUBTITLE_KINDS:
+            raise StoreError(f"unknown subtitle kind {kind!r}")
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "INSERT INTO subtitles(item_id, language, kind, path, format, match, added_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(item_id, path) DO UPDATE SET"
+                " language = excluded.language, kind = excluded.kind, format = excluded.format",
+                (item_id, language, kind, path, fmt, match, time.time()))
+            return cur.lastrowid
+
+    def item_subtitles(self, item_id):
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM subtitles WHERE item_id = ? ORDER BY id",
+                                      (item_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def remove_subtitle(self, subtitle_id):
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM subtitles WHERE id = ?", (subtitle_id,))
+
+    # ----- older downloads (made before the history existed)
+    def known_paths(self):
+        """Every file path the history already knows (for legacy import, no duplicates)."""
+        with self._lock:
+            rows = self._conn.execute("SELECT file_path FROM items WHERE file_path IS NOT NULL").fetchall()
+        return {os.path.abspath(r[0]) for r in rows}
+
+    def import_legacy(self, entries):
+        """
+        Add older downloads as finished Library items. entries: dicts with
+        path, title, size, mtime, category, kind, source_key?, site?.
+        Paths already known are skipped, so running it twice adds nothing.
+        Returns the number added.
+        """
+        known, added = self.known_paths(), 0
+        for e in entries:
+            path = os.path.abspath(e["path"])
+            if path in known:
+                continue
+            item_id = self.create_item(
+                "file://" + path, state=DONE, detail="imported older download",
+                title=e.get("title"), file_path=path, bytes_done=e.get("size") or 0,
+                bytes_total=e.get("size"), category=e.get("category") or "Files",
+                kind=e.get("kind") or "file", source_key=e.get("source_key"), site=e.get("site"),
+                finished_at=e.get("mtime"), meta={"imported": True})
+            known.add(path)
+            added += 1
+        return added
 
     def find_active(self, url):
         """The item currently queued/downloading this link, or None."""
