@@ -210,21 +210,29 @@ class DuplicateLinks(StoreCase):
 
 
 class Recovery(StoreCase):
-    def test_interrupted_items_become_retryable_failures(self):
+    def test_interrupted_items_continue_after_restart(self):
         ids = {s: self.store.create_item(f"https://a/{s}", state=s)
                for s in (st.QUEUED, st.STARTING, st.DOWNLOADING, st.FINALIZING,
                          st.PAUSED, st.DONE, st.FAILED)}
         self.reopen()
-        changed = self.store.recover()
-        self.assertEqual(sorted(changed), sorted(ids[s] for s in
-                                                 (st.QUEUED, st.STARTING, st.DOWNLOADING, st.FINALIZING)))
-        for s in (st.QUEUED, st.STARTING, st.DOWNLOADING, st.FINALIZING):
+        resumed = (st.QUEUED, st.STARTING, st.DOWNLOADING, st.FINALIZING)
+        self.assertEqual(self.store.recover(), [ids[s] for s in resumed])   # oldest first
+        for s in resumed:
             item = self.store.get(ids[s])
-            self.assertEqual(item["state"], st.FAILED)
-            self.assertEqual(item["error"], st.INTERRUPTED_MESSAGE)
-            self.assertEqual(item["error_kind"], "transient")
+            self.assertEqual((item["state"], item["attempts"]), (st.QUEUED, 1))
+            self.assertEqual(self.store.events(ids[s])[-1]["detail"], "continuing after restart")
         self.assertEqual(self.store.get(ids[st.PAUSED])["state"], st.PAUSED)   # user's choice is kept
-        self.assertEqual(self.store.recover(), [])                            # idempotent
+        self.assertEqual(self.store.get(ids[st.DONE])["state"], st.DONE)
+
+    def test_an_item_that_keeps_getting_interrupted_is_not_continued_forever(self):
+        i = self.store.create_item("https://a/crashy", state=st.DOWNLOADING)
+        for n in range(st.MAX_AUTO_RESUMES):
+            self.assertEqual(self.reopen().recover(), [i])
+            self.store.transition(i, st.STARTING)             # it starts again... and VDL dies
+        self.assertEqual(self.reopen().recover(), [])
+        self.assertEqual(self.store.gave_up, [i])
+        item = self.store.get(i)
+        self.assertEqual((item["state"], item["error"]), (st.FAILED, st.TOO_MANY_RESTARTS_MESSAGE))
 
     def test_deleted_files_are_marked_missing_and_found_again(self):
         path = os.path.join(self.tmp.name, "video.mp4")
@@ -377,6 +385,135 @@ class EngineHistory(StoreCase):
         m = core.DownloadManager(self.tmp.name, archive=False)
         m._process = lambda job: setattr(job, "status", core.DONE)
         self.assertEqual(m.run(["https://a/1"])[0].item_id, None)
+
+
+class PauseAndResume(StoreCase):
+    def manager(self, process, **kw):
+        m = core.DownloadManager(self.tmp.name, archive=False, store=self.store, **kw)
+        m._process = lambda job: process(m, job)
+        return m
+
+    @staticmethod
+    def stoppable(m, job, steps=50, method="ytdlp"):
+        """Simulates a download that honours pause/cancel like the real one."""
+        job.status, job.started, job.method = core.WORKING, time.time(), method
+        m.on_update(job)
+        for n in range(job.downloaded or 0, steps):
+            if m._stopped(job):
+                job.status = m._stop_status(job)
+                m.on_update(job)
+                return
+            job.downloaded, job.total = n + 1, steps
+            m.on_update(job)
+            time.sleep(0.01)
+        job.status = core.DONE
+        m.on_update(job)
+
+    def test_pause_keeps_the_item_and_resume_continues_it(self):
+        started_at = []
+
+        def process(m, job):
+            started_at.append(job.downloaded)
+            if len(started_at) == 1:
+                threading.Timer(0.15, m.pause_job, args=(job,)).start()
+            self.stoppable(m, job)
+        m = self.manager(process)
+        job = m.run(["https://a/1"])[0]
+        self.assertEqual(job.status, core.PAUSED)
+        item = self.store.get(job.item_id)
+        self.assertEqual((item["state"], item["method"], item["resumable"]), (st.PAUSED, "ytdlp", 1))
+        self.assertGreater(item["bytes_done"], 0)
+        self.assertTrue(job.status_text().startswith("Paused at "))
+
+        m2 = self.manager(process)
+        job2 = m2.run([self.store.get(job.item_id)])[0]       # Resume = the same history item
+        self.assertEqual((job2.status, job2.item_id), (core.DONE, job.item_id))
+        self.assertEqual(started_at[1], item["bytes_done"])    # continued, not from zero
+        self.assertEqual(self.store.count(), 1)
+        self.assertEqual([e["to_state"] for e in self.store.events(job.item_id)],
+                         [st.QUEUED, st.STARTING, st.DOWNLOADING, st.PAUSED,
+                          st.QUEUED, st.STARTING, st.DOWNLOADING, st.DONE])
+
+    def test_pausing_a_queued_download(self):
+        def process(m, job):
+            if job.idx == 1:
+                while len(m.all_jobs) < 2:             # wait until the second one is queued
+                    time.sleep(0.01)
+                m.pause_job(m.all_jobs[1])
+            self.stoppable(m, job, steps=3)
+        jobs = self.manager(process, jobs=1).run(["https://a/1", "https://a/2"])
+        self.assertEqual([j.status for j in jobs], [core.DONE, core.PAUSED])
+
+    def test_cancel_all_cancels_even_if_pause_was_requested(self):
+        def process(m, job):
+            job.pause_requested = True
+            m.cancel()
+            self.stoppable(m, job)
+        job = self.manager(process).run(["https://a/1"])[0]
+        self.assertEqual(job.status, core.CANCELLED)
+
+    def test_retry_of_a_failed_item_reuses_it_and_resets_attempts(self):
+        i = self.store.create_item("https://a/1", state=st.FAILED, attempts=2, quality="720")
+        seen = []
+
+        def process(m, job):
+            seen.append(job.quality)
+            self.stoppable(m, job, steps=2)
+        job = self.manager(process).run([self.store.get(i)])[0]
+        self.assertEqual((job.item_id, seen), (i, ["720"]))       # the item's own quality
+        self.assertEqual((self.store.get(i)["state"], self.store.get(i)["attempts"]), (st.DONE, 0))
+
+    def test_items_recovered_after_restart_continue(self):
+        i = self.store.create_item("https://a/1", state=st.DOWNLOADING, bytes_done=20, bytes_total=50)
+        self.reopen().recover()
+        notes = []
+
+        def process(m, job):
+            notes.append((job.note, job.downloaded))
+            self.stoppable(m, job)
+        job = self.manager(process).run([self.store.get(i)])[0]
+        self.assertEqual(notes, [("Continuing after restart...", 20)])
+        self.assertEqual(self.store.get(i)["state"], st.DONE)
+
+    def test_resume_while_the_link_is_already_downloading_is_refused(self):
+        old = self.store.create_item("https://a/1", state=st.FAILED)
+        hold = threading.Event()
+
+        def process(m, job):
+            hold.wait(5)
+            job.status = core.DONE
+        m = self.manager(process)
+        m.start(["https://a/1?utm_source=x"])           # same link, new item
+        time.sleep(0.2)
+        m2 = self.manager(process)
+        self.assertEqual(m2.run([self.store.get(old)]), [])
+        hold.set()
+        self.assertEqual(self.store.get(old)["state"], st.FAILED)
+
+    def test_adding_the_link_of_a_paused_download_resumes_it(self):
+        old = self.store.create_item("https://a/1", state=st.PAUSED, bytes_done=5, bytes_total=50)
+        job = self.manager(lambda m, j: self.stoppable(m, j)).run(["https://a/1?si=abc"])[0]
+        self.assertEqual(job.item_id, old)
+        self.assertEqual((self.store.count(), self.store.get(old)["state"]), (1, st.DONE))
+
+    def test_resume_of_an_item_removed_meanwhile_starts_fresh(self):
+        i = self.store.create_item("https://a/1", state=st.PAUSED)
+        item = self.store.get(i)
+        self.store.delete(i)
+        job = self.manager(lambda m, j: self.stoppable(m, j, steps=2)).run([item])[0]
+        self.assertNotEqual(job.item_id, i)
+        self.assertEqual(self.store.get(job.item_id)["state"], st.DONE)
+
+    def test_paused_text_for_a_method_that_cannot_resume(self):
+        job = core.Job(1, "https://a/live")
+        job.status, job.method = core.PAUSED, "live"
+        self.assertEqual(job.status_text(), "Paused - will start again from the beginning")
+
+    def test_restored_paused_item(self):
+        job = core.Job.from_item({"id": 1, "url": "u", "state": st.PAUSED, "bytes_done": 25,
+                                  "bytes_total": 100, "method": "aria2-file", "quality": "480"})
+        self.assertEqual((job.status, job.quality, job.resumable), (core.PAUSED, "480", True))
+        self.assertEqual(job.status_text(), "Paused at 25% - tap Resume to continue")
 
 
 class RestoredJobs(unittest.TestCase):

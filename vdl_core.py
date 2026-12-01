@@ -61,6 +61,11 @@ _ACTIVE_URLS = set()
 _ACTIVE_VIDEOS = set()
 
 
+def _link(entry):
+    """A link given as text or as a history item (dict with "url")."""
+    return entry["url"] if isinstance(entry, dict) else entry
+
+
 def is_downloading(url):
     """True if this exact link is already queued or downloading (any batch)."""
     with _ACTIVE_LOCK:
@@ -94,11 +99,25 @@ TURBO_CONNECTIONS = 4        # benchmarked: 4 x 4 MB pieces is no slower than 1 
 QUEUED, WORKING, MERGING, DONE, FAILED, SKIPPED, CANCELLED = (
     "queued", "downloading", "merging", "done", "failed", "skipped", "cancelled")
 MISSING = "missing"          # only for items restored from history whose file is gone
+PAUSED = "paused"            # stopped by the user; partial files are kept for Resume
 
 # History (vdl_store) state of a finished/restored item -> Job state
 _STORE_TO_JOB = {
     vdl_store.DONE: DONE, vdl_store.FAILED: FAILED, vdl_store.CANCELLED: CANCELLED,
-    vdl_store.SKIPPED: SKIPPED, vdl_store.MISSING: MISSING,
+    vdl_store.SKIPPED: SKIPPED, vdl_store.MISSING: MISSING, vdl_store.PAUSED: PAUSED,
+}
+
+# How each download method behaves when paused / interrupted and started again.
+# True only where a test interrupts a real download and checks that it
+# continues from the partial data and gives a byte-identical file
+# (tests/resume_check.py); everything else is shown as "will restart".
+METHOD_RESUMES = {
+    "ytdlp": True,            # single file: .part + HTTP Range
+    "ytdlp-turbo": True,      # YouTube byte-range pieces: .part + .ytdl piece index
+    "aria2-file": True,       # 16 connections: .aria2 control file
+    "torrent": True,          # aria2 re-checks the pieces it already has
+    "android-merge": True,    # the two parts resume as "ytdlp-turbo"/"ytdlp"; the merge restarts
+    "live": False,            # live streams cannot continue where they stopped
 }
 VIDEO_EXTS = {"mp4", "mkv", "webm", "mov", "avi", "flv", "m4v", "3gp", "ts", "wmv", "mpg", "mpeg"}
 AUDIO_EXTS = {"mp3", "m4a", "aac", "opus", "ogg", "oga", "flac", "wav", "wma", "weba"}
@@ -274,6 +293,9 @@ class Job:
         self.thumbnail = None
         self.uploader = None
         self.restored = False    # True for an item loaded from history (no manager)
+        self.pause_requested = False  # set by DownloadManager.pause_job()
+        self.quality = None      # None = the manager's quality
+        self.method = None       # see METHOD_RESUMES
 
     @classmethod
     def from_item(cls, item, idx=0):
@@ -297,8 +319,15 @@ class Job:
         job.duration = item.get("duration_s")
         job.thumbnail = item.get("thumbnail_url")
         job.uploader = item.get("uploader")
+        job.quality = item.get("quality")
+        job.method = item.get("method")
         job.note = ""
         return job
+
+    @property
+    def resumable(self):
+        """True/False when known for the method used, None when not known yet."""
+        return METHOD_RESUMES.get(self.method) if self.method else None
 
     @property
     def elapsed(self):
@@ -334,6 +363,12 @@ class Job:
             return "Cancelled"
         if self.status == MISSING:
             return "File was deleted or moved"
+        if self.status == PAUSED:
+            if self.resumable is False:
+                return "Paused - will start again from the beginning"
+            done = (f" at {self.percent:.0f}%" if self.total and self.downloaded
+                    else f" at {human_size(self.downloaded)}" if self.downloaded else "")
+            return f"Paused{done} - tap Resume to continue"
         return f"Failed: {self.error}"
 
 
@@ -388,7 +423,7 @@ class DownloadManager:
         # earlier install left behind, and half-finished files stay out of sight.
         self.work_dir = os.path.join(self.state_dir, "work") if IS_ANDROID else self.output_dir
         if self.work_dir != self.output_dir:
-            prune_old_files(self.work_dir)
+            prune_old_files(self.work_dir, max_age_days=7)   # paused downloads keep their parts a week
         self._aria2 = None
         self._aria2_lock = threading.Lock()
         self.store = store            # vdl_store.Store for history (None = keep nothing)
@@ -423,9 +458,9 @@ class DownloadManager:
         fresh = []
         with _ACTIVE_LOCK:
             for url in urls:
-                key = url.strip()
+                key = _link(url).strip()
                 if key in _ACTIVE_URLS:
-                    self._log(f"Already downloading: {url}")
+                    self._log(f"Already downloading: {_link(url)}")
                     continue
                 _ACTIVE_URLS.add(key)
                 fresh.append(url)
@@ -488,9 +523,11 @@ class DownloadManager:
         """urls were already claimed by _claim(); playlist entries are claimed here."""
         for url in urls:
             if self._cancel.is_set():
-                self._unclaim(url)
+                self._unclaim(_link(url))
                 continue
-            if self.playlist and not vdl_torrent.is_torrent_link(url) and PLAYLIST_HINT_RE.search(url):
+            if isinstance(url, dict):                # a download from history: resume it
+                self._add_job(url["url"], claimed=claimed, item=url)
+            elif self.playlist and not vdl_torrent.is_torrent_link(url) and PLAYLIST_HINT_RE.search(url):
                 self._unclaim(url)                   # the playlist link itself is not a job
                 for entry in self._expand_playlist(url):
                     if self._cancel.is_set():
@@ -509,6 +546,16 @@ class DownloadManager:
         job.stop_requested = True          # the worker sets the status (no race)
         self.on_update(job)
 
+    def pause_job(self, job):
+        """Pause one download: it stops, keeps its partial files and can be resumed later."""
+        job.pause_requested = True
+        job.stop_requested = True
+        self.on_update(job)
+
+    def _stop_status(self, job):
+        """Status for a job that was stopped: paused (by the user) or cancelled."""
+        return PAUSED if job.pause_requested and not self._cancel.is_set() else CANCELLED
+
     def _stopped(self, job):
         return self._cancel.is_set() or job.stop_requested
 
@@ -524,7 +571,7 @@ class DownloadManager:
     def _log(self, msg):
         self.on_log(msg)
 
-    def _add_job(self, url, claimed=False):
+    def _add_job(self, url, claimed=False, item=None):
         key = url.strip()
         if not claimed:
             with _ACTIVE_LOCK:
@@ -535,7 +582,8 @@ class DownloadManager:
         with self._lock:
             job = Job(len(self.all_jobs) + 1, url)
             job._active_url = key
-        if not self._record(job):
+        job.quality = (item or {}).get("quality") or self.quality
+        if not self._record(job, item):
             with _ACTIVE_LOCK:
                 _ACTIVE_URLS.discard(key)
             self._log(f"Already downloading: {url}")
@@ -549,19 +597,62 @@ class DownloadManager:
         return job
 
     # ----- history (vdl_store)
-    def _record(self, job):
-        """Create the history item for a new job. False if the link is already active there."""
+    def _record(self, job, item=None):
+        """
+        Create the history item for a new job, or put an existing one (Resume /
+        Retry / continuing after a restart) back in the queue.
+        False if the link is already active in the history.
+        """
         if self.store is None:
             return True
+        if item is not None:
+            return self._requeue(job, item)
         try:
             job.item_id = self.store.create_item(
-                job.url, state=vdl_store.QUEUED, quality=self.quality,
+                job.url, state=vdl_store.QUEUED, quality=job.quality,
                 kind="torrent" if job.torrent else "unknown",
-                category="Torrents" if job.torrent else ("Audio" if self.quality == "audio" else "Video"))
+                category="Torrents" if job.torrent else ("Audio" if job.quality == "audio" else "Video"))
         except vdl_store.DuplicateActive:
+            # The link has a paused download: adding it again means "continue it"
+            try:
+                existing = self.store.find_active(job.url)
+            except Exception:
+                existing = None
+            if existing and existing["state"] == vdl_store.PAUSED:
+                return self._requeue(job, existing)
             return False
         except Exception as e:             # history problems must never stop a download
             self._log(f"history: could not save {job.url}: {e}")
+        return True
+
+    def _requeue(self, job, item):
+        job.item_id = item["id"]
+        if item.get("title"):
+            job.title = item["title"]
+        job.method = item.get("method")
+        try:
+            current = self.store.get(job.item_id)
+            if current is None:                  # removed from history meanwhile: start fresh
+                job.item_id = None
+                return self._record(job)
+            if current["state"] != vdl_store.QUEUED:
+                manual = current["state"] in (vdl_store.FAILED, vdl_store.CANCELLED, vdl_store.PAUSED)
+                self.store.transition(job.item_id, vdl_store.QUEUED, detail="resumed by user",
+                                      **({"attempts": 0} if manual else {}))
+            else:
+                job.note = "Continuing after restart..."
+            job.downloaded = current.get("bytes_done") or 0
+            job.total = current.get("bytes_total") or 0
+            job.percent = job.downloaded * 100 / job.total if job.total else 0
+        except vdl_store.DuplicateActive:
+            return False
+        except vdl_store.InvalidTransition as e:
+            self._log(f"history: cannot resume item {job.item_id}: {e}")
+            job.item_id = None
+            return self._record(job)
+        except Exception as e:
+            self._log(f"history: could not resume item {job.item_id}: {e}")
+        job._saved_state = vdl_store.QUEUED
         return True
 
     def _store_state(self, job, current):
@@ -577,6 +668,8 @@ class DownloadManager:
             return vdl_store.FINALIZING
         if job.status == SKIPPED:
             return vdl_store.SKIPPED
+        if job.status == PAUSED:
+            return vdl_store.PAUSED
         return {DONE: vdl_store.DONE, FAILED: vdl_store.FAILED,
                 CANCELLED: vdl_store.CANCELLED}.get(job.status, vdl_store.FAILED)
 
@@ -637,6 +730,10 @@ class DownloadManager:
                 fields[col] = value
         if job.started:
             fields["started_at"] = job.started
+        if job.method:
+            fields["method"] = job.method
+            resumes = METHOD_RESUMES.get(job.method)
+            fields["resumable"] = None if resumes is None else int(resumes)
         if state == vdl_store.FAILED:
             fields["error"] = job.error or "unknown error"
         elif state in vdl_store.ACTIVE_STATES or state == vdl_store.DONE:
@@ -644,6 +741,7 @@ class DownloadManager:
         if job.filepath:
             fields["file_path"] = job.filepath
             if state == vdl_store.DONE:
+                fields["attempts"] = 0               # finished: forget earlier interruptions
                 kind, category = classify_file(job.filepath, job.torrent)
                 fields["kind"], fields["category"] = kind, category
                 size = path_size(job.filepath) if os.path.exists(job.filepath) else 0
@@ -689,7 +787,7 @@ class DownloadManager:
                     continue
                 try:
                     if self._stopped(job):
-                        job.status = CANCELLED
+                        job.status = self._stop_status(job)
                         self.on_update(job)
                         continue
                     self._process(job)
@@ -759,6 +857,8 @@ class DownloadManager:
         self.on_update(job)
         try:
             if job.torrent:
+                job.method = "torrent"
+                self.on_update(job)
                 job.filepath = self._download_torrent(job)
                 job.status = DONE
                 return
@@ -791,6 +891,8 @@ class DownloadManager:
                 job.status, job.error = SKIPPED, None
                 job.title = f"{job.title} (playlist - added its videos)"
                 return
+            if info.get("is_live") or info.get("live_status") in ("is_live", "is_upcoming"):
+                job.method = "live"
             if self.archive and self._archive_has(info):
                 job.status = SKIPPED
                 return
@@ -820,13 +922,13 @@ class DownloadManager:
             if IS_ANDROID and job.filepath:
                 _android_scan_file(job.filepath)
         except DownloadCancelled:
-            job.status = CANCELLED
+            job.status = self._stop_status(job)
             job.error = None
         except Exception as e:
             if os.environ.get("VDL_DEBUG"):
                 traceback.print_exc()
             if self._stopped(job):
-                job.status = CANCELLED
+                job.status = self._stop_status(job)
                 job.error = None
             else:
                 job.status = FAILED
@@ -846,15 +948,19 @@ class DownloadManager:
         opts.update(extra or {})
         original_info = info
         info = copy.deepcopy(info)
+        turbo = False
         if self.turbo:
             apply_turbo(info)
             if any(f.get("_vdl_turbo") for f in info.get("formats") or []):
                 opts["concurrent_fragment_downloads"] = min(self.fragments, TURBO_CONNECTIONS)
+                turbo = True
         if (job is not None and self.use_aria2 and not YOUTUBE_RE.search(job.url)
                 and not opts.get("postprocessors")):       # e.g. MP3 conversion needs yt-dlp
             path = self._download_file_with_aria2(job, opts, info)
             if path:
                 return path
+        if job is not None and job.method not in ("live", "android-merge"):
+            job.method = "ytdlp-turbo" if turbo else "ytdlp"
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 result = ydl.process_ie_result(info, download=True)
@@ -963,6 +1069,8 @@ class DownloadManager:
         os.makedirs(folder, exist_ok=True)
         stem, ext = os.path.splitext(os.path.basename(filename))
         job.external = False
+        if job.method != "live":
+            job.method = "aria2-file"
         job.note = "Starting download (16 connections)..."
         self.on_update(job)
         for n in range(20):
@@ -1043,16 +1151,17 @@ class DownloadManager:
 
     def _download_with_ffmpeg(self, job, base, info):
         extra = {}
-        if self.quality == "audio":
+        quality = job.quality or self.quality
+        if quality == "audio":
             extra["postprocessors"] = [{"key": "FFmpegExtractAudio",
                                         "preferredcodec": "mp3", "preferredquality": "192"}]
         else:
             extra["merge_output_format"] = "mp4"
-            limit = QUALITIES[self.quality][1]
+            limit = QUALITIES[quality][1]
             if isinstance(limit, int):
                 # "res" = the SHORTER side, so a portrait 720x1280 Short counts as 720p
                 extra["format_sort"] = [f"res:{limit}"]
-        return self._run_format(base, info, DESKTOP_FORMATS[self.quality], extra=extra, job=job)
+        return self._run_format(base, info, DESKTOP_FORMATS[quality], extra=extra, job=job)
 
     def _download_without_ffmpeg(self, job, base, info):
         formats = info.get("formats") or [info]
@@ -1061,11 +1170,13 @@ class DownloadManager:
                 f.setdefault("protocol", determine_protocol(f))
                 f.setdefault("ext", determine_ext(f["url"]))
         make_format_ids_unique(formats)
-        plan = choose_formats(formats, self.quality, can_mux=IS_ANDROID)
+        plan = choose_formats(formats, job.quality or self.quality, can_mux=IS_ANDROID)
 
         if plan[0] == "mux":
             _, video_id, audio_id = plan
             part_tmpl = os.path.join(self.work_dir, "%(title).120B [%(id)s].part-%(format_id)s.%(ext)s")
+            if job.method != "live":
+                job.method = "android-merge"
             job.phase = "video"
             vpath = self._run_format(base, info, video_id, part_tmpl, job=job)
             job.phase = "audio"

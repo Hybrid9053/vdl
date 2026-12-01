@@ -20,6 +20,24 @@ Step 1 of 7 - history database:
 - Tests: 33 new (every state transition, recovery, migrations, damaged file,
   8-thread stress test, engine + history)
 
+Step 2 of 7 - continuity:
+- **Pause / Resume** on every download card (Pause + Cancel while downloading,
+  Resume + Cancel when paused, Retry + Remove when failed). Paused downloads
+  keep their partial files and continue where they stopped - also after
+  closing VDL
+- **Downloads continue by themselves after a restart**: anything that was
+  downloading or waiting when VDL was closed, crashed or the phone restarted
+  starts again automatically from its partial data. A download interrupted 3
+  times in a row is stopped (so VDL can't get stuck in a crash loop)
+- Resume / Retry continue the **same** history item (with its own quality),
+  instead of adding a new one; adding the link of a paused download resumes it
+- Resuming is only promised where it was verified with real downloads
+  (`tests/resume_check.py`: pause at ~40 %, resume, file byte-identical):
+  single files, 16-connection (aria2) files, YouTube Turbo pieces, torrents.
+  Live streams say "will start again from the beginning"
+- The details popup tells whether a download continues or restarts
+- Android: partial files of paused downloads are kept 7 days (was 3)
+
 ## 2.5.0 - Reliability release
 Fixes from the engineering audit (docs/AUDIT.md):
 - **No duplicate downloads**: the same link or video added twice (double tap,

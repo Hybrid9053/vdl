@@ -37,7 +37,7 @@ import vdl_store  # noqa: E402
 COLORS = {
     core.QUEUED: "#6B7280", core.WORKING: "#7C5CFF", core.MERGING: "#F59E0B",
     core.DONE: "#22C55E", core.FAILED: "#EF4444", core.SKIPPED: "#9CA3AF",
-    core.CANCELLED: "#9CA3AF", core.MISSING: "#9CA3AF",
+    core.CANCELLED: "#9CA3AF", core.MISSING: "#9CA3AF", core.PAUSED: "#C0C4CC",
 }
 HISTORY_ON_SCREEN = 100      # most recent downloads shown again when VDL opens
 QUALITY_LABELS = {v[0]: k for k, v in core.QUALITIES.items()}
@@ -86,7 +86,7 @@ KV = """
 <JobCard>:
     orientation: 'horizontal'
     size_hint_y: None
-    height: dp(78)
+    height: dp(84)
     padding: dp(12), dp(8), dp(8), dp(8)
     spacing: dp(8)
     canvas.before:
@@ -135,17 +135,31 @@ KV = """
             halign: 'left'
             size_hint_y: None
             height: dp(20)
-    # Per-download button: Cancel (waiting/downloading), Retry (failed/cancelled), Remove (finished)
-    FlatButton:
-        text: root.action
-        bg: root.action_bg
-        font_size: '12sp'
+    # Per-download buttons: Pause+Cancel (downloading), Resume+Cancel (paused),
+    # Retry+Remove (failed/cancelled), Remove (finished)
+    BoxLayout:
+        orientation: 'vertical'
+        spacing: dp(4)
         size_hint: None, None
-        size: dp(74), dp(38)
+        width: dp(78)
+        height: dp(68) if root.action2 else dp(36)
         pos_hint: {'center_y': 0.5}
-        opacity: 1 if root.action else 0
-        disabled: not root.action
-        on_release: root.do_action()
+        FlatButton:
+            text: root.action
+            bg: root.action_bg
+            font_size: '12sp'
+            opacity: 1 if root.action else 0
+            disabled: not root.action
+            on_release: root.do_action()
+        FlatButton:
+            text: root.action2
+            bg: root.action2_bg
+            font_size: '12sp'
+            size_hint_y: 1 if root.action2 else None
+            height: 0
+            opacity: 1 if root.action2 else 0
+            disabled: not root.action2
+            on_release: root.do_action(2)
 
 <AboutView>:
     size_hint: 0.92, None
@@ -690,15 +704,17 @@ class JobCard(BoxLayout):
     status = StringProperty("")
     progress = NumericProperty(0)
     color = ListProperty(hexc("#6B7280"))
-    action = StringProperty("")                  # "Cancel" / "Retry" / "Remove"
+    action = StringProperty("")                  # "Pause" / "Resume" / "Retry" / "Remove"
     action_bg = ListProperty(hexc("#262A33"))
+    action2 = StringProperty("")                 # "Cancel" / "Remove" (or none)
+    action2_bg = ListProperty(hexc("#262A33"))
 
     def __init__(self, root, job, manager, number, **kw):
         super().__init__(**kw)
         self.root_widget, self.job, self.manager, self.number = root, job, manager, number
 
-    def do_action(self):          # (not "on_action": Kivy reserves on_<property> names)
-        self.root_widget.card_action(self)
+    def do_action(self, which=1):     # (not "on_action": Kivy reserves on_<property> names)
+        self.root_widget.card_action(self, self.action if which == 1 else self.action2)
 
     def on_touch_up(self, touch):
         if super().on_touch_up(touch):            # the card's own button handled it
@@ -775,17 +791,28 @@ class Root(BoxLayout):
         if self.history is None:
             return
         try:
-            items = self.history.list_items(limit=HISTORY_ON_SCREEN)
+            shown = [s for s in vdl_store.STATES if s not in vdl_store.ACTIVE_STATES] + [vdl_store.PAUSED]
+            items = self.history.list_items(states=shown, limit=HISTORY_ON_SCREEN)
+            resume = [self.history.get(i) for i in getattr(self.history, "recovered", ())]
         except Exception as e:
             print("VDL: could not read history:", e)
             return
         jobs = [core.Job.from_item(item, n) for n, item in enumerate(reversed(items), 1)]
         if jobs:
             self.managers.append(RestoredBatch(jobs))
-        interrupted = len(getattr(self.history, "recovered", ()))
-        if interrupted:
-            self.summary = (f"[color=#F59E0B]{interrupted} download{'s were' if interrupted != 1 else ' was'}"
-                            " stopped when VDL closed - tap Retry[/color]")
+        gave_up = len(getattr(self.history, "gave_up", ()))
+        if gave_up:
+            self.summary = (f"[color=#F59E0B]{gave_up} download{'s were' if gave_up != 1 else ' was'}"
+                            " interrupted several times - tap Retry[/color]")
+        resume = [item for item in resume if item]
+        if resume:
+            # downloads interrupted by closing VDL continue by themselves
+            Clock.schedule_once(lambda dt: self._continue(resume), 0)
+
+    def _continue(self, items):
+        self._submit(items)
+        n = len(items)
+        self.summary = f"Continuing {n} download{'s' if n != 1 else ''} from last time"
 
     def _forget(self, job):
         """Remove a finished download from history (Remove / Clear finished / Retry)."""
@@ -864,13 +891,17 @@ class Root(BoxLayout):
         if not new:
             self.summary = "[color=#F59E0B]Already downloading - see the list below[/color]"
             return True
-        if not (self.manager and self.manager.add(new)):
-            self._start_batch(new)
-        self.service.ensure_running()          # keep downloading when VDL is in the background
+        self._submit(new)
         n, skipped = len(new), len(urls) - len(new)
         self.summary = f"Added {n} link{'s' if n != 1 else ''}" + (
             f" ({skipped} already downloading)" if skipped else "")
         return True
+
+    def _submit(self, entries):
+        """Start links or history items (Resume / Retry), joining running downloads."""
+        if not (self.manager and self.manager.add(entries)):
+            self._start_batch(entries)
+        self.service.ensure_running()          # keep downloading when VDL is in the background
 
     def _start_batch(self, urls):
         self.folder = self.default_folder()
@@ -887,19 +918,47 @@ class Root(BoxLayout):
         manager.start(urls)
 
     # ----- per-download buttons
-    def card_action(self, card):
+    def card_action(self, card, action):
         job = card.job
-        if job.status in ACTIVE:
+        if action == "Pause" and job.status in ACTIVE:
+            card.manager.pause_job(job)
+            card.status, card.action, card.action2 = "Pausing...", "", ""
+        elif action == "Cancel" and job.status in ACTIVE:
             card.manager.cancel_job(job)
-            card.status, card.action = "Cancelling...", ""
-        elif job.status in (core.FAILED, core.CANCELLED):
-            if self.add_links([job.url]):           # Retry: download it again
-                self._remove_card(card)
-        else:
-            self._remove_card(card)                 # Remove a finished one from the list
+            card.status, card.action, card.action2 = "Cancelling...", "", ""
+        elif action == "Cancel" and job.status == core.PAUSED:
+            self._set_history_state(job, vdl_store.CANCELLED)
+            job.status = core.CANCELLED
+        elif action in ("Resume", "Retry") and job.status in (core.PAUSED, core.FAILED, core.CANCELLED):
+            self.resume(job)
+        elif action == "Remove":
+            self._remove_card(card)
 
-    def _remove_card(self, card):
-        self._forget(card.job)
+    def resume(self, job):
+        """Resume / Retry: the same history item continues (old card is replaced)."""
+        item = None
+        if self.history is not None and job.item_id is not None:
+            try:
+                item = self.history.get(job.item_id)
+            except Exception as e:
+                print("VDL: could not read history:", e)
+        if core.is_downloading(job.url):
+            self.summary = "[color=#F59E0B]Already downloading - see the list below[/color]"
+            return
+        self._submit([item] if item else [job.url])
+        self.summary = "Resuming..." if job.status == core.PAUSED else "Trying again..."
+
+    def _set_history_state(self, job, state):
+        if self.history is None or job.item_id is None:
+            return
+        try:
+            self.history.transition(job.item_id, state, detail="by user")
+        except Exception as e:
+            print("VDL: could not update history:", e)
+
+    def _remove_card(self, card, forget=True):
+        if forget:
+            self._forget(card.job)
         self.ids.job_list.remove_widget(card)
         self.cards.pop(id(card.job), None)
         card.job.hidden = True
@@ -915,6 +974,9 @@ class Root(BoxLayout):
             lines += ["", "[b]Error[/b]", esc(job.error)]
         if job.filepath:
             lines += ["", f"Saved to: {esc(job.filepath)}"]
+        if job.resumable is not None and job.status not in (core.DONE, core.SKIPPED, core.MISSING):
+            lines += ["", "If paused or interrupted: " + (
+                "continues where it stopped" if job.resumable else "starts again from the beginning")]
         label = Label(text="\n".join(lines), markup=True, font_size="13sp", halign="left",
                       valign="top", size_hint_y=None, color=hexc("#E5E7EB"))
         label.bind(width=lambda w, v: setattr(w, "text_size", (v, None)),
@@ -969,6 +1031,10 @@ class Root(BoxLayout):
                 jobs.append(job)
                 card = self.cards.get(id(job))
                 if card is None:
+                    if job.item_id is not None:          # resumed: replaces its old card
+                        for old in [c for c in self.cards.values()
+                                    if c.job is not job and c.job.item_id == job.item_id]:
+                            self._remove_card(old, forget=False)
                     self._card_count += 1
                     card = self.cards[id(job)] = JobCard(self, job, manager, self._card_count)
                     self.ids.job_list.add_widget(card)
@@ -984,6 +1050,7 @@ class Root(BoxLayout):
         failed = sum(j.status == core.FAILED for j in jobs)
         active = sum(j.status in (core.WORKING, core.MERGING) for j in jobs)
         waiting = sum(j.status == core.QUEUED for j in jobs)
+        paused = sum(j.status == core.PAUSED for j in jobs)
         speed = sum((j.speed or 0) for j in jobs if j.status == core.WORKING)
 
         if running != self.running:
@@ -993,11 +1060,14 @@ class Root(BoxLayout):
             if waiting:
                 parts.append(f"{waiting} waiting")
             parts.append(f"[b]{core.human_size(speed)}/s[/b]")
+            if paused:
+                parts.append(f"{paused} paused")
             parts.append(f"{done}/{len(jobs)} done")
             self.summary = "  -  ".join(parts)
         elif jobs and not self.summary.startswith(("Added", "[color=#F59E0B]")):
             self.summary = (f"[b]Finished:[/b] [color=#22C55E]{done} downloaded[/color]"
-                            + (f"  [color=#EF4444]{failed} failed[/color]" if failed else ""))
+                            + (f"  [color=#EF4444]{failed} failed[/color]" if failed else "")
+                            + (f"  [color=#C0C4CC]{paused} paused[/color]" if paused else ""))
         elif not jobs and not self.summary.startswith("[color=#F59E0B]"):
             self.summary = self.IDLE_TEXT
 
@@ -1006,16 +1076,28 @@ class Root(BoxLayout):
         card.status = job.status_text()
         card.color = hexc(COLORS.get(job.status, "#6B7280"))
         over = self._batch_over(manager)
+        purple, red, grey = hexc("#3B2F75"), hexc("#7F1D1D"), hexc("#262A33")
         if job.status in ACTIVE and (job.stop_requested or manager.cancelled):
-            card.status = "Cancelled" if over else "Cancelling..."
+            pausing = job.pause_requested and not manager.cancelled
+            card.status = ("Paused" if pausing else "Cancelled") if over else (
+                "Pausing..." if pausing else "Cancelling...")
             card.color = hexc(COLORS[core.CANCELLED])
-            card.action = ""
+            card.action = card.action2 = ""
+        elif job.status == core.MERGING:              # almost done: pausing would only lose time
+            card.action, card.action_bg, card.action2 = "Cancel", red, ""
         elif job.status in ACTIVE:
-            card.action, card.action_bg = "Cancel", hexc("#7F1D1D")
+            card.action, card.action_bg = "Pause", grey
+            card.action2, card.action2_bg = "Cancel", red
+        elif job.status == core.PAUSED:
+            card.action, card.action_bg = "Resume", purple
+            card.action2, card.action2_bg = "Cancel", grey
         elif job.status in (core.FAILED, core.CANCELLED):
-            card.action, card.action_bg = "Retry", hexc("#3B2F75")
+            card.action, card.action_bg = "Retry", purple
+            card.action2, card.action2_bg = "Remove", grey
         else:
-            card.action, card.action_bg = "Remove", hexc("#262A33")
+            card.action, card.action_bg, card.action2 = "Remove", grey, ""
+        if job.status == core.PAUSED and job.total:
+            card.progress = job.downloaded / job.total
         if job.status in (core.DONE, core.SKIPPED):
             card.progress = 1
         elif job.status == core.WORKING:

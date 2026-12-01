@@ -71,6 +71,9 @@ ALLOWED = {
 }
 
 INTERRUPTED_MESSAGE = "Stopped because VDL was closed - tap Retry to download it again"
+MAX_AUTO_RESUMES = 3         # restarts in a row before VDL stops continuing an item by itself
+TOO_MANY_RESTARTS_MESSAGE = ("VDL was closed several times while downloading this - "
+                             "tap Retry to try again")
 
 # Columns callers may set (everything except id/state/timestamps handled here)
 FIELDS = ("url", "url_key", "source_key", "kind", "category", "site", "title", "uploader",
@@ -204,7 +207,8 @@ class Store:
         except Exception:
             self._release_process_lock()
             raise
-        self.recovered = []          # ids moved out of running states by recover()
+        self.recovered = []          # ids put back in the queue by recover()
+        self.gave_up = []            # ids recover() marked failed (interrupted too often)
 
     @classmethod
     def open_in(cls, folder):
@@ -407,26 +411,40 @@ class Store:
     # ----- start-up maintenance
     def recover(self):
         """
-        Call once at start-up. Items a previous run left in a running state
-        (app killed, crash, phone restarted) are no longer being downloaded:
-        mark them failed with a clear message so they can be retried.
-        Queued items from the previous run are marked the same way.
-        Returns the ids changed.
+        Call once at start-up. Items a previous run left queued or running (app
+        closed, crash, phone restarted) are put back in the queue so they
+        continue by themselves; paused items stay paused. An item that was
+        interrupted MAX_AUTO_RESUMES times in a row (e.g. it makes VDL crash)
+        is marked failed instead, so VDL can't get stuck in a loop.
+        Returns the ids now queued (self.recovered); self.gave_up lists the others.
         """
-        changed = []
+        queued, gave_up = [], []
         states = RUNNING_STATES + (QUEUED,)
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT id FROM items WHERE state IN ({','.join('?' * len(states))})", states).fetchall()
+                f"SELECT id, state, attempts FROM items WHERE state IN ({','.join('?' * len(states))}) "
+                "ORDER BY created_at, id", states).fetchall()
         for row in rows:
             try:
-                self.transition(row["id"], FAILED, detail="interrupted (VDL was closed)",
-                                error=INTERRUPTED_MESSAGE, error_kind="transient")
-                changed.append(row["id"])
+                if row["attempts"] >= MAX_AUTO_RESUMES:
+                    self.transition(row["id"], FAILED, detail="interrupted too often",
+                                    error=TOO_MANY_RESTARTS_MESSAGE, error_kind="transient")
+                    gave_up.append(row["id"])
+                    continue
+                self._requeue_after_restart(row["id"], row["state"], row["attempts"])
+                queued.append(row["id"])
             except StoreError:
                 pass
-        self.recovered = changed
-        return changed
+        self.recovered, self.gave_up = queued, gave_up
+        return queued
+
+    def _requeue_after_restart(self, item_id, state, attempts):
+        now = time.time()
+        with self._lock, self._conn:
+            # running -> queued is not a normal transition; it only happens here
+            self._conn.execute("UPDATE items SET state=?, attempts=?, updated_at=?, finished_at=NULL "
+                               "WHERE id=?", (QUEUED, attempts + 1, now, item_id))
+            self._event(item_id, state, QUEUED, "continuing after restart", now)
 
     def check_files(self, limit=500):
         """Mark finished items whose file is gone as missing (and back again)."""
