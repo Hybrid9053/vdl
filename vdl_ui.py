@@ -51,13 +51,10 @@ def app_root():
 
 # ----------------------------------------------------------------- widgets
 class FlatButton(Button):
-    bg = ListProperty(hexc(SURFACE2))
-    fg = ListProperty(hexc(WHITE))
+    """Colours come from `style` (computed in the KV rule, so recycled list
+    rows always match their data); `custom_bg` overrides the background."""
     style = OptionProperty("ghost", options=list(BUTTON_STYLES))
-
-    def on_style(self, *_):
-        bg, fg = BUTTON_STYLES[self.style]
-        self.bg, self.fg = hexc(bg), hexc(fg)
+    custom_bg = ListProperty([])
 
 
 class LineIcon(Widget):
@@ -155,6 +152,10 @@ class _Row(RecycleDataViewBehavior, BoxLayout):
     def on_touch_up(self, touch):
         if super().on_touch_up(touch):            # a button handled it
             return True
+        for child in self.walk(restrict=True):     # a tap on a button is not a tap on the row
+            if isinstance(child, FlatButton) and not child.disabled and child.opacity \
+                    and child.collide_point(*touch.pos):
+                return True
         if self.collide_point(*touch.pos) and abs(touch.y - touch.oy) < dp(12) \
                 and abs(touch.x - touch.ox) < dp(12):
             root = app_root()
@@ -184,12 +185,12 @@ KV = """
     background_normal: ''
     background_down: ''
     background_color: 0, 0, 0, 0
-    color: self.fg
+    color: hexc(ui.BUTTON_STYLES[self.style][1])
     font_size: '14sp'
     bold: True
     canvas.before:
         Color:
-            rgba: self.bg if self.state == 'normal' else [c * 0.8 for c in self.bg[:3]] + [1]
+            rgba: (lambda c: c if self.state == 'normal' else [x * 0.8 for x in c[:3]] + [1])(self.custom_bg or hexc(ui.BUTTON_STYLES[self.style][0]))
         RoundedRectangle:
             pos: self.pos
             size: self.size
@@ -387,12 +388,15 @@ KV = """
         spacing: dp(6)
         size_hint: None, None
         width: dp(84)
-        height: dp(70) if root.action2 else dp(34)
+        height: dp(70) if root.action2 else dp(32)
         pos_hint: {'center_y': 0.5}
+        # fixed heights: recycled rows switch between one and two buttons
         FlatButton:
             text: root.action
             style: root.action_style
             font_size: '12sp'
+            size_hint_y: None
+            height: dp(32)
             opacity: 1 if root.action else 0
             disabled: not root.action
             on_release: root.do_action(1)
@@ -400,8 +404,8 @@ KV = """
             text: root.action2
             style: root.action2_style
             font_size: '12sp'
-            size_hint_y: 1 if root.action2 else None
-            height: 0
+            size_hint_y: None
+            height: dp(32) if root.action2 else 0
             opacity: 1 if root.action2 else 0
             disabled: not root.action2
             on_release: root.do_action(2)
@@ -440,12 +444,15 @@ KV = """
         spacing: dp(6)
         size_hint: None, None
         width: dp(84)
-        height: dp(70) if root.action2 else dp(34)
+        height: dp(70) if root.action2 else dp(32)
         pos_hint: {'center_y': 0.5}
+        # fixed heights: recycled rows switch between one and two buttons
         FlatButton:
             text: root.action
             style: root.action_style
             font_size: '12sp'
+            size_hint_y: None
+            height: dp(32)
             opacity: 1 if root.action else 0
             disabled: not root.action
             on_release: root.do_action(1)
@@ -453,8 +460,8 @@ KV = """
             text: root.action2
             style: root.action2_style
             font_size: '12sp'
-            size_hint_y: 1 if root.action2 else None
-            height: 0
+            size_hint_y: None
+            height: dp(32) if root.action2 else 0
             opacity: 1 if root.action2 else 0
             disabled: not root.action2
             on_release: root.do_action(2)
@@ -542,7 +549,7 @@ KV = """
             on_release: root.visit(root.github)
         FlatButton:
             text: 'LinkedIn  -  Ibrahim Abdalla Sharif'
-            bg: hexc('#0A66C2')
+            custom_bg: hexc('#0A66C2')
             size_hint_y: None
             height: dp(48)
             on_release: root.visit(root.linkedin)
@@ -723,9 +730,68 @@ KV = """
                 orientation: 'vertical'
                 padding: dp(12), dp(0), dp(12), dp(4)
                 spacing: dp(6)
-                BoxLayout:
+                TextInput:
+                    id: library_search
+                    hint_text: 'Search title, site or channel'
+                    multiline: False
+                    size_hint_y: None
+                    height: dp(46)
+                    font_size: '15sp'
+                    padding: dp(14), dp(13)
+                    background_normal: ''
+                    background_active: ''
+                    background_color: hexc(ui.SURFACE)
+                    foreground_color: hexc(ui.WHITE)
+                    hint_text_color: hexc(ui.SILVER_DIM)
+                    cursor_color: hexc(ui.SILVER)
+                    on_text: root.set_library_query(self.text)
+                ScrollView:
+                    do_scroll_y: False
                     size_hint_y: None
                     height: dp(40)
+                    bar_width: 0
+                    BoxLayout:
+                        size_hint_x: None
+                        width: self.minimum_width
+                        spacing: dp(8)
+                        FlatButton:
+                            text: root.chip_labels[0]
+                            style: 'primary' if root.library_category == 'All' else 'ghost'
+                            font_size: '13sp'
+                            size_hint_x: None
+                            width: self.texture_size[0] + dp(28)
+                            on_release: root.set_library_category('All')
+                        FlatButton:
+                            text: root.chip_labels[1]
+                            style: 'primary' if root.library_category == 'Video' else 'ghost'
+                            font_size: '13sp'
+                            size_hint_x: None
+                            width: self.texture_size[0] + dp(28)
+                            on_release: root.set_library_category('Video')
+                        FlatButton:
+                            text: root.chip_labels[2]
+                            style: 'primary' if root.library_category == 'Audio' else 'ghost'
+                            font_size: '13sp'
+                            size_hint_x: None
+                            width: self.texture_size[0] + dp(28)
+                            on_release: root.set_library_category('Audio')
+                        FlatButton:
+                            text: root.chip_labels[3]
+                            style: 'primary' if root.library_category == 'Torrents' else 'ghost'
+                            font_size: '13sp'
+                            size_hint_x: None
+                            width: self.texture_size[0] + dp(28)
+                            on_release: root.set_library_category('Torrents')
+                        FlatButton:
+                            text: root.chip_labels[4]
+                            style: 'primary' if root.library_category == 'Files' else 'ghost'
+                            font_size: '13sp'
+                            size_hint_x: None
+                            width: self.texture_size[0] + dp(28)
+                            on_release: root.set_library_category('Files')
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(30)
                     spacing: dp(8)
                     padding: dp(4), 0
                     Label:
@@ -743,6 +809,8 @@ KV = """
                         width: dp(104) if root.can_open_folder else 0
                         opacity: 1 if root.can_open_folder else 0
                         disabled: not root.can_open_folder
+                        height: dp(30)
+                        size_hint_y: None
                         on_release: root.open_folder()
                 RelativeLayout:
                     ListView:
@@ -750,7 +818,7 @@ KV = """
                         viewclass: 'LibraryRow'
                         data: root.library_data
                     EmptyNote:
-                        text: 'Finished downloads appear here.'
+                        text: root.library_empty
                         opacity: 0 if root.library_data else 1
 
         # ---------------- SETTINGS

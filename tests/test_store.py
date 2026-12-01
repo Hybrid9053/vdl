@@ -363,6 +363,14 @@ class EngineHistory(StoreCase):
         self.manager(process).run(["https://a/1"])
         self.assertEqual(self.store.count(), 0)
 
+    def test_already_downloaded_is_not_a_separate_history_entry(self):
+        def process(m, job):
+            job.status = core.WORKING
+            m.on_update(job)
+            job.status = core.SKIPPED                 # e.g. found in the download archive
+        self.manager(process).run(["https://a/1"])
+        self.assertEqual(self.store.count(), 0)
+
     def test_unexpected_crash_is_recorded_as_failed(self):
         def process(m, job):
             raise RuntimeError("boom")

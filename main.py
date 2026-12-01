@@ -34,6 +34,7 @@ if (hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ) and 
 import vdl_core as core  # noqa: E402
 import vdl_net  # noqa: E402
 import vdl_store  # noqa: E402
+import vdl_files  # noqa: E402
 import vdl_ui as ui  # noqa: E402
 
 WAITING = (core.RETRY_WAIT, core.WAITING_NETWORK)
@@ -389,6 +390,10 @@ class Root(BoxLayout):
     activity_badge = StringProperty("")
     activity_data = ListProperty([])
     library_data = ListProperty([])
+    library_query = StringProperty("")
+    library_category = StringProperty("All")
+    library_empty = StringProperty("Finished downloads appear here.")
+    chip_labels = ListProperty(["All", "Video", "Audio", "Torrents", "Files"])
     folder = StringProperty("")
     running = BooleanProperty(False)
     can_clear = BooleanProperty(False)
@@ -421,6 +426,7 @@ class Root(BoxLayout):
         self.rows = {}                 # Activity row key -> (job, manager)
         self.library_items = {}        # Library row key -> history item / Job
         self._library_dirty = True
+        self._library_search = Clock.create_trigger(self._search_now, 0.3)
         self._cancel_time = None
         self._message_until = 0
         self._previous_tab = "collect"
@@ -467,6 +473,11 @@ class Root(BoxLayout):
             self.show_tab("collect")
             return True
         return False
+
+    @mainthread
+    def _say_soon(self, text):
+        """say() from a download thread (screen changes must happen on the main thread)."""
+        self.say(text, 6)
 
     def say(self, text, seconds=4):
         self.message = text
@@ -629,8 +640,9 @@ class Root(BoxLayout):
 
     def _job_changed(self, job):
         """Called from download threads on every change: notify when one is finished."""
-        if job.status == core.SKIPPED:
-            self._library_dirty = True
+        if job.status == core.SKIPPED and not getattr(job, "_notified", False):
+            job._notified = True
+            self._say_soon(f"Already downloaded before: {job.title} - see Library")
         if job.status in (core.DONE, core.FAILED) and not getattr(job, "_notified", False):
             job._notified = True
             if job.status == core.DONE:
@@ -686,13 +698,21 @@ class Root(BoxLayout):
         if key.startswith("lib:"):
             entry = self.library_items.get(key)
             job = core.Job.from_item(entry) if isinstance(entry, dict) else entry
+            if job is not None:
+                actions = []
+                if job.filepath and job.status == core.DONE:
+                    actions += ["Open", "Share" if core.IS_ANDROID else "Folder"]
+                actions.append("Remove")
+                self.show_job_details(job, actions=[(a, lambda a=a: self.library_action(key, a))
+                                                    for a in actions])
         else:
             job = self.rows.get(key, (None, None))[0]
-        if job is not None:
-            self.show_job_details(job)
+            if job is not None:
+                self.show_job_details(job)
 
-    def show_job_details(self, job):
-        """Full details of one download - including the complete error message."""
+    def show_job_details(self, job, actions=()):
+        """Full details of one download - including the complete error message.
+        `actions`: (label, callback) buttons shown under the details."""
         from kivy.uix.label import Label
         from kivy.uix.popup import Popup
         from kivy.uix.scrollview import ScrollView
@@ -711,9 +731,20 @@ class Root(BoxLayout):
                    texture_size=lambda w, v: setattr(w, "height", v[1]))
         scroll = ScrollView(do_scroll_x=False)
         scroll.add_widget(label)
-        Popup(title="Download details", content=scroll, size_hint=(0.92, 0.6),
-              title_color=hexc(ui.WHITE), separator_color=hexc(ui.SILVER),
-              background="", background_color=hexc(ui.SURFACE)).open()
+        content = BoxLayout(orientation="vertical", spacing=dp(10))
+        content.add_widget(scroll)
+        popup = Popup(title="Download details", content=content, size_hint=(0.92, 0.6),
+                      title_color=hexc(ui.WHITE), separator_color=hexc(ui.SILVER),
+                      background="", background_color=hexc(ui.SURFACE))
+        if actions:
+            row = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
+            for n, (text, callback) in enumerate(actions):
+                button = ui.FlatButton(text=text, font_size="13sp")
+                button.style = "primary" if n == 0 and text != "Remove" else "ghost"
+                button.bind(on_release=lambda b, cb=callback: (popup.dismiss(), cb()))
+                row.add_widget(button)
+            content.add_widget(row)
+        popup.open()
 
     def clear_finished(self):
         """Activity: remove failed / cancelled downloads from the list (and history)."""
@@ -736,35 +767,89 @@ class Root(BoxLayout):
         self._cancel_time = time.time()
 
     # ----- library
+    def set_library_query(self, text):
+        self.library_query = text
+        self._library_search()                 # search shortly after typing stops
+
+    def _search_now(self, *_):
+        self._library_dirty = True
+        self._refresh_library()
+
+    def set_library_category(self, category):
+        self.library_category = category
+        self._search_now()
+
     def library_action(self, key, action):
         entry = self.library_items.get(key)
         if entry is None:
             return
-        if action == "Remove":
-            if isinstance(entry, dict):
-                try:
-                    self.history.delete(entry["id"])
-                except Exception as e:
-                    print("VDL: could not update history:", e)
-            else:
-                entry.hidden = True
-            self._library_dirty = True
-            self._refresh_library()
+        path = entry.get("file_path") if isinstance(entry, dict) else entry.filepath
+        try:
+            if action == "Open":
+                vdl_files.open_file(path)
+            elif action == "Share":
+                vdl_files.share_file(path)
+            elif action == "Folder":
+                vdl_files.show_in_folder(path)
+            elif action == "Remove":
+                self._remove_from_library(entry)
+        except vdl_files.FileProblem as e:
+            self.say(str(e))
+            if "deleted or moved" in str(e):
+                self._mark_missing(entry)
+        except Exception as e:
+            print("VDL: could not open the file:", e)
+            self.say("Could not open the file")
+
+    def _remove_from_library(self, entry):
+        """Removes the entry from VDL's list only - the file itself is kept."""
+        if isinstance(entry, dict):
+            try:
+                self.history.delete(entry["id"])
+            except Exception as e:
+                print("VDL: could not update history:", e)
+        else:
+            entry.hidden = True
+        self.say("Removed from the Library (the file is kept)")
+        self._search_now()
+
+    def _mark_missing(self, entry):
+        if isinstance(entry, dict) and entry.get("state") == vdl_store.DONE:
+            try:
+                self.history.transition(entry["id"], vdl_store.MISSING, detail="file not found")
+            except Exception:
+                pass
+            self._search_now()
+
+    def _library_entries(self):
+        query, category = self.library_query.strip(), self.library_category
+        category = None if category == "All" else category
+        if self.history is not None:
+            try:
+                return self.history.library(query, category), self.history.library_counts()
+            except Exception as e:
+                print("VDL: could not read history:", e)
+                return [], {}
+        # no history: this session's finished downloads
+        jobs = [j for m in reversed(self.managers) for j in reversed(list(m.all_jobs))
+                if j.status in FINISHED and not getattr(j, "hidden", False)]
+        counts = {c: 0 for c in vdl_store.Store.CATEGORIES}
+        for j in jobs:
+            j._category = core.classify_file(j.filepath or "", j.torrent)[1]
+            counts[j._category] += 1
+        counts["All"] = len(jobs)
+        words = query.lower().split()
+        jobs = [j for j in jobs if (not category or j._category == category)
+                and all(w in f"{j.title} {j.site or ''} {j.filepath or ''}".lower() for w in words)]
+        return jobs, counts
 
     def _refresh_library(self):
         if not self._library_dirty:
             return
         self._library_dirty = False
-        entries = []
-        if self.history is not None:
-            try:
-                entries = self.history.list_items(states=(vdl_store.DONE, vdl_store.MISSING,
-                                                          vdl_store.SKIPPED), limit=1000)
-            except Exception as e:
-                print("VDL: could not read history:", e)
-        else:                                   # no history: this session's finished downloads
-            entries = [j for m in reversed(self.managers) for j in reversed(list(m.all_jobs))
-                       if j.status in FINISHED and not getattr(j, "hidden", False)]
+        entries, counts = self._library_entries()
+        self.chip_labels = [f"{c}  {counts.get(c, 0)}" if counts.get(c) else c
+                            for c in ("All",) + vdl_store.Store.CATEGORIES]
         data, self.library_items, total = [], {}, 0
         for entry in entries:
             if isinstance(entry, dict):
@@ -772,10 +857,12 @@ class Root(BoxLayout):
                 size, missing = entry.get("bytes_total") or 0, entry["state"] == vdl_store.MISSING
                 when, site = entry.get("finished_at"), entry.get("site")
                 skipped = entry["state"] == vdl_store.SKIPPED
+                has_file = bool(entry.get("file_path"))
             else:
                 key, title = f"lib:j{id(entry)}", entry.title
                 size, missing, when, site = entry.total or 0, False, entry.finished, entry.site
                 skipped = entry.status == core.SKIPPED
+                has_file = bool(entry.filepath)
             self.library_items[key] = entry
             total += size if not missing else 0
             parts = [site] if site else []
@@ -787,12 +874,20 @@ class Root(BoxLayout):
                 parts.append(core.human_size(size))
             if when:
                 parts.append(time.strftime("%d %b %Y, %H:%M", time.localtime(when)))
+            if missing or not has_file:
+                actions = ("Remove", "ghost", "", "ghost")
+            else:
+                actions = ("Open", "primary", "Share" if core.IS_ANDROID else "Folder", "ghost")
             data.append({"key": key, "title": title, "sub": "  -  ".join(parts), "missing": missing,
-                         "action": "Remove", "action_style": "ghost", "action2": ""})
+                         "action": actions[0], "action_style": actions[1],
+                         "action2": actions[2], "action2_style": actions[3]})
         self.library_data = data
         n = len(data)
-        self.library_summary = (f"{n} download{'s' if n != 1 else ''}"
+        filtered = bool(self.library_query.strip()) or self.library_category != "All"
+        self.library_summary = (f"{n} {'found' if filtered else 'download' + ('s' if n != 1 else '')}"
                                 + (f"  -  {core.human_size(total)}" if total else "") if n else "")
+        self.library_empty = ("Nothing matches - try other words or All."
+                              if filtered else "Finished downloads appear here.")
 
     # ----- screen refresh
     def _batch_over(self, manager):

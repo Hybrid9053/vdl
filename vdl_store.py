@@ -376,6 +376,45 @@ class Store:
         """Items waiting to be started again automatically (retry_wait / waiting_network)."""
         return self.list_items(states=(RETRY_WAIT, WAITING_NETWORK), newest_first=False)
 
+    # ----- Library
+    LIBRARY_STATES = (DONE, MISSING)        # (skipped items are not kept - see vdl_core)
+    CATEGORIES = ("Video", "Audio", "Torrents", "Files")
+
+    def library(self, query=None, category=None, limit=1000):
+        """
+        Finished downloads, newest first. `query` matches title, site, uploader
+        or file name (case-insensitive, every word must match); `category` is
+        one of CATEGORIES or None for all.
+        """
+        sql = f"SELECT * FROM items WHERE state IN ({','.join('?' * len(self.LIBRARY_STATES))})"
+        args = list(self.LIBRARY_STATES)
+        if category:
+            sql += " AND category = ?"
+            args.append(category)
+        for word in (query or "").split()[:8]:
+            like = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            sql += (" AND (title LIKE ? ESCAPE '\\' OR site LIKE ? ESCAPE '\\'"
+                    " OR uploader LIKE ? ESCAPE '\\' OR file_path LIKE ? ESCAPE '\\')")
+            args += [like] * 4
+        sql += " ORDER BY COALESCE(finished_at, updated_at) DESC, id DESC LIMIT ?"
+        args.append(int(limit))
+        with self._lock:
+            rows = self._conn.execute(sql, args).fetchall()
+        return [self._row(r) for r in rows]
+
+    def library_counts(self):
+        """{'All': n, 'Video': n, ...} for the category filters."""
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT category, COUNT(*) FROM items WHERE state IN "
+                f"({','.join('?' * len(self.LIBRARY_STATES))}) GROUP BY category",
+                self.LIBRARY_STATES).fetchall()
+        counts = {c: 0 for c in self.CATEGORIES}
+        for category, n in rows:
+            counts[category if category in counts else "Files"] += n
+        counts["All"] = sum(counts.values())
+        return counts
+
     def find_active(self, url):
         """The item currently queued/downloading this link, or None."""
         with self._lock:

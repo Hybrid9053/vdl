@@ -415,7 +415,8 @@ class Job:
                 self._size_text = (human_size(path_size(self.filepath))
                                    if self.filepath and os.path.exists(self.filepath) else "")
             size = self._size_text
-            return f"Done in {human_time(self.elapsed)}  {size}".strip()
+            took = f" in {human_time(self.elapsed)}" if self.elapsed > 0 and not self.restored else ""
+            return f"Done{took}  {size}".strip()
         if self.status == SKIPPED:
             if self.note.startswith("Already downloading"):
                 return self.note
@@ -855,9 +856,9 @@ class DownloadManager:
                 if target == current and not force and \
                         now - getattr(job, "_saved_at", 0) < PROGRESS_SAVE_INTERVAL:
                     return
-                if target == vdl_store.SKIPPED and (
-                        job.note.startswith("Already downloading") or "(playlist" in (job.title or "")):
-                    # duplicates of a running card / playlist placeholders: not history
+                if target == vdl_store.SKIPPED:
+                    # "already downloaded" / duplicates of a running download / playlist
+                    # placeholders: the Library already has (or will have) the real entry
                     self.store.delete(job.item_id)
                     job.item_id = None
                     return

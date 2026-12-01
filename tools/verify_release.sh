@@ -75,7 +75,7 @@ for apk in "$WORK"/*.apk; do
   app_files="$(unzip -p "$apk" assets/private.tar | gunzip 2>/dev/null | tar -t 2>/dev/null)"
   files="main.pyc vdl_core.pyc vdl_torrent.pyc android_muxer.pyc yt_dlp.zip"
   # the history database module exists since v2.6.0
-  [ "$(printf '%s\n' 2.6.0 "$VERSION" | sort -V | head -1)" = 2.6.0 ] && files="$files vdl_store.pyc vdl_net.pyc vdl_ui.pyc"
+  [ "$(printf '%s\n' 2.6.0 "$VERSION" | sort -V | head -1)" = 2.6.0 ] && files="$files vdl_store.pyc vdl_net.pyc vdl_ui.pyc vdl_files.pyc"
   for f in $files; do
     grep -qx "$f" <<<"$app_files" || bad "app file $f missing"
   done

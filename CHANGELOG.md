@@ -82,6 +82,24 @@ Step 4 of 7 - new look:
 - Android back key: Settings -> previous tab -> Collect before leaving VDL
 - UI code moved to `vdl_ui.py`
 
+Step 5 of 7 - Library:
+- **Search** the Library as you type (title, site, channel or file name;
+  every word must match)
+- **Category filters** with counts: All / Video / Audio / Torrents / Files
+- **Open** a download with the phone's player / default app, **Share** it
+  (Android share sheet), or show its **Folder** (desktop). On Android the file
+  is handed over through the system media index (content:// address with
+  read permission for the chosen app only); torrents open their largest file
+- Tap a download for details with Open / Share / Remove (Remove only takes it
+  off VDL's list - the file is kept). A file deleted outside VDL is marked
+  "deleted or moved" when found missing
+- "Already downloaded before" is shown as a message instead of a second
+  Library entry
+- Fixes: list buttons could keep the size/colour of a recycled row (invisible
+  "Open", squeezed "Remove"); tapping a button also opened the details;
+  restored downloads showed a wrong "Done in" time
+- Tests: 12 new (search incl. wildcards, filters, counts, file helpers)
+
 ## 2.5.0 - Reliability release
 Fixes from the engineering audit (docs/AUDIT.md):
 - **No duplicate downloads**: the same link or video added twice (double tap,
