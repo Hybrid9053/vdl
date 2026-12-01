@@ -28,6 +28,7 @@ from urllib.parse import urlparse
 import yt_dlp
 from yt_dlp.utils import DownloadCancelled, determine_ext, determine_protocol
 
+import vdl_net
 import vdl_store
 import vdl_torrent
 
@@ -100,12 +101,58 @@ QUEUED, WORKING, MERGING, DONE, FAILED, SKIPPED, CANCELLED = (
     "queued", "downloading", "merging", "done", "failed", "skipped", "cancelled")
 MISSING = "missing"          # only for items restored from history whose file is gone
 PAUSED = "paused"            # stopped by the user; partial files are kept for Resume
+RETRY_WAIT = "retry_wait"    # a temporary error: tried again automatically after a pause
+WAITING_NETWORK = "waiting_network"   # no connection (or mobile data with Wi-Fi only)
+
+# Automatic retries after temporary errors: wait 30 s, then 2 min, then 10 min
+RETRY_DELAYS = (30, 120, 600)
+MAX_AUTO_RETRIES = len(RETRY_DELAYS)
+LOW_STORAGE = 100 * 1024 * 1024        # don't start a download with less free space than this
+NETWORK_CHECK_INTERVAL = 10.0          # seconds between Wi-Fi-only checks while downloading
 
 # History (vdl_store) state of a finished/restored item -> Job state
 _STORE_TO_JOB = {
     vdl_store.DONE: DONE, vdl_store.FAILED: FAILED, vdl_store.CANCELLED: CANCELLED,
     vdl_store.SKIPPED: SKIPPED, vdl_store.MISSING: MISSING, vdl_store.PAUSED: PAUSED,
+    vdl_store.RETRY_WAIT: RETRY_WAIT, vdl_store.WAITING_NETWORK: WAITING_NETWORK,
 }
+WAIT_WIFI_TEXT = "Waiting for Wi-Fi (Wi-Fi only is on)"
+WAIT_NETWORK_TEXT = "Waiting for connection"
+
+# ----- error classification (Adaptive): what to do when a download fails
+_PERMANENT = re.compile(
+    r"video unavailable|this video is unavailable|private video|video is private|has been removed"
+    r"|account (?:has been )?terminated|no longer available|not available in your country"
+    r"|geo.?restrict|unsupported url|no video found|no video formats found|does not exist"
+    r"|http error 40[014]\b|http error 410|sign in to confirm your age|members.only|join this channel"
+    r"|copyright|requested format is not available|only offers separate video and audio"
+    r"|install ffmpeg|drm|login required|this content isn.t available|premieres in", re.I)
+_STORAGE = re.compile(r"not enough storage|no space left|disk (?:is )?full|errno 28|enospc", re.I)
+_NETWORK = re.compile(
+    r"network is unreachable|temporary failure in name resolution|name or service not known"
+    r"|getaddrinfo failed|no address associated with hostname|nodename nor servname"
+    r"|failed to resolve|no route to host|network is down|errno 101|errno -3\b|errno 7\b", re.I)
+
+
+def classify_error(message):
+    """
+    'permanent'  - retrying won't help (removed, private, unsupported...)
+    'storage'    - the device is full: paused until the user frees space
+    'user'       - the user has to change something (e.g. turn on Playlists)
+    'network'    - no connection: wait for it to come back
+    'transient'  - anything else (timeouts, server errors, 403 on an expired
+                   link...): try again automatically after a pause
+    """
+    msg = message or ""
+    if PLAYLIST_OFF_MESSAGE in msg:
+        return "user"
+    if _STORAGE.search(msg):
+        return "storage"
+    if _PERMANENT.search(msg):
+        return "permanent"
+    if _NETWORK.search(msg):
+        return "network"
+    return "transient"
 
 # How each download method behaves when paused / interrupted and started again.
 # True only where a test interrupts a real download and checks that it
@@ -296,6 +343,13 @@ class Job:
         self.pause_requested = False  # set by DownloadManager.pause_job()
         self.quality = None      # None = the manager's quality
         self.method = None       # see METHOD_RESUMES
+        self.stop_as = None      # status to take when stopped on purpose (PAUSED / WAITING_NETWORK)
+        self.attempts = 0        # automatic attempts used (retries and restarts)
+        self.next_attempt_at = None
+        self.wait_reason = None  # WAITING_NETWORK: WAIT_NETWORK_TEXT / WAIT_WIFI_TEXT
+        self.pause_reason = None # PAUSED by VDL itself (e.g. storage full)
+        self.error_kind = None
+        self._net_checked = 0.0
 
     @classmethod
     def from_item(cls, item, idx=0):
@@ -321,6 +375,13 @@ class Job:
         job.uploader = item.get("uploader")
         job.quality = item.get("quality")
         job.method = item.get("method")
+        job.attempts = item.get("attempts") or 0
+        job.next_attempt_at = item.get("next_attempt_at")
+        job.error_kind = item.get("error_kind")
+        if job.status == WAITING_NETWORK:
+            job.wait_reason, job.error = item.get("error") or WAIT_NETWORK_TEXT, None
+        elif job.status == PAUSED and item.get("error"):
+            job.pause_reason, job.error = item["error"], None
         job.note = ""
         return job
 
@@ -363,6 +424,14 @@ class Job:
             return "Cancelled"
         if self.status == MISSING:
             return "File was deleted or moved"
+        if self.status == RETRY_WAIT:
+            wait = max(0, (self.next_attempt_at or 0) - time.time())
+            when = f"in {human_time(wait)}" if wait >= 1 else "now"
+            return f"Trying again {when} (attempt {self.attempts + 1} of {MAX_AUTO_RETRIES + 1}): {self.error}"
+        if self.status == WAITING_NETWORK:
+            return (self.wait_reason or WAIT_NETWORK_TEXT) + " - continues by itself"
+        if self.status == PAUSED and self.pause_reason:
+            return f"Paused: {self.pause_reason}"
         if self.status == PAUSED:
             if self.resumable is False:
                 return "Paused - will start again from the beginning"
@@ -394,6 +463,81 @@ class _Logger:
         self.job.error = msg.replace("ERROR: ", "").strip()
 
 
+# --------------------------------------------------------------------------- scheduler
+class Scheduler:
+    """
+    Starts waiting downloads again (Adaptive + Continuity):
+      * retry_wait items once their next_attempt_at has passed,
+      * waiting_network items as soon as the connection (or Wi-Fi) is back.
+    submit(items) receives history items (dicts) to resume; it is called from
+    the scheduler's own thread, which keeps running while VDL is in the background.
+    """
+
+    def __init__(self, store, submit, network=None, wifi_only=lambda: False, interval=5.0):
+        self.store, self.submit = store, submit
+        self.network = network or vdl_net.network_state
+        self.wifi_only = wifi_only
+        self.interval = interval
+        self.waiting = 0            # items still waiting after the last check
+        self._stop = threading.Event()
+        self._thread = None
+
+    def due(self, now=None):
+        now = time.time() if now is None else now
+        items = self.store.waiting()
+        self.waiting = len(items)
+        ready, net = [], None
+        for item in items:
+            if is_downloading(item["url"]):
+                continue
+            if item["state"] == vdl_store.RETRY_WAIT:
+                if (item.get("next_attempt_at") or 0) <= now:
+                    ready.append(item)
+            else:
+                net = net or self.network()
+                if net.allows(self.wifi_only()):
+                    ready.append(item)
+        return ready
+
+    def count_waiting(self):
+        try:
+            self.waiting = len(self.store.waiting())
+        except Exception:
+            pass
+        return self.waiting
+
+    def run_once(self, now=None):
+        try:
+            ready = self.due(now)
+            if ready:
+                self.submit(ready)
+            return ready
+        except Exception as e:                 # keep the scheduler alive
+            print("VDL: scheduler:", e)
+            return []
+
+    def start(self):
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+        return self
+
+    def stop(self):
+        self._stop.set()
+
+    def _loop(self):
+        try:
+            while not self._stop.wait(self.interval):
+                self.run_once()
+        finally:
+            if IS_ANDROID:                      # the network check used pyjnius
+                try:
+                    from jnius import detach
+                    detach()
+                except Exception:
+                    pass
+
+
 # --------------------------------------------------------------------------- manager
 class DownloadManager:
     """
@@ -406,7 +550,8 @@ class DownloadManager:
 
     def __init__(self, output_dir, quality="best", jobs=3, fragments=8, playlist=False,
                  use_aria2=True, on_update=None, on_log=None, on_finish=None, archive=True,
-                 turbo=False, state_dir=None, store=None):
+                 turbo=False, state_dir=None, store=None, auto_retry=False, network=None,
+                 wifi_only=False):
         if quality not in QUALITIES:
             raise ValueError(f"unknown quality {quality!r}")
         self.output_dir = os.path.abspath(os.path.expanduser(output_dir))
@@ -427,6 +572,12 @@ class DownloadManager:
         self._aria2 = None
         self._aria2_lock = threading.Lock()
         self.store = store            # vdl_store.Store for history (None = keep nothing)
+        # Adaptive: with auto_retry, temporary errors become "retry_wait" and a lost
+        # connection "waiting_network" (a Scheduler starts them again); without it
+        # (command line) they fail as before.
+        self.auto_retry = auto_retry
+        self.network = network or vdl_net.network_state
+        self.wifi_only = wifi_only
         user_update = on_update or (lambda job: None)
 
         def on_update_and_save(job):
@@ -549,12 +700,15 @@ class DownloadManager:
     def pause_job(self, job):
         """Pause one download: it stops, keeps its partial files and can be resumed later."""
         job.pause_requested = True
+        job.stop_as = PAUSED
         job.stop_requested = True
         self.on_update(job)
 
     def _stop_status(self, job):
         """Status for a job that was stopped: paused (by the user) or cancelled."""
-        return PAUSED if job.pause_requested and not self._cancel.is_set() else CANCELLED
+        if self._cancel.is_set():
+            return CANCELLED
+        return job.stop_as or (PAUSED if job.pause_requested else CANCELLED)
 
     def _stopped(self, job):
         return self._cancel.is_set() or job.stop_requested
@@ -635,10 +789,19 @@ class DownloadManager:
             if current is None:                  # removed from history meanwhile: start fresh
                 job.item_id = None
                 return self._record(job)
+            job.attempts = current.get("attempts") or 0
             if current["state"] != vdl_store.QUEUED:
                 manual = current["state"] in (vdl_store.FAILED, vdl_store.CANCELLED, vdl_store.PAUSED)
-                self.store.transition(job.item_id, vdl_store.QUEUED, detail="resumed by user",
+                detail = {vdl_store.RETRY_WAIT: "automatic retry",
+                          vdl_store.WAITING_NETWORK: "connection is back"}.get(current["state"], "resumed by user")
+                if manual:
+                    job.attempts = 0
+                self.store.transition(job.item_id, vdl_store.QUEUED, detail=detail,
                                       **({"attempts": 0} if manual else {}))
+                if current["state"] == vdl_store.RETRY_WAIT:
+                    job.note = "Trying again..."
+                elif current["state"] == vdl_store.WAITING_NETWORK:
+                    job.note = "Connection is back - continuing..."
             else:
                 job.note = "Continuing after restart..."
             job.downloaded = current.get("bytes_done") or 0
@@ -670,6 +833,10 @@ class DownloadManager:
             return vdl_store.SKIPPED
         if job.status == PAUSED:
             return vdl_store.PAUSED
+        if job.status == RETRY_WAIT:
+            return vdl_store.RETRY_WAIT
+        if job.status == WAITING_NETWORK:
+            return vdl_store.WAITING_NETWORK
         return {DONE: vdl_store.DONE, FAILED: vdl_store.FAILED,
                 CANCELLED: vdl_store.CANCELLED}.get(job.status, vdl_store.FAILED)
 
@@ -734,10 +901,18 @@ class DownloadManager:
             fields["method"] = job.method
             resumes = METHOD_RESUMES.get(job.method)
             fields["resumable"] = None if resumes is None else int(resumes)
+        fields["attempts"] = job.attempts
         if state == vdl_store.FAILED:
             fields["error"] = job.error or "unknown error"
+            fields["error_kind"] = job.error_kind or classify_error(job.error)
+        elif state == vdl_store.RETRY_WAIT:
+            fields.update(error=job.error, error_kind="transient", next_attempt_at=job.next_attempt_at)
+        elif state == vdl_store.WAITING_NETWORK:
+            fields.update(error=job.wait_reason or WAIT_NETWORK_TEXT, error_kind="network")
+        elif state == vdl_store.PAUSED and job.pause_reason:
+            fields.update(error=job.pause_reason, error_kind="user")
         elif state in vdl_store.ACTIVE_STATES or state == vdl_store.DONE:
-            fields["error"] = None
+            fields.update(error=None, error_kind=None, next_attempt_at=None)
         if job.filepath:
             fields["file_path"] = job.filepath
             if state == vdl_store.DONE:
@@ -811,6 +986,69 @@ class DownloadManager:
                 except Exception:
                     pass
 
+    # ----- Adaptive: what to do before starting and after an error
+    def _ready_to_start(self, job):
+        """Check connection, Wi-Fi-only and storage before starting. False = job was parked."""
+        net = self.network()
+        if not net.allows(self.wifi_only):
+            job.status = WAITING_NETWORK
+            job.wait_reason = WAIT_WIFI_TEXT if net.online else WAIT_NETWORK_TEXT
+            return False
+        try:
+            free = shutil.disk_usage(self.work_dir if os.path.isdir(self.work_dir) else self.output_dir).free
+        except OSError:
+            free = None
+        if free is not None and free < LOW_STORAGE:
+            job.status = PAUSED
+            job.pause_reason = (f"storage is almost full ({human_size(free)} free) - "
+                                "free up space and tap Resume")
+            return False
+        return True
+
+    def _failed(self, job, exc=None):
+        """Decide between failed, retry later, wait for the connection, or pause (storage)."""
+        kind = classify_error(job.error)
+        if isinstance(exc, OSError) and getattr(exc, "errno", None) == errno.ENOSPC:
+            kind = "storage"
+        job.error_kind = kind
+        if not self.auto_retry or kind in ("permanent", "user"):
+            job.status = FAILED
+            return
+        if kind == "storage":
+            job.status = PAUSED
+            job.pause_reason = f"{job.error} - free up space and tap Resume"
+            job.error = None
+            return
+        net = self.network(max_age=0) if kind == "network" else self.network()
+        if kind == "network" or not net.online:
+            job.status, job.error = WAITING_NETWORK, None
+            job.wait_reason = WAIT_NETWORK_TEXT
+            return
+        if not net.allows(self.wifi_only):
+            job.status, job.error, job.wait_reason = WAITING_NETWORK, None, WAIT_WIFI_TEXT
+            return
+        if job.attempts < MAX_AUTO_RETRIES:
+            job.next_attempt_at = time.time() + RETRY_DELAYS[job.attempts]
+            job.attempts += 1
+            job.status = RETRY_WAIT
+            return
+        job.status = FAILED
+        job.error = f"{job.error} (tried {job.attempts + 1} times)"
+
+    def _check_network_while_downloading(self, job):
+        """Wi-Fi only: stop (and wait) when the phone switches to mobile data."""
+        if not (self.auto_retry and self.wifi_only):
+            return
+        now = time.time()
+        if now - job._net_checked < NETWORK_CHECK_INTERVAL:
+            return
+        job._net_checked = now
+        net = self.network()
+        if not net.allows(True):
+            job.stop_as = WAITING_NETWORK
+            job.wait_reason = WAIT_WIFI_TEXT if net.online else WAIT_NETWORK_TEXT
+            job.stop_requested = True
+
     def _base_opts(self, job):
         opts = {
             "outtmpl": os.path.join(self.work_dir, "%(title).120B [%(id)s].%(ext)s"),
@@ -819,6 +1057,10 @@ class DownloadManager:
             "http_chunk_size": 10 * 1024 * 1024,   # 10 MB ranges avoid YouTube throttling
             "retries": 10,
             "fragment_retries": 10,
+            # A piece that can't be fetched (e.g. the connection dropped) must stop the
+            # download - keeping the partial file to resume - instead of being skipped,
+            # which would "finish" a video with holes in it.
+            "skip_unavailable_fragments": False,
             "socket_timeout": 20,       # a stuck connection gives up instead of hanging
             "extractor_retries": 3,
             "continuedl": True,
@@ -837,6 +1079,7 @@ class DownloadManager:
         return opts
 
     def _hook(self, job, d):
+        self._check_network_while_downloading(job)
         if self._stopped(job):
             raise DownloadCancelled("cancelled by user")
         if d.get("status") != "downloading":
@@ -854,7 +1097,12 @@ class DownloadManager:
 
     def _process(self, job):
         job.status, job.started, job.error = WORKING, time.time(), None
+        job.pause_reason = job.wait_reason = job.error_kind = None
         self.on_update(job)
+        if self.auto_retry and not self._ready_to_start(job):
+            job.finished = time.time()
+            self.on_update(job)
+            return
         try:
             if job.torrent:
                 job.method = "torrent"
@@ -931,9 +1179,9 @@ class DownloadManager:
                 job.status = self._stop_status(job)
                 job.error = None
             else:
-                job.status = FAILED
                 job.error = job.error or str(e).replace("ERROR: ", "").strip() or type(e).__name__
                 job.error = job.error.split("\n")[0][:800]
+                self._failed(job, e)
         finally:
             job.finished = time.time()
             job.phase = ""
@@ -973,8 +1221,7 @@ class DownloadManager:
             if job is not None:
                 job.error = None
             return self._run_format_plain(base, original_info, fmt, outtmpl, extra)
-        downloads = result.get("requested_downloads") or [{}]
-        return downloads[-1].get("filepath") or result.get("filepath")
+        return _checked_result(result, verify=not FFMPEG and not opts.get("postprocessors"))
 
     def _run_format_plain(self, base, info, fmt, outtmpl=None, extra=None):
         """Same as _run_format, without Turbo or aria2 (used as a fallback)."""
@@ -984,8 +1231,7 @@ class DownloadManager:
         opts.update(extra or {})
         with yt_dlp.YoutubeDL(opts) as ydl:
             result = ydl.process_ie_result(copy.deepcopy(info), download=True)
-        downloads = result.get("requested_downloads") or [{}]
-        return downloads[-1].get("filepath") or result.get("filepath")
+        return _checked_result(result, verify=not FFMPEG and not opts.get("postprocessors"))
 
     # ----- "already downloaded" list
     @property
@@ -1102,6 +1348,7 @@ class DownloadManager:
         """Follow an aria2 download until it finishes, updating the job's progress."""
         status = {}
         while True:
+            self._check_network_while_downloading(job)
             if self._stopped(job):
                 aria2.remove(gid)
                 raise DownloadCancelled("cancelled by user")
@@ -1204,6 +1451,26 @@ class DownloadManager:
                          + ("no H.264 + AAC pair was found to merge on Android"
                             if IS_ANDROID else "install ffmpeg to download it"))
             raise
+
+
+def _checked_result(result, verify=True):
+    """
+    Path of the file yt-dlp produced, after checking it is complete: when the
+    exact size is known, a shorter file is deleted and reported as a temporary
+    error (so it is downloaded again) - never saved as finished.
+    """
+    downloads = result.get("requested_downloads") or [result]
+    # (only files saved exactly as downloaded: ffmpeg conversions change the size)
+    for d in downloads if verify else ():
+        expected = d.get("filesize")
+        path = d.get("filepath")
+        if expected and path and os.path.exists(path) and not d.get("requested_formats"):
+            actual = os.path.getsize(path)
+            if actual < expected * 0.99:
+                _remove_quietly(path)
+                raise RuntimeError(f"incomplete download ({human_size(actual)} of "
+                                   f"{human_size(expected)}) - downloading it again")
+    return downloads[-1].get("filepath") or result.get("filepath")
 
 
 def _first_thumbnail(info):

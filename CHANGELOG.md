@@ -38,6 +38,33 @@ Step 2 of 7 - continuity:
 - The details popup tells whether a download continues or restarts
 - Android: partial files of paused downloads are kept 7 days (was 3)
 
+Step 3 of 7 - adaptive downloads:
+- **Errors are sorted** (`classify_error`): temporary problems (timeouts,
+  server errors 5xx/429, expired links) are **tried again automatically**
+  after 30 s, 2 min and 10 min; permanent ones (removed, private, unsupported,
+  404) fail at once with the reason; a full storage pauses the download with
+  "free up space and tap Resume"
+- **Waiting for the connection**: when the connection drops, the download
+  shows "Waiting for connection - continues by itself" and carries on from
+  its partial data as soon as the connection is back - also with VDL in the
+  background (no retry attempts are used up while offline)
+- A scheduler restarts waiting downloads; on Android the background service
+  stays on up to 30 min for them ("1 waiting - VDL continues them automatically")
+- **"Ready: <title>" notification** when a download finishes (and "Download
+  failed" with the reason), separate notification channel; desktop uses
+  notify-send when available
+- Storage check before starting (pauses under 100 MB free)
+- Wi-Fi-only support in the engine (waits on mobile data, stops when the
+  phone switches to mobile data); the switch itself arrives with the
+  settings screen in step 4
+- **Fix (found while testing): a dropped connection could finish a video with
+  missing pieces** - yt-dlp skipped pieces it could not fetch. Now a missing
+  piece stops the download (partial file kept and resumed), and every part is
+  checked against its expected size before it is merged or saved
+- Cards: "Try now" + "Cancel" for waiting downloads
+- Tests: 27 new (error table, every decision, scheduler, network check,
+  complete-file check)
+
 ## 2.5.0 - Reliability release
 Fixes from the engineering audit (docs/AUDIT.md):
 - **No duplicate downloads**: the same link or video added twice (double tap,

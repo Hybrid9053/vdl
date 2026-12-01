@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
@@ -37,6 +38,44 @@ public class VdlDownloadService extends Service {
 
     public static void stop(Context context) {
         context.stopService(new Intent(context, VdlDownloadService.class));
+    }
+
+    private static final String DONE_CHANNEL_ID = "vdl_finished";
+
+    /**
+     * "Ready: <title>" / "Failed: <title>" notification for one finished
+     * download (separate channel, so users can turn these off on their own).
+     * Tapping it opens VDL. Does nothing without the notification permission.
+     */
+    public static void notifyFinished(Context context, int id, String title, String text) {
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(
+                "android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        Notification.Builder builder;
+        if (Build.VERSION.SDK_INT >= 26) {
+            if (nm.getNotificationChannel(DONE_CHANNEL_ID) == null) {
+                NotificationChannel channel = new NotificationChannel(
+                        DONE_CHANNEL_ID, "Finished downloads", NotificationManager.IMPORTANCE_DEFAULT);
+                channel.setDescription("Tells you when a download is ready or has failed");
+                nm.createNotificationChannel(channel);
+            }
+            builder = new Notification.Builder(context, DONE_CHANNEL_ID);
+        } else {
+            builder = new Notification.Builder(context);
+        }
+        Intent open = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+        int piFlags = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
+        PendingIntent contentIntent = PendingIntent.getActivity(context, 1000 + id, open, piFlags);
+        nm.notify(10000 + id, builder
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setSmallIcon(context.getApplicationInfo().icon)
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true)
+                .build());
     }
 
     @Override

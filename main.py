@@ -4,6 +4,7 @@ and on desktop (Linux / Windows / macOS):  python3 main.py
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -32,13 +33,17 @@ if (hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ) and 
     sys.path.insert(0, _YTDLP_ZIP)
 
 import vdl_core as core  # noqa: E402
+import vdl_net  # noqa: E402
 import vdl_store  # noqa: E402
 
 COLORS = {
     core.QUEUED: "#6B7280", core.WORKING: "#7C5CFF", core.MERGING: "#F59E0B",
     core.DONE: "#22C55E", core.FAILED: "#EF4444", core.SKIPPED: "#9CA3AF",
     core.CANCELLED: "#9CA3AF", core.MISSING: "#9CA3AF", core.PAUSED: "#C0C4CC",
+    core.RETRY_WAIT: "#F59E0B", core.WAITING_NETWORK: "#F59E0B",
 }
+WAITING = (core.RETRY_WAIT, core.WAITING_NETWORK)
+SERVICE_WAIT_LIMIT = 30 * 60   # keep the background service this long for waiting downloads
 HISTORY_ON_SCREEN = 100      # most recent downloads shown again when VDL opens
 QUALITY_LABELS = {v[0]: k for k, v in core.QUALITIES.items()}
 PARALLEL_LABELS = {f"{n} at a time": n for n in (1, 2, 3, 4, 5)}
@@ -498,6 +503,24 @@ def android_preload_classes():
     from jnius import autoclass
     _JAVA["activity"] = autoclass("org.kivy.android.PythonActivity").mActivity
     _JAVA["service"] = autoclass("org.vdlapp.vdl.VdlDownloadService")
+    vdl_net.set_android_context(_JAVA["activity"])
+
+
+def notify_finished(job):
+    """'Ready: <title>' / 'Failed: <title>' notification (Android; desktop: notify-send if present)."""
+    done = job.status == core.DONE
+    title = ("Ready: " if done else "Download failed: ") + (job.title or job.url)[:120]
+    text = ("Saved to " + os.path.basename(job.filepath or "") if done and job.filepath
+            else (job.error or "Tap to see the details in VDL"))
+    try:
+        if core.IS_ANDROID:
+            nid = (job.item_id or abs(hash(job.url))) % 100000
+            _JAVA["service"].notifyFinished(_JAVA["activity"], nid, title, text)
+        elif shutil.which("notify-send"):
+            subprocess.Popen(["notify-send", "-a", "VDL", title, text],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as e:
+        print("VDL: notification failed:", e)
 
 
 def android_background_service(text=None):
@@ -541,18 +564,36 @@ class ServiceKeeper:
     def _active(self):
         return [m for m in list(self.root.managers) if not m._finished]
 
+    def _waiting(self):
+        scheduler = getattr(self.root, "scheduler", None)
+        return scheduler.count_waiting() if scheduler else 0
+
     def _loop(self):
         last = None
+        busy_at = time.time()
         try:
             android_keep_screen_on(True)
             while True:
                 with self.lock:
                     managers = self._active()
-                    if not managers:                   # everything finished: stop now
+                    waiting = self._waiting()
+                    if managers:
+                        busy_at = time.time()
+                    elif waiting and time.time() - busy_at < SERVICE_WAIT_LIMIT:
+                        # downloads waiting to retry / for the connection: stay a while
+                        text = f"{waiting} waiting - VDL continues them automatically"
+                        if text != last:
+                            android_background_service(text)
+                            last = text
+                        managers = None
+                    else:                              # everything finished: stop now
                         self.thread = None
                         android_background_service(None)
                         android_keep_screen_on(False)
                         return
+                if managers is None:
+                    time.sleep(2)
+                    continue
                 jobs = [j for m in managers for j in list(m.all_jobs)]
                 active = sum(j.status in (core.WORKING, core.MERGING) for j in jobs)
                 done = sum(j.status == core.DONE for j in jobs)
@@ -751,6 +792,7 @@ class Root(BoxLayout):
     running = BooleanProperty(False)
     playlist = BooleanProperty(False)
     turbo = BooleanProperty(True)
+    wifi_only = BooleanProperty(False)
     can_open_folder = BooleanProperty(not core.IS_ANDROID)
     quality_values = ListProperty(list(QUALITY_LABELS))
     parallel_values = ListProperty(list(PARALLEL_LABELS))
@@ -770,6 +812,7 @@ class Root(BoxLayout):
             self.playlist = s.get("playlist", False)
             # v2.2.0 turns Turbo on by default (stored under a new key)
             self.turbo = s.get("turbo_v2", True)
+            self.wifi_only = s.get("wifi_only", False)
         super().__init__(**kw)
         self.manager = None            # the batch new links are added to
         self.managers = []             # every batch that still has cards on screen
@@ -779,7 +822,14 @@ class Root(BoxLayout):
         self.service = ServiceKeeper(self)
         self.folder = self.default_folder()
         self.summary = self.IDLE_TEXT
+        self._submit_lock = threading.RLock()
+        self.scheduler = None
         self._restore_history()
+        if self.history is not None:
+            # starts downloads again after a temporary error / when the connection is back
+            self.scheduler = core.Scheduler(self.history, self._submit,
+                                            wifi_only=lambda: self.wifi_only).start()
+            self.service.ensure_running()
         self._loading = False
         self._update = None
         Clock.schedule_interval(self._refresh, 0.4)
@@ -791,7 +841,8 @@ class Root(BoxLayout):
         if self.history is None:
             return
         try:
-            shown = [s for s in vdl_store.STATES if s not in vdl_store.ACTIVE_STATES] + [vdl_store.PAUSED]
+            shown = [s for s in vdl_store.STATES if s not in vdl_store.ACTIVE_STATES] + [
+                vdl_store.PAUSED, vdl_store.RETRY_WAIT, vdl_store.WAITING_NETWORK]
             items = self.history.list_items(states=shown, limit=HISTORY_ON_SCREEN)
             resume = [self.history.get(i) for i in getattr(self.history, "recovered", ())]
         except Exception as e:
@@ -832,8 +883,8 @@ class Root(BoxLayout):
     def save_settings(self):
         if self._loading or not hasattr(self, "ids") or "quality" not in self.ids:
             return
-        self.store.put("settings", quality=self.ids.quality.text,
-                       parallel=self.ids.parallel.text, playlist=self.playlist, turbo_v2=self.turbo)
+        self.store.put("settings", quality=self.ids.quality.text, parallel=self.ids.parallel.text,
+                       playlist=self.playlist, turbo_v2=self.turbo, wifi_only=self.wifi_only)
 
     def open_folder(self):
         os.makedirs(self.folder, exist_ok=True)
@@ -898,9 +949,13 @@ class Root(BoxLayout):
         return True
 
     def _submit(self, entries):
-        """Start links or history items (Resume / Retry), joining running downloads."""
-        if not (self.manager and self.manager.add(entries)):
-            self._start_batch(entries)
+        """
+        Start links or history items (Resume / Retry), joining running downloads.
+        Also called from the Scheduler's thread (automatic retries).
+        """
+        with self._submit_lock:
+            if not (self.manager and self.manager.add(entries)):
+                self._start_batch(entries)
         self.service.ensure_running()          # keep downloading when VDL is in the background
 
     def _start_batch(self, urls):
@@ -911,11 +966,18 @@ class Root(BoxLayout):
         manager = core.DownloadManager(
             self.folder, quality=quality, jobs=jobs, playlist=self.playlist, turbo=self.turbo,
             state_dir=os.path.join(App.get_running_app().user_data_dir, "aria2"),
-            on_log=lambda m: None, store=self.history)
+            on_log=lambda m: None, store=self.history, on_update=self._job_changed,
+            auto_retry=self.history is not None, wifi_only=self.wifi_only)
         self.manager = manager
         self.managers.append(manager)
         self._cancel_time = None
         manager.start(urls)
+
+    def _job_changed(self, job):
+        """Called from download threads on every change: notify when one is finished."""
+        if job.status in (core.DONE, core.FAILED) and not getattr(job, "_notified", False):
+            job._notified = True
+            notify_finished(job)
 
     # ----- per-download buttons
     def card_action(self, card, action):
@@ -926,10 +988,11 @@ class Root(BoxLayout):
         elif action == "Cancel" and job.status in ACTIVE:
             card.manager.cancel_job(job)
             card.status, card.action, card.action2 = "Cancelling...", "", ""
-        elif action == "Cancel" and job.status == core.PAUSED:
+        elif action == "Cancel" and job.status in (core.PAUSED,) + WAITING:
             self._set_history_state(job, vdl_store.CANCELLED)
             job.status = core.CANCELLED
-        elif action in ("Resume", "Retry") and job.status in (core.PAUSED, core.FAILED, core.CANCELLED):
+        elif action in ("Resume", "Retry", "Try now") and job.status in (
+                core.PAUSED, core.FAILED, core.CANCELLED) + WAITING:
             self.resume(job)
         elif action == "Remove":
             self._remove_card(card)
@@ -1051,6 +1114,7 @@ class Root(BoxLayout):
         active = sum(j.status in (core.WORKING, core.MERGING) for j in jobs)
         waiting = sum(j.status == core.QUEUED for j in jobs)
         paused = sum(j.status == core.PAUSED for j in jobs)
+        waiting_n = sum(j.status in WAITING for j in jobs)
         speed = sum((j.speed or 0) for j in jobs if j.status == core.WORKING)
 
         if running != self.running:
@@ -1062,12 +1126,18 @@ class Root(BoxLayout):
             parts.append(f"[b]{core.human_size(speed)}/s[/b]")
             if paused:
                 parts.append(f"{paused} paused")
+            if waiting_n:
+                parts.append(f"{waiting_n} will retry")
             parts.append(f"{done}/{len(jobs)} done")
             self.summary = "  -  ".join(parts)
+        elif waiting_n and not self.summary.startswith("[color=#F59E0B]"):
+            self.summary = (f"[color=#F59E0B]{waiting_n} waiting[/color] - VDL continues "
+                            f"{'them' if waiting_n != 1 else 'it'} automatically  -  {done}/{len(jobs)} done")
         elif jobs and not self.summary.startswith(("Added", "[color=#F59E0B]")):
             self.summary = (f"[b]Finished:[/b] [color=#22C55E]{done} downloaded[/color]"
                             + (f"  [color=#EF4444]{failed} failed[/color]" if failed else "")
-                            + (f"  [color=#C0C4CC]{paused} paused[/color]" if paused else ""))
+                            + (f"  [color=#C0C4CC]{paused} paused[/color]" if paused else "")
+                            + (f"  [color=#F59E0B]{waiting_n} will retry[/color]" if waiting_n else ""))
         elif not jobs and not self.summary.startswith("[color=#F59E0B]"):
             self.summary = self.IDLE_TEXT
 
@@ -1090,6 +1160,9 @@ class Root(BoxLayout):
             card.action2, card.action2_bg = "Cancel", red
         elif job.status == core.PAUSED:
             card.action, card.action_bg = "Resume", purple
+            card.action2, card.action2_bg = "Cancel", grey
+        elif job.status in WAITING:
+            card.action, card.action_bg = "Try now", purple
             card.action2, card.action2_bg = "Cancel", grey
         elif job.status in (core.FAILED, core.CANCELLED):
             card.action, card.action_bg = "Retry", purple
@@ -1160,6 +1233,9 @@ class VDLApp(App):
             Clock.schedule_once(lambda dt: self._on_new_intent(start_intent), 0.5)
 
     def on_stop(self):
+        scheduler = getattr(getattr(self, "root_widget", None), "scheduler", None)
+        if scheduler:
+            scheduler.stop()
         if getattr(self, "history", None) is not None:
             self.history.close()        # unfinished items are recovered on the next start
 

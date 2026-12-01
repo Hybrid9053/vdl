@@ -59,7 +59,7 @@ ALLOWED = {
     STARTING: {DOWNLOADING, FINALIZING, DONE, FAILED, CANCELLED, SKIPPED,
                PAUSED, RETRY_WAIT, WAITING_NETWORK},
     DOWNLOADING: {FINALIZING, DONE, FAILED, CANCELLED, PAUSED, RETRY_WAIT, WAITING_NETWORK},
-    FINALIZING: {DONE, FAILED, CANCELLED},
+    FINALIZING: {DONE, FAILED, CANCELLED, PAUSED, RETRY_WAIT, WAITING_NETWORK},
     PAUSED: {QUEUED, CANCELLED, FAILED},
     RETRY_WAIT: {QUEUED, CANCELLED, FAILED},
     WAITING_NETWORK: {QUEUED, CANCELLED, FAILED},
@@ -371,6 +371,10 @@ class Store:
         with self._lock:
             rows = self._conn.execute(sql, args).fetchall()
         return [self._row(r) for r in rows]
+
+    def waiting(self):
+        """Items waiting to be started again automatically (retry_wait / waiting_network)."""
+        return self.list_items(states=(RETRY_WAIT, WAITING_NETWORK), newest_first=False)
 
     def find_active(self, url):
         """The item currently queued/downloading this link, or None."""
