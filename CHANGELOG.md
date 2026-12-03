@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.8.0 - Updates inside VDL, and a real desktop layout
+
+**Highlights**
+- **Updates inside VDL** (Android): when a new version is out, VDL shows
+  "Update available - tap to update". VDL downloads the right APK for your
+  phone, checks it (size and the SHA-256 checksum GitHub publishes, the same
+  package and signing key as your VDL, a newer version), and hands it to
+  Android, which updates VDL in place - your Library, history and settings
+  stay. Then just open VDL again.
+  - The first time, Android asks you to allow VDL to install apps ("Allow
+    from this source"); VDL explains it and opens the switch for you.
+  - Depending on your Android version, Android may also show its own
+    "Update" confirmation.
+  - Updating FROM 2.7.0 still uses 2.7.0's way (the APK opens in your
+    browser, tap it to install) - from 2.8.0 on, updates happen inside VDL.
+- **Desktop layout**: on a computer (or any window at least 900 dp wide)
+  VDL has a side navigation, a two-pane Library (list + details of the
+  selected download with its picture, information and all actions), and
+  Settings / Collect in a readable centred column. The window opens large
+  and fits your screen. Phones keep their layout.
+
+**Tested**
+- Update chain on Android 14: v2.7.0 with a download -> 2.8.0 -> an in-app
+  update to a newer test build: download, checks, install, data kept, the
+  new version found nothing newer after restarting
+- Downloads continue while a video plays in VDL (file byte-identical)
+
 ## 2.7.0 - Media Experience & Personal Organization
 Watch, understand and organise what you downloaded - inside VDL
 (design: docs/V2.7-DESIGN.md).

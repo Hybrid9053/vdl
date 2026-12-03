@@ -50,7 +50,8 @@ Made by **[Ibrahim Abdalla Sharif](https://www.linkedin.com/in/ibrahimabdallasha
 - **1000+ sites**: YouTube, TikTok, Instagram, Facebook, X/Twitter, Vimeo, Dailymotion, SoundCloud... (everything [yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md))
 - **Android**: up to 1080p without ffmpeg (Android's own video merger); files are saved to `Download/VDL` and appear in your Gallery
 - **Verified downloads**: every part is checked against its expected size before it is saved, and resuming is only offered where it was tested to give an identical file
-- Update notifications for new releases (only `api.github.com` is contacted)
+- **Updates inside VDL** (Android, from 2.8): tap "Update" - VDL downloads, checks (checksum, signing key) and installs the new version; your Library stays. Only GitHub is contacted
+- **Desktop layout**: side navigation and a two-pane Library on wide windows
 
 ## Download the Android app
 
@@ -214,6 +215,7 @@ vdl/
 ├── vdl_subtitles.py     # Subtitles: source / automatic captions / files, labels, choice
 ├── vdl_thumbs.py        # Library pictures (made once, in the background)
 ├── vdl_legacy.py        # Finds downloads from before the history (one-time import)
+├── vdl_update.py        # In-app updates: pick, download and check the release APK
 ├── vdl_ui.py            # Look: colours, icons, screens (Kivy)
 ├── android_muxer.py     # Merges video+audio on Android with MediaMuxer (no ffmpeg)
 ├── buildozer.spec       # Android build configuration
