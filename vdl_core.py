@@ -321,9 +321,11 @@ def check_for_update(timeout=6, current=None, abi=None):
     if version_tuple(tag) <= version_tuple(current):
         return None
     apk = pick_apk(data.get("assets"), abi)
+    import vdl_update
     return {"version": tag.lstrip("vV"),
             "page_url": data.get("html_url") or f"{REPO_URL}/releases/latest",
-            "apk_url": apk}
+            "apk_url": apk,
+            "asset": vdl_update.release_asset(data.get("assets"), abi)}   # v2.8: in-app update
 
 
 # --------------------------------------------------------------------------- job

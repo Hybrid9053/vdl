@@ -19,7 +19,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Check syntax
-        run: python -m py_compile vdl.py vdl_core.py vdl_store.py vdl_net.py vdl_ui.py vdl_files.py vdl_sense.py vdl_collect.py vdl_player.py vdl_subtitles.py vdl_thumbs.py vdl_legacy.py vdl_text.py vdl_notices.py main.py tools/release_notes.py android_muxer.py vdl_torrent.py tools/split_apk.py tools/make_ytdlp_zip.py
+        run: python -m py_compile vdl.py vdl_core.py vdl_store.py vdl_net.py vdl_ui.py vdl_files.py vdl_sense.py vdl_collect.py vdl_player.py vdl_subtitles.py vdl_thumbs.py vdl_legacy.py vdl_text.py vdl_notices.py vdl_update.py main.py tools/release_notes.py android_muxer.py vdl_torrent.py tools/split_apk.py tools/make_ytdlp_zip.py
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
       - name: CLI smoke test
