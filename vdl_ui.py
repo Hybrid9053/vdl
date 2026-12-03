@@ -16,7 +16,7 @@ from kivy.app import App
 from kivy.clock import Clock
 from kivy.graphics import Color, Ellipse, Line
 from kivy.metrics import dp
-from kivy.properties import (BooleanProperty, ListProperty, NumericProperty, OptionProperty,
+from kivy.properties import (ObjectProperty, BooleanProperty, ListProperty, NumericProperty, OptionProperty,
                              StringProperty)
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
@@ -145,6 +145,31 @@ class IconButton(ButtonBehavior, LineIcon):
     pass
 
 
+class SideNav(BoxLayout):
+    """Side navigation of wide windows; `owner` is the Root it controls."""
+    owner = ObjectProperty(None, allownone=True)
+    tab = StringProperty("")
+    badge = StringProperty("")
+    version = StringProperty("")
+
+
+class DetailPane(BoxLayout):
+    """Details of the selected download (wide windows); `owner` is the Root."""
+    owner = ObjectProperty(None, allownone=True)
+    key = StringProperty("")
+    title = StringProperty("")
+    thumb = StringProperty("")
+    info = StringProperty("")
+
+
+class NavItem(ButtonBehavior, BoxLayout):
+    """One entry of the side navigation (wide windows)."""
+    text = StringProperty("")
+    kind = StringProperty("collect")
+    active = BooleanProperty(False)
+    badge = StringProperty("")
+
+
 class TabButton(ButtonBehavior, BoxLayout):
     text = StringProperty("")
     kind = StringProperty("collect")
@@ -221,6 +246,7 @@ class LibraryRow(_Row):
     thumb = StringProperty("")
     icon = StringProperty("library")
     progress = NumericProperty(0)
+    selected = BooleanProperty(False)        # shown in the details pane (wide windows)
 
 
 class ContinueCard(ButtonBehavior, BoxLayout):
@@ -651,7 +677,7 @@ KV = """
     spacing: dp(10)
     canvas.before:
         Color:
-            rgba: hexc(ui.SURFACE)
+            rgba: hexc(ui.SURFACE2) if root.selected else hexc(ui.SURFACE)
         RoundedRectangle:
             pos: self.x, self.y + dp(4)
             size: self.width, self.height - dp(8)
@@ -852,8 +878,185 @@ KV = """
             height: dp(46)
             on_release: root.dismiss()
 
-<Root>:
+<DetailPane>:
     orientation: 'vertical'
+    padding: dp(16), dp(4), dp(16), dp(12)
+    spacing: dp(10)
+    canvas.before:
+        Color:
+            rgba: hexc(ui.SURFACE)
+        RoundedRectangle:
+            pos: self.x + dp(4), self.y + dp(6)
+            size: self.width - dp(12), self.height - dp(10)
+            radius: [dp(16)]
+    FloatLayout:
+        size_hint_y: None
+        height: self.width * 9 / 16 if root.key else 0
+        opacity: 1 if root.key else 0
+        canvas.before:
+            Color:
+                rgba: hexc(ui.LINE)
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(12)]
+        LineIcon:
+            kind: 'library'
+            tint: hexc(ui.SILVER_DIM)
+            size_hint: None, None
+            size: dp(34), dp(34)
+            pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+            opacity: 0 if root.thumb else 1
+        Image:
+            source: root.thumb
+            fit_mode: 'cover'
+            size_hint: 1, 1
+            pos_hint: {'x': 0, 'y': 0}
+            opacity: 1 if root.thumb else 0
+    TitleLabel:
+        full_text: root.title
+        lines: 3
+        bold: True
+        font_size: '17sp'
+        color: hexc(ui.WHITE)
+        text_size: self.width, None
+        halign: 'left'
+        size_hint_y: None
+        height: self.texture_size[1]
+    Label:
+        text: root.info
+        markup: True
+        font_size: '13sp'
+        color: hexc(ui.SILVER)
+        text_size: self.width, None
+        halign: 'left'
+        size_hint_y: None
+        height: self.texture_size[1]
+    BoxLayout:
+        id: detail_actions
+        orientation: 'vertical'
+        spacing: dp(8)
+        size_hint_y: None
+        height: self.minimum_height
+    Label:
+        text: '' if root.key else 'Select a download to see its details here.'
+        font_size: '14sp'
+        color: hexc(ui.MUTED)
+        text_size: self.width, None
+        halign: 'center'
+        valign: 'middle'
+    Widget:
+        size_hint_y: None
+        height: 0
+
+<NavItem>:
+    size_hint_y: None
+    height: dp(46)
+    padding: dp(14), 0, dp(10), 0
+    spacing: dp(12)
+    canvas.before:
+        Color:
+            rgba: hexc(ui.SURFACE2) if root.active else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x + dp(8), self.y + dp(3)
+            size: self.width - dp(16), self.height - dp(6)
+            radius: [dp(10)]
+    LineIcon:
+        kind: root.kind
+        tint: hexc(ui.WHITE) if root.active else hexc(ui.SILVER_DIM)
+        size_hint: None, None
+        size: dp(22), dp(22)
+        pos_hint: {'center_y': 0.5}
+    Label:
+        text: root.text
+        bold: root.active
+        font_size: '15sp'
+        color: hexc(ui.WHITE) if root.active else hexc(ui.SILVER)
+        text_size: self.size
+        halign: 'left'
+        valign: 'middle'
+    Label:
+        text: root.badge
+        font_size: '11sp'
+        bold: True
+        color: hexc(ui.BG)
+        size_hint: None, None
+        size: (max(dp(20), self.texture_size[0] + dp(10)), dp(18)) if root.badge else (0, 0)
+        pos_hint: {'center_y': 0.5}
+        opacity: 1 if root.badge else 0
+        canvas.before:
+            Color:
+                rgba: hexc(ui.SILVER)
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(9)]
+
+<SideNav>:
+    orientation: 'vertical'
+    padding: 0, dp(14), 0, dp(14)
+    spacing: dp(2)
+    canvas.before:
+        Color:
+            rgba: hexc(ui.SURFACE)
+        Rectangle:
+            pos: self.pos
+            size: self.size
+        Color:
+            rgba: hexc(ui.LINE)
+        Rectangle:
+            pos: self.right - 1, self.y
+            size: 1, self.height
+    BoxLayout:
+        size_hint_y: None
+        height: dp(56)
+        padding: dp(18), 0, dp(10), dp(10)
+        spacing: dp(10)
+        LineIcon:
+            kind: 'logo'
+            tint: hexc(ui.SILVER)
+            size_hint: None, None
+            size: dp(28), dp(28)
+            pos_hint: {'center_y': 0.5}
+        Label:
+            text: 'VDL'
+            bold: True
+            font_size: '22sp'
+            color: hexc(ui.WHITE)
+            text_size: self.size
+            halign: 'left'
+            valign: 'middle'
+    NavItem:
+        text: 'Collect'
+        kind: 'collect'
+        active: root.tab == 'collect'
+        on_release: root.owner.show_tab('collect')
+    NavItem:
+        text: 'Activity'
+        kind: 'activity'
+        active: root.tab == 'activity'
+        badge: root.badge
+        on_release: root.owner.show_tab('activity')
+    NavItem:
+        text: 'Library'
+        kind: 'library'
+        active: root.tab == 'library'
+        on_release: root.owner.show_tab('library')
+    Widget:
+    NavItem:
+        text: 'Settings'
+        kind: 'gear'
+        active: root.tab == 'settings'
+        on_release: root.owner.show_tab('settings')
+    Label:
+        text: 'version ' + root.version
+        font_size: '11sp'
+        color: hexc(ui.SILVER_DIM)
+        size_hint_y: None
+        height: dp(26)
+
+<Root>:
+    orientation: 'horizontal'
     padding: 0, root.inset_top, 0, root.inset_bottom
     canvas.before:
         Color:
@@ -867,495 +1070,528 @@ KV = """
             pos: self.pos
             size: self.width, root.inset_bottom
 
-    # ---------------- header
+    # ---------------- side navigation (wide windows: desktop, tablets)
+    SideNav:
+        owner: root
+        tab: root.tab
+        badge: root.activity_badge
+        version: root.version
+        size_hint_x: None
+        width: dp(212) if root.wide else 0
+        opacity: 1 if root.wide else 0
+        disabled: not root.wide
+
     BoxLayout:
-        size_hint_y: None
-        height: dp(60)
-        padding: dp(12), dp(6), dp(8), dp(6)
-        spacing: dp(6)
-        IconButton:
-            kind: 'back' if root.tab == 'settings' else 'logo'
-            tint: hexc(ui.SILVER)
-            size_hint_x: None
-            width: dp(40)
-            on_release: root.go_back() if root.tab == 'settings' else None
-        Label:
-            text: root.title_text
-            bold: True
-            font_size: '20sp'
-            color: hexc(ui.WHITE)
-            text_size: self.size
-            halign: 'left'
-            valign: 'middle'
-        IconButton:
-            kind: 'gear'
-            tint: hexc(ui.WHITE) if root.tab == 'settings' else hexc(ui.SILVER_DIM)
-            size_hint_x: None
-            width: dp(48)
-            on_release: root.show_tab('settings')
+        orientation: 'vertical'
+        # ---------------- header
+        BoxLayout:
+            size_hint_y: None
+            height: dp(60)
+            padding: dp(12), dp(6), dp(8), dp(6)
+            spacing: dp(6)
+            IconButton:
+                kind: 'back' if root.tab == 'settings' else 'logo'
+                tint: hexc(ui.SILVER)
+                size_hint_x: None
+                width: dp(40) if (root.tab == 'settings' or not root.wide) else dp(4)
+                opacity: 1 if (root.tab == 'settings' or not root.wide) else 0
+                on_release: root.go_back() if root.tab == 'settings' else None
+            Label:
+                text: root.title_text
+                bold: True
+                font_size: '20sp'
+                color: hexc(ui.WHITE)
+                text_size: self.size
+                halign: 'left'
+                valign: 'middle'
+            IconButton:
+                kind: 'gear'
+                tint: hexc(ui.WHITE) if root.tab == 'settings' else hexc(ui.SILVER_DIM)
+                size_hint_x: None
+                width: 0 if root.wide else dp(48)
+                opacity: 0 if root.wide else 1
+                disabled: root.wide
+                on_release: root.show_tab('settings')
 
-    FlatButton:
-        text: root.update_text
-        style: 'primary'
-        font_size: '14sp'
-        size_hint: 1, None
-        height: dp(44) if root.update_text else 0
-        opacity: 1 if root.update_text else 0
-        disabled: not root.update_text
-        on_release: root.open_update()
+        FlatButton:
+            text: root.update_text
+            style: 'primary'
+            font_size: '14sp'
+            size_hint: 1, None
+            height: dp(44) if root.update_text else 0
+            opacity: 1 if root.update_text else 0
+            disabled: not root.update_text
+            on_release: root.open_update()
 
-    ScreenManager:
-        id: sm
-        transition: NoTransition()
+        ScreenManager:
+            id: sm
+            transition: NoTransition()
 
-        # ---------------- COLLECT
-        Screen:
-            name: 'collect'
-            BoxLayout:
-                orientation: 'vertical'
-                padding: dp(14), dp(2), dp(14), dp(4)
-                spacing: dp(10)
-                TextInput:
-                    id: link_input
-                    hint_text: 'Paste one or more links - or share them to VDL from any app'
-                    multiline: True
-                    size_hint_y: None
-                    height: dp(86)
-                    font_size: '15sp'
-                    padding: dp(14), dp(12)
-                    background_normal: ''
-                    background_active: ''
-                    background_color: hexc(ui.SURFACE)
-                    foreground_color: hexc(ui.WHITE)
-                    hint_text_color: hexc(ui.SILVER_DIM)
-                    cursor_color: hexc(ui.SILVER)
-                    selection_color: hexc(ui.SILVER)[:3] + [0.35]
-                BoxLayout:
-                    size_hint_y: None
-                    height: dp(48)
-                    spacing: dp(8)
-                    FlatButton:
-                        text: 'Paste'
-                        on_release: root.paste()
-                    FlatButton:
-                        text: 'Preview'
-                        on_release: root.preview_from_input()
-                    FlatButton:
-                        text: 'Download'
-                        style: 'primary'
-                        on_release: root.add_from_input()
-                BoxLayout:
-                    size_hint_y: None
-                    height: dp(40)
-                    spacing: dp(8)
-                    Label:
-                        text: 'Quality for Download'
-                        color: hexc(ui.MUTED)
-                        font_size: '13sp'
-                        text_size: self.size
-                        halign: 'left'
-                        valign: 'middle'
-                    FlatSpinner:
-                        text: root.quality_label
-                        values: root.quality_values
-                        font_size: '13sp'
-                        size_hint_x: None
-                        width: dp(150)
-                        on_text: root.set_choice('quality_label', self.text)
-                BoxLayout:
-                    size_hint_y: None
-                    height: dp(36) if root.collect_data else 0
-                    opacity: 1 if root.collect_data else 0
-                    spacing: dp(8)
-                    Label:
-                        text: root.collect_summary
-                        color: hexc(ui.SILVER)
-                        font_size: '13sp'
-                        text_size: self.size
-                        halign: 'left'
-                        valign: 'middle'
-                        shorten: True
-                    FlatButton:
-                        text: 'Clear'
-                        font_size: '12sp'
-                        size_hint_x: None
-                        width: dp(64)
-                        disabled: not root.collect_data
-                        on_release: root.collect_clear()
-                    FlatButton:
-                        text: 'Get all'
-                        style: 'primary'
-                        font_size: '12sp'
-                        size_hint_x: None
-                        width: dp(80)
-                        disabled: not root.collect_data
-                        on_release: root.collect_get_all()
-                RelativeLayout:
-                    ListView:
-                        id: collect_list
-                        viewclass: 'PendingRow'
-                        data: root.collect_data
-                    EmptyNote:
-                        text: root.collect_note
-                        opacity: 0 if root.collect_data else 1
-
-        # ---------------- ACTIVITY
-        Screen:
-            name: 'activity'
-            BoxLayout:
-                orientation: 'vertical'
-                padding: dp(12), dp(0), dp(12), dp(4)
-                spacing: dp(6)
-                BoxLayout:
-                    size_hint_y: None
-                    height: dp(40)
-                    spacing: dp(8)
-                    padding: dp(4), 0
-                    Label:
-                        text: root.activity_summary
-                        markup: True
-                        color: hexc(ui.SILVER)
-                        font_size: '13sp'
-                        text_size: self.size
-                        halign: 'left'
-                        valign: 'middle'
-                        shorten: True
-                    FlatButton:
-                        text: 'Pause all'
-                        font_size: '12sp'
-                        size_hint_x: None
-                        width: dp(88) if root.running else 0
-                        opacity: 1 if root.running else 0
-                        disabled: not root.running
-                        on_release: root.pause_all()
-                    FlatButton:
-                        text: 'Clear'
-                        font_size: '12sp'
-                        size_hint_x: None
-                        width: dp(70) if root.can_clear else 0
-                        opacity: 1 if root.can_clear else 0
-                        disabled: not root.can_clear
-                        on_release: root.clear_finished()
-                RelativeLayout:
-                    ListView:
-                        id: activity_list
-                        viewclass: 'JobRow'
-                        data: root.activity_data
-                    EmptyNote:
-                        text: 'Nothing in progress.\\nAdd links in Collect, or share them to VDL.'
-                        opacity: 0 if root.activity_data else 1
-
-        # ---------------- LIBRARY
-        Screen:
-            name: 'library'
-            BoxLayout:
-                orientation: 'vertical'
-                padding: dp(12), dp(0), dp(12), dp(4)
-                spacing: dp(6)
-                TextInput:
-                    id: library_search
-                    hint_text: 'Search title, site or channel'
-                    multiline: False
-                    size_hint_y: None
-                    height: dp(40)
-                    font_size: '15sp'
-                    padding: dp(14), dp(10)
-                    background_normal: ''
-                    background_active: ''
-                    background_color: hexc(ui.SURFACE)
-                    foreground_color: hexc(ui.WHITE)
-                    hint_text_color: hexc(ui.SILVER_DIM)
-                    cursor_color: hexc(ui.SILVER)
-                    on_text: root.set_library_query(self.text)
-                # Spaces: All - each Space - Edit (filled in by Root.refresh_spaces)
-                ScrollView:
-                    do_scroll_y: False
-                    size_hint_y: None
-                    height: dp(32) if root.has_history else 0
-                    opacity: 1 if root.has_history else 0
-                    bar_width: 0
-                    BoxLayout:
-                        id: space_chips
-                        size_hint_x: None
-                        width: self.minimum_width
-                        spacing: dp(6)
-                # type filters and Continue Watching fold away while the list is scrolled
-                ScrollView:
-                    do_scroll_y: False
-                    size_hint_y: None
-                    height: 0 if root.library_collapsed else dp(30)
-                    opacity: 0 if root.library_collapsed else 1
-                    disabled: root.library_collapsed
-                    bar_width: 0
-                    BoxLayout:
-                        size_hint_x: None
-                        width: self.minimum_width
-                        spacing: dp(6)
-                        FlatButton:
-                            text: root.chip_labels[0]
-                            style: 'primary' if root.library_category == 'All' else 'ghost'
-                            font_size: '12sp'
-                            size_hint_x: None
-                            width: self.texture_size[0] + dp(22)
-                            on_release: root.set_library_category('All')
-                        FlatButton:
-                            text: root.chip_labels[1]
-                            style: 'primary' if root.library_category == 'Video' else 'ghost'
-                            font_size: '12sp'
-                            size_hint_x: None
-                            width: self.texture_size[0] + dp(22)
-                            on_release: root.set_library_category('Video')
-                        FlatButton:
-                            text: root.chip_labels[2]
-                            style: 'primary' if root.library_category == 'Audio' else 'ghost'
-                            font_size: '12sp'
-                            size_hint_x: None
-                            width: self.texture_size[0] + dp(22)
-                            on_release: root.set_library_category('Audio')
-                        FlatButton:
-                            text: root.chip_labels[3]
-                            style: 'primary' if root.library_category == 'Torrents' else 'ghost'
-                            font_size: '12sp'
-                            size_hint_x: None
-                            width: self.texture_size[0] + dp(22)
-                            on_release: root.set_library_category('Torrents')
-                        FlatButton:
-                            text: root.chip_labels[4]
-                            style: 'primary' if root.library_category == 'Files' else 'ghost'
-                            font_size: '12sp'
-                            size_hint_x: None
-                            width: self.texture_size[0] + dp(22)
-                            on_release: root.set_library_category('Files')
-                # Continue Watching (only when something is part-watched and no filter is on)
+            # ---------------- COLLECT
+            Screen:
+                name: 'collect'
                 BoxLayout:
                     orientation: 'vertical'
-                    size_hint_y: None
-                    height: dp(122) if root.continue_count and not root.library_collapsed else 0
-                    opacity: 1 if root.continue_count and not root.library_collapsed else 0
-                    disabled: not root.continue_count or root.library_collapsed
-                    SectionLabel:
-                        text: 'CONTINUE WATCHING'
-                        height: dp(20)
-                    ScrollView:
-                        do_scroll_y: False
-                        bar_width: 0
-                        BoxLayout:
-                            id: continue_strip
-                            size_hint_x: None
-                            width: self.minimum_width
-                            spacing: dp(10)
-                BoxLayout:
-                    size_hint_y: None
-                    height: dp(28)
-                    spacing: dp(8)
-                    padding: dp(4), 0
-                    Label:
-                        text: root.library_summary
-                        color: hexc(ui.SILVER)
-                        font_size: '13sp'
-                        text_size: self.size
-                        halign: 'left'
-                        valign: 'middle'
-                        shorten: True
-                    FlatButton:
-                        text: 'Open folder'
-                        font_size: '12sp'
-                        size_hint_x: None
-                        width: dp(104) if root.can_open_folder else 0
-                        opacity: 1 if root.can_open_folder else 0
-                        disabled: not root.can_open_folder
-                        height: dp(30)
+                    padding: (max(dp(14), (self.width - dp(820)) / 2) if root.wide else dp(14)), dp(2), (max(dp(14), (self.width - dp(820)) / 2) if root.wide else dp(14)), dp(4)
+                    spacing: dp(10)
+                    TextInput:
+                        id: link_input
+                        hint_text: 'Paste one or more links - or share them to VDL from any app'
+                        multiline: True
                         size_hint_y: None
-                        on_release: root.open_folder()
-                RelativeLayout:
-                    ListView:
-                        id: library_list
-                        viewclass: 'LibraryRow'
-                        data: root.library_data
-                        on_scroll_y: root.library_scrolled(self)
-                    EmptyNote:
-                        text: root.library_empty
-                        opacity: 0 if root.library_data else 1
-
-        # ---------------- SETTINGS
-        Screen:
-            name: 'settings'
-            ScrollView:
-                do_scroll_x: False
-                bar_width: dp(3)
-                GridLayout:
-                    cols: 1
-                    size_hint_y: None
-                    height: self.minimum_height
-                    padding: dp(18), 0, dp(18), dp(18)
-                    spacing: dp(2)
-                    SectionLabel:
-                        text: 'DOWNLOADS'
-                    SettingChoice:
-                        title: 'Quality'
+                        height: dp(86)
+                        font_size: '15sp'
+                        padding: dp(14), dp(12)
+                        background_normal: ''
+                        background_active: ''
+                        background_color: hexc(ui.SURFACE)
+                        foreground_color: hexc(ui.WHITE)
+                        hint_text_color: hexc(ui.SILVER_DIM)
+                        cursor_color: hexc(ui.SILVER)
+                        selection_color: hexc(ui.SILVER)[:3] + [0.35]
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(48)
+                        spacing: dp(8)
+                        FlatButton:
+                            text: 'Paste'
+                            on_release: root.paste()
+                        FlatButton:
+                            text: 'Preview'
+                            on_release: root.preview_from_input()
+                        FlatButton:
+                            text: 'Download'
+                            style: 'primary'
+                            on_release: root.add_from_input()
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(40)
+                        spacing: dp(8)
+                        Label:
+                            text: 'Quality for Download'
+                            color: hexc(ui.MUTED)
+                            font_size: '13sp'
+                            text_size: self.size
+                            halign: 'left'
+                            valign: 'middle'
                         FlatSpinner:
                             text: root.quality_label
                             values: root.quality_values
+                            font_size: '13sp'
                             size_hint_x: None
-                            width: dp(170)
+                            width: dp(150)
                             on_text: root.set_choice('quality_label', self.text)
-                    SettingChoice:
-                        title: 'At the same time'
-                        FlatSpinner:
-                            text: root.parallel_label
-                            values: root.parallel_values
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(36) if root.collect_data else 0
+                        opacity: 1 if root.collect_data else 0
+                        spacing: dp(8)
+                        Label:
+                            text: root.collect_summary
+                            color: hexc(ui.SILVER)
+                            font_size: '13sp'
+                            text_size: self.size
+                            halign: 'left'
+                            valign: 'middle'
+                            shorten: True
+                        FlatButton:
+                            text: 'Clear'
+                            font_size: '12sp'
                             size_hint_x: None
-                            width: dp(170)
-                            on_text: root.set_choice('parallel_label', self.text)
-                    SettingToggle:
-                        title: 'Wi-Fi only'
-                        sub: 'Wait for Wi-Fi instead of using mobile data'
-                        active: root.wifi_only
-                        on_release: root.toggle('wifi_only')
-                    SettingToggle:
-                        title: 'Turbo'
-                        sub: 'Faster YouTube downloads (several connections)'
-                        active: root.turbo
-                        on_release: root.toggle('turbo')
-                    SettingToggle:
-                        title: 'Whole playlists'
-                        sub: 'A playlist or channel link downloads every video'
-                        active: root.playlist
-                        on_release: root.toggle('playlist')
-                    SettingToggle:
-                        title: 'Shared links start right away'
-                        sub: 'Off: links shared to VDL wait in Collect for a preview'
-                        active: root.share_starts
-                        on_release: root.toggle('share_starts')
-                    SettingToggle:
-                        title: 'Notifications'
-                        sub: 'Tell me when a download is ready or failed'
-                        active: root.notify
-                        on_release: root.toggle('notify')
-                    SectionLabel:
-                        text: 'PLAYBACK'
-                    SettingChoice:
-                        title: 'Play videos'
-                        height: dp(56) if root.is_android else 0
-                        opacity: 1 if root.is_android else 0
-                        disabled: not root.is_android
-                        FlatSpinner:
-                            text: root.player_label
-                            values: root.player_values
+                            width: dp(64)
+                            disabled: not root.collect_data
+                            on_release: root.collect_clear()
+                        FlatButton:
+                            text: 'Get all'
+                            style: 'primary'
+                            font_size: '12sp'
                             size_hint_x: None
-                            width: dp(170)
-                            on_text: root.set_choice('player_label', self.text)
-                    Muted:
-                        text: "You can always choose another app from a video's menu." if root.is_android else "Videos open in your computer's player. Subtitle files saved next to a video are picked up by VLC, mpv and most players."
-                    SectionLabel:
-                        text: 'SUBTITLES'
-                    SettingChoice:
-                        title: 'Get subtitles'
-                        FlatSpinner:
-                            text: root.subtitle_mode_label
-                            values: root.subtitle_mode_values
-                            size_hint_x: None
-                            width: dp(170)
-                            on_text: root.set_choice('subtitle_mode_label', self.text)
-                    SettingChoice:
-                        title: 'Languages'
-                        FlatSpinner:
-                            text: root.subtitle_langs_label
-                            values: root.subtitle_langs_values
-                            size_hint_x: None
-                            width: dp(210)
-                            on_text: root.set_choice('subtitle_langs_label', self.text)
-                    SettingToggle:
-                        title: 'Use automatic captions'
-                        sub: "Machine-made captions when the uploader gave no subtitles"
-                        active: root.auto_captions
-                        on_release: root.toggle('auto_captions')
-                    Muted:
-                        text: "Ask me: choose on the Preview card or from a video's menu. Automatic: uploader subtitles in your languages, else automatic captions. Machine translations are only used when you choose them."
-                    SectionLabel:
-                        text: 'STORAGE'
-                    Muted:
-                        text: 'Saving to: ' + root.folder
-                    Widget:
-                        size_hint_y: None
-                        height: dp(8)
-                    FlatButton:
-                        text: 'Open folder'
-                        size_hint_y: None
-                        height: dp(46) if root.can_open_folder else 0
-                        opacity: 1 if root.can_open_folder else 0
-                        disabled: not root.can_open_folder
-                        on_release: root.open_folder()
-                    Widget:
-                        size_hint_y: None
-                        height: dp(8) if root.has_history else 0
-                    FlatButton:
-                        text: 'Find older downloads'
-                        size_hint_y: None
-                        height: dp(46) if root.has_history else 0
-                        opacity: 1 if root.has_history else 0
-                        disabled: not root.has_history
-                        on_release: root.find_older_downloads(asked=True)
-                    Muted:
-                        text: "Adds files in VDL's download folder that are not in your Library (for example from older versions of VDL). Files are not moved or changed." if root.has_history else ""
-                    SectionLabel:
-                        text: 'ABOUT'
-                    Muted:
-                        text: 'VDL ' + root.version + '  -  made by ' + root.author
-                    Widget:
-                        size_hint_y: None
-                        height: dp(8)
-                    FlatButton:
-                        text: 'About VDL & the author'
-                        size_hint_y: None
-                        height: dp(46)
-                        on_release: root.show_about()
+                            width: dp(80)
+                            disabled: not root.collect_data
+                            on_release: root.collect_get_all()
+                    RelativeLayout:
+                        ListView:
+                            id: collect_list
+                            viewclass: 'PendingRow'
+                            data: root.collect_data
+                        EmptyNote:
+                            text: root.collect_note
+                            opacity: 0 if root.collect_data else 1
 
-    # ---------------- message line (e.g. "Added 2 links")
-    Label:
-        text: root.message
-        markup: True
-        color: hexc(ui.WHITE)
-        font_size: '13sp'
-        size_hint_y: None
-        height: dp(30) if root.message else 0
-        opacity: 1 if root.message else 0
-        canvas.before:
-            Color:
-                rgba: hexc(ui.SURFACE2)
-            Rectangle:
-                pos: self.pos
-                size: self.size
+            # ---------------- ACTIVITY
+            Screen:
+                name: 'activity'
+                BoxLayout:
+                    orientation: 'vertical'
+                    padding: dp(12), dp(0), dp(12), dp(4)
+                    spacing: dp(6)
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(40)
+                        spacing: dp(8)
+                        padding: dp(4), 0
+                        Label:
+                            text: root.activity_summary
+                            markup: True
+                            color: hexc(ui.SILVER)
+                            font_size: '13sp'
+                            text_size: self.size
+                            halign: 'left'
+                            valign: 'middle'
+                            shorten: True
+                        FlatButton:
+                            text: 'Pause all'
+                            font_size: '12sp'
+                            size_hint_x: None
+                            width: dp(88) if root.running else 0
+                            opacity: 1 if root.running else 0
+                            disabled: not root.running
+                            on_release: root.pause_all()
+                        FlatButton:
+                            text: 'Clear'
+                            font_size: '12sp'
+                            size_hint_x: None
+                            width: dp(70) if root.can_clear else 0
+                            opacity: 1 if root.can_clear else 0
+                            disabled: not root.can_clear
+                            on_release: root.clear_finished()
+                    RelativeLayout:
+                        ListView:
+                            id: activity_list
+                            viewclass: 'JobRow'
+                            data: root.activity_data
+                        EmptyNote:
+                            text: 'Nothing in progress.\\nAdd links in Collect, or share them to VDL.'
+                            opacity: 0 if root.activity_data else 1
 
-    # ---------------- tab bar
-    BoxLayout:
-        size_hint_y: None
-        height: dp(62)
-        canvas.before:
-            Color:
-                rgba: hexc(ui.SURFACE)
-            Rectangle:
-                pos: self.pos
-                size: self.size
-            Color:
-                rgba: hexc(ui.LINE)
-            Rectangle:
-                pos: self.x, self.top - 1
-                size: self.width, 1
-        TabButton:
-            text: 'Collect'
-            kind: 'collect'
-            active: root.tab == 'collect'
-            on_release: root.show_tab('collect')
-        TabButton:
-            text: 'Activity'
-            kind: 'activity'
-            active: root.tab == 'activity'
-            badge: root.activity_badge
-            on_release: root.show_tab('activity')
-        TabButton:
-            text: 'Library'
-            kind: 'library'
-            active: root.tab == 'library'
-            on_release: root.show_tab('library')
+            # ---------------- LIBRARY
+            Screen:
+                name: 'library'
+                BoxLayout:
+                    orientation: 'horizontal'
+                    BoxLayout:
+                        orientation: 'vertical'
+                        padding: dp(12), dp(0), dp(12), dp(4)
+                        spacing: dp(6)
+                        TextInput:
+                            id: library_search
+                            hint_text: 'Search title, site or channel'
+                            multiline: False
+                            size_hint_y: None
+                            height: dp(40)
+                            font_size: '15sp'
+                            padding: dp(14), dp(10)
+                            background_normal: ''
+                            background_active: ''
+                            background_color: hexc(ui.SURFACE)
+                            foreground_color: hexc(ui.WHITE)
+                            hint_text_color: hexc(ui.SILVER_DIM)
+                            cursor_color: hexc(ui.SILVER)
+                            on_text: root.set_library_query(self.text)
+                        # Spaces: All - each Space - Edit (filled in by Root.refresh_spaces)
+                        ScrollView:
+                            do_scroll_y: False
+                            size_hint_y: None
+                            height: dp(32) if root.has_history else 0
+                            opacity: 1 if root.has_history else 0
+                            bar_width: 0
+                            BoxLayout:
+                                id: space_chips
+                                size_hint_x: None
+                                width: self.minimum_width
+                                spacing: dp(6)
+                        # type filters and Continue Watching fold away while the list is scrolled
+                        ScrollView:
+                            do_scroll_y: False
+                            size_hint_y: None
+                            height: 0 if root.library_collapsed else dp(30)
+                            opacity: 0 if root.library_collapsed else 1
+                            disabled: root.library_collapsed
+                            bar_width: 0
+                            BoxLayout:
+                                size_hint_x: None
+                                width: self.minimum_width
+                                spacing: dp(6)
+                                FlatButton:
+                                    text: root.chip_labels[0]
+                                    style: 'primary' if root.library_category == 'All' else 'ghost'
+                                    font_size: '12sp'
+                                    size_hint_x: None
+                                    width: self.texture_size[0] + dp(22)
+                                    on_release: root.set_library_category('All')
+                                FlatButton:
+                                    text: root.chip_labels[1]
+                                    style: 'primary' if root.library_category == 'Video' else 'ghost'
+                                    font_size: '12sp'
+                                    size_hint_x: None
+                                    width: self.texture_size[0] + dp(22)
+                                    on_release: root.set_library_category('Video')
+                                FlatButton:
+                                    text: root.chip_labels[2]
+                                    style: 'primary' if root.library_category == 'Audio' else 'ghost'
+                                    font_size: '12sp'
+                                    size_hint_x: None
+                                    width: self.texture_size[0] + dp(22)
+                                    on_release: root.set_library_category('Audio')
+                                FlatButton:
+                                    text: root.chip_labels[3]
+                                    style: 'primary' if root.library_category == 'Torrents' else 'ghost'
+                                    font_size: '12sp'
+                                    size_hint_x: None
+                                    width: self.texture_size[0] + dp(22)
+                                    on_release: root.set_library_category('Torrents')
+                                FlatButton:
+                                    text: root.chip_labels[4]
+                                    style: 'primary' if root.library_category == 'Files' else 'ghost'
+                                    font_size: '12sp'
+                                    size_hint_x: None
+                                    width: self.texture_size[0] + dp(22)
+                                    on_release: root.set_library_category('Files')
+                        # Continue Watching (only when something is part-watched and no filter is on)
+                        BoxLayout:
+                            orientation: 'vertical'
+                            size_hint_y: None
+                            height: dp(122) if root.continue_count and not root.library_collapsed else 0
+                            opacity: 1 if root.continue_count and not root.library_collapsed else 0
+                            disabled: not root.continue_count or root.library_collapsed
+                            SectionLabel:
+                                text: 'CONTINUE WATCHING'
+                                height: dp(20)
+                            ScrollView:
+                                do_scroll_y: False
+                                bar_width: 0
+                                BoxLayout:
+                                    id: continue_strip
+                                    size_hint_x: None
+                                    width: self.minimum_width
+                                    spacing: dp(10)
+                        BoxLayout:
+                            size_hint_y: None
+                            height: dp(28)
+                            spacing: dp(8)
+                            padding: dp(4), 0
+                            Label:
+                                text: root.library_summary
+                                color: hexc(ui.SILVER)
+                                font_size: '13sp'
+                                text_size: self.size
+                                halign: 'left'
+                                valign: 'middle'
+                                shorten: True
+                            FlatButton:
+                                text: 'Open folder'
+                                font_size: '12sp'
+                                size_hint_x: None
+                                width: dp(104) if root.can_open_folder else 0
+                                opacity: 1 if root.can_open_folder else 0
+                                disabled: not root.can_open_folder
+                                height: dp(30)
+                                size_hint_y: None
+                                on_release: root.open_folder()
+                        RelativeLayout:
+                            ListView:
+                                id: library_list
+                                viewclass: 'LibraryRow'
+                                data: root.library_data
+                                on_scroll_y: root.library_scrolled(self)
+                            EmptyNote:
+                                text: root.library_empty
+                                opacity: 0 if root.library_data else 1
+                    # details of the selected download (wide windows; phones use a popup)
+                    DetailPane:
+                        id: detail_pane
+                        owner: root
+                        key: root.detail_key
+                        title: root.detail_title
+                        thumb: root.detail_thumb
+                        info: root.detail_info
+                        size_hint_x: None
+                        width: max(dp(320), self.parent.width * 0.38) if root.wide else 0
+                        opacity: 1 if root.wide else 0
+                        disabled: not root.wide
+
+            # ---------------- SETTINGS
+            Screen:
+                name: 'settings'
+                ScrollView:
+                    do_scroll_x: False
+                    bar_width: dp(3)
+                    GridLayout:
+                        cols: 1
+                        size_hint_y: None
+                        height: self.minimum_height
+                        # wide windows: a readable column, centred
+                        padding: (max(dp(18), (self.width - dp(760)) / 2) if root.wide else dp(18)), 0, (max(dp(18), (self.width - dp(760)) / 2) if root.wide else dp(18)), dp(18)
+                        spacing: dp(2)
+                        SectionLabel:
+                            text: 'DOWNLOADS'
+                        SettingChoice:
+                            title: 'Quality'
+                            FlatSpinner:
+                                text: root.quality_label
+                                values: root.quality_values
+                                size_hint_x: None
+                                width: dp(170)
+                                on_text: root.set_choice('quality_label', self.text)
+                        SettingChoice:
+                            title: 'At the same time'
+                            FlatSpinner:
+                                text: root.parallel_label
+                                values: root.parallel_values
+                                size_hint_x: None
+                                width: dp(170)
+                                on_text: root.set_choice('parallel_label', self.text)
+                        SettingToggle:
+                            title: 'Wi-Fi only'
+                            sub: 'Wait for Wi-Fi instead of using mobile data'
+                            active: root.wifi_only
+                            on_release: root.toggle('wifi_only')
+                        SettingToggle:
+                            title: 'Turbo'
+                            sub: 'Faster YouTube downloads (several connections)'
+                            active: root.turbo
+                            on_release: root.toggle('turbo')
+                        SettingToggle:
+                            title: 'Whole playlists'
+                            sub: 'A playlist or channel link downloads every video'
+                            active: root.playlist
+                            on_release: root.toggle('playlist')
+                        SettingToggle:
+                            title: 'Shared links start right away'
+                            sub: 'Off: links shared to VDL wait in Collect for a preview'
+                            active: root.share_starts
+                            on_release: root.toggle('share_starts')
+                        SettingToggle:
+                            title: 'Notifications'
+                            sub: 'Tell me when a download is ready or failed'
+                            active: root.notify
+                            on_release: root.toggle('notify')
+                        SectionLabel:
+                            text: 'PLAYBACK'
+                        SettingChoice:
+                            title: 'Play videos'
+                            height: dp(56) if root.is_android else 0
+                            opacity: 1 if root.is_android else 0
+                            disabled: not root.is_android
+                            FlatSpinner:
+                                text: root.player_label
+                                values: root.player_values
+                                size_hint_x: None
+                                width: dp(170)
+                                on_text: root.set_choice('player_label', self.text)
+                        Muted:
+                            text: "You can always choose another app from a video's menu." if root.is_android else "Videos open in your computer's player. Subtitle files saved next to a video are picked up by VLC, mpv and most players."
+                        SectionLabel:
+                            text: 'SUBTITLES'
+                        SettingChoice:
+                            title: 'Get subtitles'
+                            FlatSpinner:
+                                text: root.subtitle_mode_label
+                                values: root.subtitle_mode_values
+                                size_hint_x: None
+                                width: dp(170)
+                                on_text: root.set_choice('subtitle_mode_label', self.text)
+                        SettingChoice:
+                            title: 'Languages'
+                            FlatSpinner:
+                                text: root.subtitle_langs_label
+                                values: root.subtitle_langs_values
+                                size_hint_x: None
+                                width: dp(210)
+                                on_text: root.set_choice('subtitle_langs_label', self.text)
+                        SettingToggle:
+                            title: 'Use automatic captions'
+                            sub: "Machine-made captions when the uploader gave no subtitles"
+                            active: root.auto_captions
+                            on_release: root.toggle('auto_captions')
+                        Muted:
+                            text: "Ask me: choose on the Preview card or from a video's menu. Automatic: uploader subtitles in your languages, else automatic captions. Machine translations are only used when you choose them."
+                        SectionLabel:
+                            text: 'STORAGE'
+                        Muted:
+                            text: 'Saving to: ' + root.folder
+                        Widget:
+                            size_hint_y: None
+                            height: dp(8)
+                        FlatButton:
+                            text: 'Open folder'
+                            size_hint_y: None
+                            height: dp(46) if root.can_open_folder else 0
+                            opacity: 1 if root.can_open_folder else 0
+                            disabled: not root.can_open_folder
+                            on_release: root.open_folder()
+                        Widget:
+                            size_hint_y: None
+                            height: dp(8) if root.has_history else 0
+                        FlatButton:
+                            text: 'Find older downloads'
+                            size_hint_y: None
+                            height: dp(46) if root.has_history else 0
+                            opacity: 1 if root.has_history else 0
+                            disabled: not root.has_history
+                            on_release: root.find_older_downloads(asked=True)
+                        Muted:
+                            text: "Adds files in VDL's download folder that are not in your Library (for example from older versions of VDL). Files are not moved or changed." if root.has_history else ""
+                        SectionLabel:
+                            text: 'ABOUT'
+                        Muted:
+                            text: 'VDL ' + root.version + '  -  made by ' + root.author
+                        Widget:
+                            size_hint_y: None
+                            height: dp(8)
+                        FlatButton:
+                            text: 'About VDL & the author'
+                            size_hint_y: None
+                            height: dp(46)
+                            on_release: root.show_about()
+
+        # ---------------- message line (e.g. "Added 2 links")
+        Label:
+            text: root.message
+            markup: True
+            color: hexc(ui.WHITE)
+            font_size: '13sp'
+            size_hint_y: None
+            height: dp(30) if root.message else 0
+            opacity: 1 if root.message else 0
+            canvas.before:
+                Color:
+                    rgba: hexc(ui.SURFACE2)
+                Rectangle:
+                    pos: self.pos
+                    size: self.size
+
+        # ---------------- tab bar
+        BoxLayout:
+            size_hint_y: None
+            height: 0 if root.wide else dp(62)
+            opacity: 0 if root.wide else 1
+            disabled: root.wide
+            canvas.before:
+                Color:
+                    rgba: hexc(ui.SURFACE)
+                Rectangle:
+                    pos: self.pos
+                    size: self.size
+                Color:
+                    rgba: hexc(ui.LINE)
+                Rectangle:
+                    pos: self.x, self.top - 1
+                    size: self.width, 1
+            TabButton:
+                text: 'Collect'
+                kind: 'collect'
+                active: root.tab == 'collect'
+                on_release: root.show_tab('collect')
+            TabButton:
+                text: 'Activity'
+                kind: 'activity'
+                active: root.tab == 'activity'
+                badge: root.activity_badge
+                on_release: root.show_tab('activity')
+            TabButton:
+                text: 'Library'
+                kind: 'library'
+                active: root.tab == 'library'
+                on_release: root.show_tab('library')
 """

@@ -469,6 +469,11 @@ class Root(BoxLayout):
     library_space = NumericProperty(-1)     # -1: every Space
     continue_count = NumericProperty(0)
     library_collapsed = BooleanProperty(False)   # type filters + Continue Watching folded away
+    wide = BooleanProperty(False)                # desktop / tablet: side navigation + details pane
+    detail_key = StringProperty("")              # the download shown in the details pane
+    detail_title = StringProperty("")
+    detail_thumb = StringProperty("")
+    detail_info = StringProperty("")
     has_history = BooleanProperty(False)
     library_empty = StringProperty("Finished downloads appear here.")
     chip_labels = ListProperty(["All", "Video", "Audio", "Torrents", "Files"])
@@ -568,6 +573,8 @@ class Root(BoxLayout):
             vdl_update.clean(os.path.join(App.get_running_app().user_data_dir, "updates"))
         Clock.schedule_interval(self._refresh, 0.5)
         threading.Thread(target=self._check_update, daemon=True).start()
+        Window.bind(size=lambda *a: self._check_wide())
+        Clock.schedule_once(lambda dt: self._check_wide(), 0)
 
     def _collect_note(self):
         if self.history is None:
@@ -1186,6 +1193,10 @@ class Root(BoxLayout):
                 job.error = (item.get("meta") or {}).get("error")
                 self.show_job_details(job)
             return
+        if key.startswith("lib:") and self.wide and isinstance(self.library_items.get(key), dict) \
+                and not getattr(self, "_details_popup", False):
+            self.show_detail(key)
+            return
         if key.startswith("lib:"):
             entry = self.library_items.get(key)
             job = core.Job.from_item(entry) if isinstance(entry, dict) else entry
@@ -1203,6 +1214,13 @@ class Root(BoxLayout):
             job = self.rows.get(key, (None, None))[0]
             if job is not None:
                 self.show_job_details(job)
+
+    def show_full_details(self, key):
+        self._details_popup = True
+        try:
+            self.row_details(key)
+        finally:
+            self._details_popup = False
 
     def show_job_details(self, job, actions=()):
         """Full details of one download - including the complete error message.
@@ -1473,12 +1491,21 @@ class Root(BoxLayout):
                 actions = (first, "primary", more, "ghost")
             data.append({"key": key, "title": title, "sub": "  -  ".join(parts), "missing": missing,
                          "thumb": thumb, "progress": progress, "icon": "library",
+                         "selected": self.wide and key == self.detail_key,
                          "action": actions[0], "action_style": actions[1],
                          "action2": actions[2], "action2_style": actions[3]})
         if self.thumbs is not None:
             self.thumbs.want([e for e in entries if isinstance(e, dict) and e["state"] == vdl_store.DONE])
         self._refresh_continue()
         self.library_data = data
+        if self.detail_key:                         # details pane follows removals / changes
+            if self.detail_key in self.library_items and self.wide:
+                entry = self.library_items[self.detail_key]
+                self.detail_title = entry.get("title") or entry.get("url") or ""
+                self.detail_thumb = vdl_thumbs.usable(entry.get("library_thumb"))
+                self.detail_info = self._detail_info(entry)
+            elif self.detail_key not in self.library_items:
+                self.clear_detail()
         n = len(data)
         filtered = (bool(self.library_query.strip()) or self.library_category != "All"
                     or self.library_space >= 0)
@@ -1722,15 +1749,16 @@ class Root(BoxLayout):
         self._confirm(f"Delete \"{sp['name']}\"?", note, "Delete Space", delete)
 
     # one download: the More menu
-    def item_menu(self, key):
-        entry = self.library_items.get(key)
-        if not isinstance(entry, dict):
-            return
+    def _item_actions(self, key, entry, with_play=False):
+        """The actions for one download: the More menu (phones) and the details pane share them."""
         path = entry.get("file_path")
         target = vdl_files.main_file(path) if path else None
         exists = bool(target and os.path.exists(target))
         playable = exists and vdl_player.can_play_in_vdl(target)
         buttons = []
+        if with_play and exists:
+            buttons.append(("Play" if playable else "Open", lambda: self._act(key, "Play" if playable else "Open"),
+                            "primary"))
         if playable:
             try:
                 pb = self.history.get_playback(entry["id"]) or {}
@@ -1746,11 +1774,85 @@ class Root(BoxLayout):
         if playable and entry.get("category") != "Audio":
             buttons.append(("Subtitles", lambda: self.subtitles_menu(key), "ghost"))
         buttons.append(("Spaces", lambda: self.item_spaces_menu(key), "ghost"))
-        buttons.append(("Details", lambda: self.row_details(key), "ghost"))
+        if not with_play:
+            buttons.append(("Details", lambda: self.row_details(key), "ghost"))
         buttons.append(("Remove from Library", lambda: self._confirm(
             "Remove from the Library?", "The file itself is kept.", "Remove",
             lambda: self._act(key, "Remove")), "ghost"))
-        self._sheet(entry.get("title") or "Download", buttons)
+        return buttons
+
+    def item_menu(self, key):
+        entry = self.library_items.get(key)
+        if not isinstance(entry, dict):
+            return
+        if self.wide:
+            self.show_detail(key)
+            return
+        self._sheet(entry.get("title") or "Download", self._item_actions(key, entry))
+
+    # ----- wide windows (desktop, tablets): side navigation + details pane
+    WIDE_DP = 900
+
+    def _check_wide(self):
+        wide = Window.width >= dp(self.WIDE_DP)
+        if wide != self.wide:
+            self.wide = wide
+            self._library_dirty = True
+
+    def show_detail(self, key):
+        """Show one download in the details pane (wide windows)."""
+        entry = self.library_items.get(key)
+        if not isinstance(entry, dict):
+            self.clear_detail()
+            return
+        self.detail_key = key
+        self.detail_title = entry.get("title") or entry.get("url") or ""
+        self.detail_thumb = vdl_thumbs.usable(entry.get("library_thumb"))
+        self.detail_info = self._detail_info(entry)
+        box = self.ids.detail_pane.ids.detail_actions
+        box.clear_widgets()
+        for text, callback, style in self._item_actions(key, entry, with_play=True):
+            button = ui.FlatButton(text=text, size_hint_y=None, height=dp(42), font_size="14sp")
+            button.style = style or "ghost"
+            button.bind(on_release=lambda b, cb=callback: cb())
+            box.add_widget(button)
+        self._library_dirty = True                  # (row highlight)
+
+    def clear_detail(self):
+        self.detail_key = self.detail_title = self.detail_thumb = self.detail_info = ""
+        try:
+            self.ids.detail_pane.ids.detail_actions.clear_widgets()
+        except Exception:
+            pass
+
+    def _detail_info(self, entry):
+        from kivy.utils import escape_markup as esc
+        lines = []
+        site = entry.get("site") or ""
+        size = entry.get("bytes_total") or 0
+        when = entry.get("finished_at")
+        head = [x for x in (site, core.human_size(size) if size else "",
+                            time.strftime("%d %b %Y, %H:%M", time.localtime(when)) if when else "") if x]
+        if head:
+            lines.append("  -  ".join(esc(x) for x in head))
+        pos, dur = entry.get("position_ms") or 0, entry.get("duration_ms") or 0
+        if pos and dur and not entry.get("finished"):
+            lines.append(f"Watched {int(pos / 1000) // 60}:{int(pos / 1000) % 60:02d} of "
+                         f"{int(dur / 1000) // 60}:{int(dur / 1000) % 60:02d}")
+        try:
+            spaces = {sp["id"]: sp["name"] for sp in self.history.spaces()}
+            names = [spaces[i] for i in self.history.item_spaces(entry["id"]) if i in spaces]
+            if names:
+                lines.append("Spaces: " + ", ".join(esc(n) for n in names))
+        except Exception:
+            pass
+        if entry.get("has_subtitles") or self._has_sidecars(entry):
+            lines.append("Subtitles available")
+        if entry["state"] == vdl_store.MISSING:
+            lines.append("[color=#e08080]The file was deleted or moved[/color]")
+        elif entry.get("file_path"):
+            lines.append(f"[size=12sp]{esc(entry['file_path'])}[/size]")
+        return "\n".join(lines)
 
     def _act(self, key, action):
         self.library_action(key, action)
@@ -2344,7 +2446,7 @@ def usable_screen():
     return None
 
 
-def fit_desktop_window(width=440, height=820, min_width=380, min_height=560):
+def fit_desktop_window(width=1180, height=800, min_width=380, min_height=560):
     """Open the window fully on screen (never taller than the free area), centred,
     resizable down to a size where the layout still works."""
     w, h = dp(width), dp(height)
