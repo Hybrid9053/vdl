@@ -1,0 +1,1096 @@
+{
+ "1_collect": {
+  "activity_badge": "",
+  "activity_data": [
+   {
+    "action": "Resume",
+    "action2": "Cancel",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "bar": [
+     0.4902,
+     0.5137,
+     0.5529,
+     1.0
+    ],
+    "key": "j<id>",
+    "progress": 0.25,
+    "status": "Paused at 25% - tap Resume to continue",
+    "status_color": [
+     0.5412,
+     0.5608,
+     0.5961,
+     1.0
+    ],
+    "title": "Big lecture"
+   },
+   {
+    "action": "Retry",
+    "action2": "Remove",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "bar": [
+     0.898,
+     0.2824,
+     0.302,
+     1.0
+    ],
+    "key": "j<id>",
+    "progress": 0,
+    "status": "Failed: HTTP Error 403: Forbidden",
+    "status_color": [
+     0.898,
+     0.2824,
+     0.302,
+     1.0
+    ],
+    "title": "Forbidden clip"
+   },
+   {
+    "action": "Retry",
+    "action2": "Remove",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "bar": [
+     0.7882,
+     0.8078,
+     0.8392,
+     1.0
+    ],
+    "key": "j<id>",
+    "progress": 0,
+    "status": "Cancelled",
+    "status_color": [
+     0.5412,
+     0.5608,
+     0.5961,
+     1.0
+    ],
+    "title": "Cancelled clip"
+   }
+  ],
+  "activity_summary": "1 paused  -  [color=#E5484D]1 failed[/color]",
+  "author": "Ibrahim Abdalla Sharif",
+  "auto_captions": true,
+  "can_clear": true,
+  "can_open_folder": true,
+  "center": [
+   590.0,
+   400.0
+  ],
+  "center_x": 590.0,
+  "center_y": 400.0,
+  "chip_labels": [
+   "All",
+   "Video",
+   "Audio",
+   "Torrents",
+   "Files"
+  ],
+  "collect_data": [
+   {
+    "action": "Get",
+    "action2": "Remove",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "chip": "Best available",
+    "chip2": "",
+    "chip_style": "ghost",
+    "key": "col:8",
+    "sub": "example.com",
+    "sub_color": [
+     0.5412,
+     0.5608,
+     0.5961,
+     1.0
+    ],
+    "thumb": "",
+    "title": "Watch later clip"
+   }
+  ],
+  "collect_note": "Tap Preview to see what a link is - title, length, qualities and size - before downloading it.\n\nDownloads continue in the background, even after VDL is closed.",
+  "collect_summary": "1 collected",
+  "continue_count": 0,
+  "detail_info": "",
+  "detail_key": "",
+  "detail_thumb": "",
+  "detail_title": "",
+  "disabled": false,
+  "folder": "~/Downloads/Videos",
+  "has_history": true,
+  "height": 800,
+  "is_android": false,
+  "library_category": "All",
+  "library_collapsed": false,
+  "library_data": [],
+  "library_empty": "Finished downloads appear here.",
+  "library_query": "",
+  "library_space": -1,
+  "library_summary": "",
+  "minimum_height": 0,
+  "minimum_size": [
+   212.0,
+   0
+  ],
+  "minimum_width": 212.0,
+  "motion_filter": {},
+  "notify": true,
+  "opacity": 1.0,
+  "orientation": "horizontal",
+  "padding": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "parallel_label": "3 at a time",
+  "parallel_values": [
+   "1 at a time",
+   "2 at a time",
+   "3 at a time",
+   "4 at a time",
+   "5 at a time"
+  ],
+  "player_label": "In VDL",
+  "player_values": [
+   "In VDL",
+   "Ask every time",
+   "In another app"
+  ],
+  "playlist": false,
+  "pos": [
+   0,
+   0
+  ],
+  "pos_hint": {},
+  "quality_label": "Best available",
+  "quality_values": [
+   "Best available",
+   "1080p",
+   "720p",
+   "480p",
+   "Audio only"
+  ],
+  "right": 1180,
+  "running": false,
+  "share_starts": true,
+  "size": [
+   1180,
+   800
+  ],
+  "size_hint": [
+   1,
+   1
+  ],
+  "size_hint_max": [
+   null,
+   null
+  ],
+  "size_hint_min": [
+   null,
+   null
+  ],
+  "size_hint_x": 1,
+  "size_hint_y": 1,
+  "spacing": 0,
+  "subtitle_langs_label": "English, then Swahili",
+  "subtitle_langs_values": [
+   "English, then Swahili",
+   "Swahili, then English",
+   "English only",
+   "Swahili only"
+  ],
+  "subtitle_mode_label": "Ask me",
+  "subtitle_mode_values": [
+   "Ask me",
+   "Automatic",
+   "Never"
+  ],
+  "tab": "collect",
+  "title_text": "Collect",
+  "top": 800,
+  "turbo": true,
+  "update_text": "Update available: v9.9.9  -  tap to download",
+  "wide": true,
+  "width": 1180,
+  "wifi_only": false,
+  "x": 0,
+  "y": 0
+ },
+ "2_activity": {
+  "activity_badge": "",
+  "activity_data": [
+   {
+    "action": "Resume",
+    "action2": "Cancel",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "bar": [
+     0.4902,
+     0.5137,
+     0.5529,
+     1.0
+    ],
+    "key": "j<id>",
+    "progress": 0.25,
+    "status": "Paused at 25% - tap Resume to continue",
+    "status_color": [
+     0.5412,
+     0.5608,
+     0.5961,
+     1.0
+    ],
+    "title": "Big lecture"
+   },
+   {
+    "action": "Retry",
+    "action2": "Remove",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "bar": [
+     0.898,
+     0.2824,
+     0.302,
+     1.0
+    ],
+    "key": "j<id>",
+    "progress": 0,
+    "status": "Failed: HTTP Error 403: Forbidden",
+    "status_color": [
+     0.898,
+     0.2824,
+     0.302,
+     1.0
+    ],
+    "title": "Forbidden clip"
+   },
+   {
+    "action": "Retry",
+    "action2": "Remove",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "bar": [
+     0.7882,
+     0.8078,
+     0.8392,
+     1.0
+    ],
+    "key": "j<id>",
+    "progress": 0,
+    "status": "Cancelled",
+    "status_color": [
+     0.5412,
+     0.5608,
+     0.5961,
+     1.0
+    ],
+    "title": "Cancelled clip"
+   }
+  ],
+  "activity_summary": "1 paused  -  [color=#E5484D]1 failed[/color]",
+  "author": "Ibrahim Abdalla Sharif",
+  "auto_captions": true,
+  "can_clear": true,
+  "can_open_folder": true,
+  "center": [
+   590.0,
+   400.0
+  ],
+  "center_x": 590.0,
+  "center_y": 400.0,
+  "chip_labels": [
+   "All",
+   "Video",
+   "Audio",
+   "Torrents",
+   "Files"
+  ],
+  "collect_data": [
+   {
+    "action": "Get",
+    "action2": "Remove",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "chip": "Best available",
+    "chip2": "",
+    "chip_style": "ghost",
+    "key": "col:8",
+    "sub": "example.com",
+    "sub_color": [
+     0.5412,
+     0.5608,
+     0.5961,
+     1.0
+    ],
+    "thumb": "",
+    "title": "Watch later clip"
+   }
+  ],
+  "collect_note": "Tap Preview to see what a link is - title, length, qualities and size - before downloading it.\n\nDownloads continue in the background, even after VDL is closed.",
+  "collect_summary": "1 collected",
+  "continue_count": 0,
+  "detail_info": "",
+  "detail_key": "",
+  "detail_thumb": "",
+  "detail_title": "",
+  "disabled": false,
+  "folder": "~/Downloads/Videos",
+  "has_history": true,
+  "height": 800,
+  "is_android": false,
+  "library_category": "All",
+  "library_collapsed": false,
+  "library_data": [],
+  "library_empty": "Finished downloads appear here.",
+  "library_query": "",
+  "library_space": -1,
+  "library_summary": "",
+  "minimum_height": 0,
+  "minimum_size": [
+   212.0,
+   0
+  ],
+  "minimum_width": 212.0,
+  "motion_filter": {},
+  "notify": true,
+  "opacity": 1.0,
+  "orientation": "horizontal",
+  "padding": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "parallel_label": "3 at a time",
+  "parallel_values": [
+   "1 at a time",
+   "2 at a time",
+   "3 at a time",
+   "4 at a time",
+   "5 at a time"
+  ],
+  "player_label": "In VDL",
+  "player_values": [
+   "In VDL",
+   "Ask every time",
+   "In another app"
+  ],
+  "playlist": false,
+  "pos": [
+   0,
+   0
+  ],
+  "pos_hint": {},
+  "quality_label": "Best available",
+  "quality_values": [
+   "Best available",
+   "1080p",
+   "720p",
+   "480p",
+   "Audio only"
+  ],
+  "right": 1180,
+  "running": false,
+  "share_starts": true,
+  "size": [
+   1180,
+   800
+  ],
+  "size_hint": [
+   1,
+   1
+  ],
+  "size_hint_max": [
+   null,
+   null
+  ],
+  "size_hint_min": [
+   null,
+   null
+  ],
+  "size_hint_x": 1,
+  "size_hint_y": 1,
+  "spacing": 0,
+  "subtitle_langs_label": "English, then Swahili",
+  "subtitle_langs_values": [
+   "English, then Swahili",
+   "Swahili, then English",
+   "English only",
+   "Swahili only"
+  ],
+  "subtitle_mode_label": "Ask me",
+  "subtitle_mode_values": [
+   "Ask me",
+   "Automatic",
+   "Never"
+  ],
+  "tab": "activity",
+  "title_text": "Activity",
+  "top": 800,
+  "turbo": true,
+  "update_text": "Update available: v9.9.9  -  tap to download",
+  "wide": true,
+  "width": 1180,
+  "wifi_only": false,
+  "x": 0,
+  "y": 0
+ },
+ "3_library": {
+  "activity_badge": "",
+  "activity_data": [
+   {
+    "action": "Resume",
+    "action2": "Cancel",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "bar": [
+     0.4902,
+     0.5137,
+     0.5529,
+     1.0
+    ],
+    "key": "j<id>",
+    "progress": 0.25,
+    "status": "Paused at 25% - tap Resume to continue",
+    "status_color": [
+     0.5412,
+     0.5608,
+     0.5961,
+     1.0
+    ],
+    "title": "Big lecture"
+   },
+   {
+    "action": "Retry",
+    "action2": "Remove",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "bar": [
+     0.898,
+     0.2824,
+     0.302,
+     1.0
+    ],
+    "key": "j<id>",
+    "progress": 0,
+    "status": "Failed: HTTP Error 403: Forbidden",
+    "status_color": [
+     0.898,
+     0.2824,
+     0.302,
+     1.0
+    ],
+    "title": "Forbidden clip"
+   },
+   {
+    "action": "Retry",
+    "action2": "Remove",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "bar": [
+     0.7882,
+     0.8078,
+     0.8392,
+     1.0
+    ],
+    "key": "j<id>",
+    "progress": 0,
+    "status": "Cancelled",
+    "status_color": [
+     0.5412,
+     0.5608,
+     0.5961,
+     1.0
+    ],
+    "title": "Cancelled clip"
+   }
+  ],
+  "activity_summary": "1 paused  -  [color=#E5484D]1 failed[/color]",
+  "author": "Ibrahim Abdalla Sharif",
+  "auto_captions": true,
+  "can_clear": true,
+  "can_open_folder": true,
+  "center": [
+   590.0,
+   400.0
+  ],
+  "center_x": 590.0,
+  "center_y": 400.0,
+  "chip_labels": [
+   "All  4",
+   "Video  2",
+   "Audio  1",
+   "Torrents  1",
+   "Files"
+  ],
+  "collect_data": [
+   {
+    "action": "Get",
+    "action2": "Remove",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "chip": "Best available",
+    "chip2": "",
+    "chip_style": "ghost",
+    "key": "col:8",
+    "sub": "example.com",
+    "sub_color": [
+     0.5412,
+     0.5608,
+     0.5961,
+     1.0
+    ],
+    "thumb": "",
+    "title": "Watch later clip"
+   }
+  ],
+  "collect_note": "Tap Preview to see what a link is - title, length, qualities and size - before downloading it.\n\nDownloads continue in the background, even after VDL is closed.",
+  "collect_summary": "1 collected",
+  "continue_count": 1,
+  "detail_info": "",
+  "detail_key": "",
+  "detail_thumb": "",
+  "detail_title": "",
+  "disabled": false,
+  "folder": "~/Downloads/Videos",
+  "has_history": true,
+  "height": 800,
+  "is_android": false,
+  "library_category": "All",
+  "library_collapsed": false,
+  "library_data": [
+   {
+    "action": "Remove",
+    "action2": "More",
+    "action2_style": "ghost",
+    "action_style": "ghost",
+    "icon": "library",
+    "key": "lib:4",
+    "missing": true,
+    "progress": 0,
+    "selected": false,
+    "sub": "file was deleted or moved  -  24 Nov 2025, 16:03",
+    "thumb": "",
+    "title": "Gone video"
+   },
+   {
+    "action": "Open",
+    "action2": "More",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "icon": "library",
+    "key": "lib:3",
+    "missing": false,
+    "progress": 0,
+    "selected": false,
+    "sub": "1.0 KB  -  24 Nov 2025, 16:02",
+    "thumb": "",
+    "title": "Ubuntu ISO"
+   },
+   {
+    "action": "Play",
+    "action2": "More",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "icon": "library",
+    "key": "lib:2",
+    "missing": false,
+    "progress": 0,
+    "selected": false,
+    "sub": "example.com  -  2.0 KB  -  24 Nov 2025, 16:01",
+    "thumb": "",
+    "title": "Taarab live"
+   },
+   {
+    "action": "Play",
+    "action2": "More",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "icon": "library",
+    "key": "lib:1",
+    "missing": false,
+    "progress": 0.2083,
+    "selected": false,
+    "sub": "CC  -  youtube  -  4.0 KB  -  24 Nov 2025, 16:00",
+    "thumb": "",
+    "title": "Serengeti migration"
+   }
+  ],
+  "library_empty": "Finished downloads appear here.",
+  "library_query": "",
+  "library_space": -1,
+  "library_summary": "4 downloads  -  7.0 KB",
+  "minimum_height": 0,
+  "minimum_size": [
+   212.0,
+   0
+  ],
+  "minimum_width": 212.0,
+  "motion_filter": {},
+  "notify": true,
+  "opacity": 1.0,
+  "orientation": "horizontal",
+  "padding": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "parallel_label": "3 at a time",
+  "parallel_values": [
+   "1 at a time",
+   "2 at a time",
+   "3 at a time",
+   "4 at a time",
+   "5 at a time"
+  ],
+  "player_label": "In VDL",
+  "player_values": [
+   "In VDL",
+   "Ask every time",
+   "In another app"
+  ],
+  "playlist": false,
+  "pos": [
+   0,
+   0
+  ],
+  "pos_hint": {},
+  "quality_label": "Best available",
+  "quality_values": [
+   "Best available",
+   "1080p",
+   "720p",
+   "480p",
+   "Audio only"
+  ],
+  "right": 1180,
+  "running": false,
+  "share_starts": true,
+  "size": [
+   1180,
+   800
+  ],
+  "size_hint": [
+   1,
+   1
+  ],
+  "size_hint_max": [
+   null,
+   null
+  ],
+  "size_hint_min": [
+   null,
+   null
+  ],
+  "size_hint_x": 1,
+  "size_hint_y": 1,
+  "spacing": 0,
+  "subtitle_langs_label": "English, then Swahili",
+  "subtitle_langs_values": [
+   "English, then Swahili",
+   "Swahili, then English",
+   "English only",
+   "Swahili only"
+  ],
+  "subtitle_mode_label": "Ask me",
+  "subtitle_mode_values": [
+   "Ask me",
+   "Automatic",
+   "Never"
+  ],
+  "tab": "library",
+  "title_text": "Library",
+  "top": 800,
+  "turbo": true,
+  "update_text": "Update available: v9.9.9  -  tap to download",
+  "wide": true,
+  "width": 1180,
+  "wifi_only": false,
+  "x": 0,
+  "y": 0
+ },
+ "4_detail": [
+  {
+   "actions": [
+    "Spaces",
+    "Remove from Library"
+   ],
+   "info": "999.0 B  -  24 Nov 2025, 16:03\n[color=#e08080]The file was deleted or moved[/color]",
+   "title": "Gone video"
+  },
+  {
+   "actions": [
+    "Open",
+    "Show in folder",
+    "Spaces",
+    "Remove from Library"
+   ],
+   "info": "1.0 KB  -  24 Nov 2025, 16:02\n[size=12sp]~/Downloads/Videos/Ubuntu ISO[/size]",
+   "title": "Ubuntu ISO"
+  },
+  {
+   "actions": [
+    "Play",
+    "Show in folder",
+    "Spaces",
+    "Remove from Library"
+   ],
+   "info": "example.com  -  2.0 KB  -  24 Nov 2025, 16:01\nSpaces: Entertainment\n[size=12sp]~/Downloads/Videos/Taarab live.mp3[/size]",
+   "title": "Taarab live"
+  },
+  {
+   "actions": [
+    "Play",
+    "Play from the beginning",
+    "Show in folder",
+    "Subtitles",
+    "Spaces",
+    "Remove from Library"
+   ],
+   "info": "youtube  -  4.0 KB  -  24 Nov 2025, 16:00\nWatched 2:05 of 10:00\nSpaces: Learning, Safari trips\nSubtitles available\n[size=12sp]~/Downloads/Videos/Serengeti migration.mp4[/size]",
+   "title": "Serengeti migration"
+  }
+ ],
+ "4_library_keys": [
+  "lib:4",
+  "lib:3",
+  "lib:2",
+  "lib:1"
+ ],
+ "5_settings": {
+  "activity_badge": "",
+  "activity_data": [
+   {
+    "action": "Resume",
+    "action2": "Cancel",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "bar": [
+     0.4902,
+     0.5137,
+     0.5529,
+     1.0
+    ],
+    "key": "j<id>",
+    "progress": 0.25,
+    "status": "Paused at 25% - tap Resume to continue",
+    "status_color": [
+     0.5412,
+     0.5608,
+     0.5961,
+     1.0
+    ],
+    "title": "Big lecture"
+   },
+   {
+    "action": "Retry",
+    "action2": "Remove",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "bar": [
+     0.898,
+     0.2824,
+     0.302,
+     1.0
+    ],
+    "key": "j<id>",
+    "progress": 0,
+    "status": "Failed: HTTP Error 403: Forbidden",
+    "status_color": [
+     0.898,
+     0.2824,
+     0.302,
+     1.0
+    ],
+    "title": "Forbidden clip"
+   },
+   {
+    "action": "Retry",
+    "action2": "Remove",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "bar": [
+     0.7882,
+     0.8078,
+     0.8392,
+     1.0
+    ],
+    "key": "j<id>",
+    "progress": 0,
+    "status": "Cancelled",
+    "status_color": [
+     0.5412,
+     0.5608,
+     0.5961,
+     1.0
+    ],
+    "title": "Cancelled clip"
+   }
+  ],
+  "activity_summary": "1 paused  -  [color=#E5484D]1 failed[/color]",
+  "author": "Ibrahim Abdalla Sharif",
+  "auto_captions": true,
+  "can_clear": true,
+  "can_open_folder": true,
+  "center": [
+   590.0,
+   400.0
+  ],
+  "center_x": 590.0,
+  "center_y": 400.0,
+  "chip_labels": [
+   "All  4",
+   "Video  2",
+   "Audio  1",
+   "Torrents  1",
+   "Files"
+  ],
+  "collect_data": [
+   {
+    "action": "Get",
+    "action2": "Remove",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "chip": "Best available",
+    "chip2": "",
+    "chip_style": "ghost",
+    "key": "col:8",
+    "sub": "example.com",
+    "sub_color": [
+     0.5412,
+     0.5608,
+     0.5961,
+     1.0
+    ],
+    "thumb": "",
+    "title": "Watch later clip"
+   }
+  ],
+  "collect_note": "Tap Preview to see what a link is - title, length, qualities and size - before downloading it.\n\nDownloads continue in the background, even after VDL is closed.",
+  "collect_summary": "1 collected",
+  "continue_count": 1,
+  "detail_info": "youtube  -  4.0 KB  -  24 Nov 2025, 16:00\nWatched 2:05 of 10:00\nSpaces: Learning, Safari trips\nSubtitles available\n[size=12sp]~/Downloads/Videos/Serengeti migration.mp4[/size]",
+  "detail_key": "lib:1",
+  "detail_thumb": "",
+  "detail_title": "Serengeti migration",
+  "disabled": false,
+  "folder": "~/Downloads/Videos",
+  "has_history": true,
+  "height": 800,
+  "is_android": false,
+  "library_category": "All",
+  "library_collapsed": false,
+  "library_data": [
+   {
+    "action": "Remove",
+    "action2": "More",
+    "action2_style": "ghost",
+    "action_style": "ghost",
+    "icon": "library",
+    "key": "lib:4",
+    "missing": true,
+    "progress": 0,
+    "selected": false,
+    "sub": "file was deleted or moved  -  24 Nov 2025, 16:03",
+    "thumb": "",
+    "title": "Gone video"
+   },
+   {
+    "action": "Open",
+    "action2": "More",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "icon": "library",
+    "key": "lib:3",
+    "missing": false,
+    "progress": 0,
+    "selected": false,
+    "sub": "1.0 KB  -  24 Nov 2025, 16:02",
+    "thumb": "",
+    "title": "Ubuntu ISO"
+   },
+   {
+    "action": "Play",
+    "action2": "More",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "icon": "library",
+    "key": "lib:2",
+    "missing": false,
+    "progress": 0,
+    "selected": false,
+    "sub": "example.com  -  2.0 KB  -  24 Nov 2025, 16:01",
+    "thumb": "",
+    "title": "Taarab live"
+   },
+   {
+    "action": "Play",
+    "action2": "More",
+    "action2_style": "ghost",
+    "action_style": "primary",
+    "icon": "library",
+    "key": "lib:1",
+    "missing": false,
+    "progress": 0.2083,
+    "selected": true,
+    "sub": "CC  -  youtube  -  4.0 KB  -  24 Nov 2025, 16:00",
+    "thumb": "",
+    "title": "Serengeti migration"
+   }
+  ],
+  "library_empty": "Finished downloads appear here.",
+  "library_query": "",
+  "library_space": -1,
+  "library_summary": "4 downloads  -  7.0 KB",
+  "minimum_height": 0,
+  "minimum_size": [
+   212.0,
+   0
+  ],
+  "minimum_width": 212.0,
+  "motion_filter": {},
+  "notify": true,
+  "opacity": 1.0,
+  "orientation": "horizontal",
+  "padding": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "parallel_label": "3 at a time",
+  "parallel_values": [
+   "1 at a time",
+   "2 at a time",
+   "3 at a time",
+   "4 at a time",
+   "5 at a time"
+  ],
+  "player_label": "In VDL",
+  "player_values": [
+   "In VDL",
+   "Ask every time",
+   "In another app"
+  ],
+  "playlist": false,
+  "pos": [
+   0,
+   0
+  ],
+  "pos_hint": {},
+  "quality_label": "Best available",
+  "quality_values": [
+   "Best available",
+   "1080p",
+   "720p",
+   "480p",
+   "Audio only"
+  ],
+  "right": 1180,
+  "running": false,
+  "share_starts": true,
+  "size": [
+   1180,
+   800
+  ],
+  "size_hint": [
+   1,
+   1
+  ],
+  "size_hint_max": [
+   null,
+   null
+  ],
+  "size_hint_min": [
+   null,
+   null
+  ],
+  "size_hint_x": 1,
+  "size_hint_y": 1,
+  "spacing": 0,
+  "subtitle_langs_label": "English, then Swahili",
+  "subtitle_langs_values": [
+   "English, then Swahili",
+   "Swahili, then English",
+   "English only",
+   "Swahili only"
+  ],
+  "subtitle_mode_label": "Ask me",
+  "subtitle_mode_values": [
+   "Ask me",
+   "Automatic",
+   "Never"
+  ],
+  "tab": "settings",
+  "title_text": "Settings",
+  "top": 800,
+  "turbo": true,
+  "update_text": "Update available: v9.9.9  -  tap to download",
+  "wide": true,
+  "width": 1180,
+  "wifi_only": false,
+  "x": 0,
+  "y": 0
+ },
+ "6_about": [
+  [
+   "VDL",
+   "Collect. Understand. Organize. Continue.  -  version 2.8.0",
+   "Made by",
+   "Ibrahim Abdalla Sharif",
+   "Follow me for updates and new projects",
+   "GitHub  -  @Hybrid9053",
+   "LinkedIn  -  Ibrahim Abdalla Sharif",
+   "Source code & new versions",
+   "Free & open source (MIT) - powered by yt-dlp, aria2 and Kivy.\nOnly download content you have the right to save.",
+   "Open-source licences",
+   "Close"
+  ]
+ ],
+ "7_narrow_wide_flag": false,
+ "7_sheet": [
+  [
+   [
+    "Gone video",
+    "Spaces",
+    "Details",
+    "Remove from Library"
+   ]
+  ],
+  [
+   [
+    "Ubuntu ISO",
+    "Show in folder",
+    "Spaces",
+    "Details",
+    "Remove from Library"
+   ]
+  ],
+  [
+   [
+    "Taarab live",
+    "Show in folder",
+    "Spaces",
+    "Details",
+    "Remove from Library"
+   ]
+  ],
+  [
+   [
+    "Serengeti migration",
+    "Play from the beginning",
+    "Show in folder",
+    "Subtitles",
+    "Spaces",
+    "Details",
+    "Remove from Library"
+   ]
+  ]
+ ],
+ "8_back": [
+  true,
+  "collect",
+  false
+ ]
+}

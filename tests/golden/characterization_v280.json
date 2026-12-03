@@ -1,0 +1,283 @@
+{
+ "cancelled": {
+  "action": "Retry",
+  "action2": "Remove",
+  "action2_style": "ghost",
+  "action_style": "primary",
+  "bar": [
+   0.788235294117647,
+   0.807843137254902,
+   0.8392156862745098,
+   1.0
+  ],
+  "progress": 0,
+  "status": "S:cancelled",
+  "status_color": [
+   0.5411764705882353,
+   0.5607843137254902,
+   0.596078431372549,
+   1.0
+  ],
+  "title": "T-cancelled"
+ },
+ "cancelled_batch_over": {
+  "action": "",
+  "action2": "",
+  "action2_style": "ghost",
+  "action_style": "ghost",
+  "bar": [
+   0.788235294117647,
+   0.807843137254902,
+   0.8392156862745098,
+   1.0
+  ],
+  "progress": 0,
+  "status": "Cancelled",
+  "status_color": [
+   0.5411764705882353,
+   0.5607843137254902,
+   0.596078431372549,
+   1.0
+  ],
+  "title": "T-queued"
+ },
+ "cancelling": {
+  "action": "",
+  "action2": "",
+  "action2_style": "ghost",
+  "action_style": "ghost",
+  "bar": [
+   0.788235294117647,
+   0.807843137254902,
+   0.8392156862745098,
+   1.0
+  ],
+  "progress": 0.4,
+  "status": "Cancelling...",
+  "status_color": [
+   0.5411764705882353,
+   0.5607843137254902,
+   0.596078431372549,
+   1.0
+  ],
+  "title": "T-downloading"
+ },
+ "failed": {
+  "action": "Retry",
+  "action2": "Remove",
+  "action2_style": "ghost",
+  "action_style": "primary",
+  "bar": [
+   0.8980392156862745,
+   0.2823529411764706,
+   0.30196078431372547,
+   1.0
+  ],
+  "progress": 0,
+  "status": "S:failed",
+  "status_color": [
+   0.8980392156862745,
+   0.2823529411764706,
+   0.30196078431372547,
+   1.0
+  ],
+  "title": "T-failed"
+ },
+ "listed": [
+  "b",
+  "retry"
+ ],
+ "merging": {
+  "action": "Cancel",
+  "action2": "",
+  "action2_style": "ghost",
+  "action_style": "danger",
+  "bar": [
+   0.788235294117647,
+   0.807843137254902,
+   0.8392156862745098,
+   1.0
+  ],
+  "progress": 1,
+  "status": "S:merging",
+  "status_color": [
+   0.788235294117647,
+   0.807843137254902,
+   0.8392156862745098,
+   1.0
+  ],
+  "title": "T-merging"
+ },
+ "paused": {
+  "action": "Resume",
+  "action2": "Cancel",
+  "action2_style": "ghost",
+  "action_style": "primary",
+  "bar": [
+   0.49019607843137253,
+   0.5137254901960784,
+   0.5529411764705883,
+   1.0
+  ],
+  "progress": 0.4,
+  "status": "S:paused",
+  "status_color": [
+   0.5411764705882353,
+   0.5607843137254902,
+   0.596078431372549,
+   1.0
+  ],
+  "title": "T-paused"
+ },
+ "paused_after_stop_over": {
+  "action": "",
+  "action2": "",
+  "action2_style": "ghost",
+  "action_style": "ghost",
+  "bar": [
+   0.788235294117647,
+   0.807843137254902,
+   0.8392156862745098,
+   1.0
+  ],
+  "progress": 0.4,
+  "status": "Paused",
+  "status_color": [
+   0.5411764705882353,
+   0.5607843137254902,
+   0.596078431372549,
+   1.0
+  ],
+  "title": "T-downloading"
+ },
+ "paused_no_total": {
+  "action": "Resume",
+  "action2": "Cancel",
+  "action2_style": "ghost",
+  "action_style": "primary",
+  "bar": [
+   0.49019607843137253,
+   0.5137254901960784,
+   0.5529411764705883,
+   1.0
+  ],
+  "progress": 0,
+  "status": "S:paused",
+  "status_color": [
+   0.5411764705882353,
+   0.5607843137254902,
+   0.596078431372549,
+   1.0
+  ],
+  "title": "T-paused"
+ },
+ "pausing": {
+  "action": "",
+  "action2": "",
+  "action2_style": "ghost",
+  "action_style": "ghost",
+  "bar": [
+   0.788235294117647,
+   0.807843137254902,
+   0.8392156862745098,
+   1.0
+  ],
+  "progress": 0.4,
+  "status": "Pausing...",
+  "status_color": [
+   0.5411764705882353,
+   0.5607843137254902,
+   0.596078431372549,
+   1.0
+  ],
+  "title": "T-downloading"
+ },
+ "queued": {
+  "action": "Pause",
+  "action2": "Cancel",
+  "action2_style": "danger",
+  "action_style": "ghost",
+  "bar": [
+   0.788235294117647,
+   0.807843137254902,
+   0.8392156862745098,
+   1.0
+  ],
+  "progress": 0,
+  "status": "S:queued",
+  "status_color": [
+   0.5411764705882353,
+   0.5607843137254902,
+   0.596078431372549,
+   1.0
+  ],
+  "title": "T-queued"
+ },
+ "retry_wait": {
+  "action": "Try now",
+  "action2": "Cancel",
+  "action2_style": "ghost",
+  "action_style": "primary",
+  "bar": [
+   0.49019607843137253,
+   0.5137254901960784,
+   0.5529411764705883,
+   1.0
+  ],
+  "progress": 0.4,
+  "status": "S:retry_wait",
+  "status_color": [
+   0.5411764705882353,
+   0.5607843137254902,
+   0.596078431372549,
+   1.0
+  ],
+  "title": "T-retry_wait"
+ },
+ "update_android_False": "Update available: v2.9.0  -  tap to download",
+ "update_android_False_noasset": "Update available: v2.9.0  -  tap to download",
+ "update_android_True": "Update available: VDL 2.9.0  -  tap to update",
+ "update_android_True_noasset": "Update available: v2.9.0  -  tap to download",
+ "waiting_network": {
+  "action": "Try now",
+  "action2": "Cancel",
+  "action2_style": "ghost",
+  "action_style": "primary",
+  "bar": [
+   0.49019607843137253,
+   0.5137254901960784,
+   0.5529411764705883,
+   1.0
+  ],
+  "progress": 0.4,
+  "status": "S:waiting_network",
+  "status_color": [
+   0.5411764705882353,
+   0.5607843137254902,
+   0.596078431372549,
+   1.0
+  ],
+  "title": "T-waiting_network"
+ },
+ "working": {
+  "action": "Pause",
+  "action2": "Cancel",
+  "action2_style": "danger",
+  "action_style": "ghost",
+  "bar": [
+   0.788235294117647,
+   0.807843137254902,
+   0.8392156862745098,
+   1.0
+  ],
+  "progress": 0.4,
+  "status": "S:downloading",
+  "status_color": [
+   0.788235294117647,
+   0.807843137254902,
+   0.8392156862745098,
+   1.0
+  ],
+  "title": "T-downloading"
+ }
+}
