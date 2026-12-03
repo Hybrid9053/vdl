@@ -54,7 +54,12 @@ fullscreen = 0
 # Storage permissions are only needed (and only requested) on Android 10 and older.
 android.permissions = android.permission.INTERNET, android.permission.ACCESS_NETWORK_STATE, android.permission.WAKE_LOCK, android.permission.FOREGROUND_SERVICE, android.permission.FOREGROUND_SERVICE_DATA_SYNC, android.permission.POST_NOTIFICATIONS, android.permission.REQUEST_INSTALL_PACKAGES, android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION, (name=android.permission.WRITE_EXTERNAL_STORAGE;maxSdkVersion=29), (name=android.permission.READ_EXTERNAL_STORAGE;maxSdkVersion=32)
 
+# Pinned (docs/BUILD.md): the values buildozer used by default for v2.8.0, now
+# stated so a newer buildozer cannot change them. Build-tools: tools/pins.env.
+android.api = 36
 android.minapi = 24
+android.ndk = 28c
+android.ndk_api = 24
 android.accept_sdk_license = True
 
 # Appear in Android's "Share" menu for links; reuse the open app when sharing

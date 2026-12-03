@@ -10,8 +10,10 @@
 #   VDL-v<version>-armeabi-v7a.apk   older 32-bit phones
 #   VDL-v<version>-x86_64.apk        Intel devices / emulators
 #   VDL-v<version>-all-devices.apk   one APK for everything (bigger)
+# Every build input is pinned in tools/pins.env (see docs/BUILD.md).
 set -euo pipefail
 cd "$(dirname "$0")"
+. tools/pins.env                  # BUILDOZER_IMAGE, ANDROID_BUILD_TOOLS, ...
 
 PROPS="${VDL_KEYS:-$HOME/vdl-keys/keystore.properties}"
 [ -f "$PROPS" ] || { echo "Signing config not found: $PROPS" >&2; exit 1; }
@@ -34,13 +36,15 @@ docker run --rm \
   -e P4A_RELEASE_KEYSTORE -e P4A_RELEASE_KEYALIAS \
   -e P4A_RELEASE_KEYSTORE_PASSWD -e P4A_RELEASE_KEYALIAS_PASSWD \
   -e GRADLE_USER_HOME=/home/user/.gradle \
-  kivy/buildozer android release
+  -e PIP_CONSTRAINT=/home/user/hostcwd/tools/android-constraints.txt \
+  "$BUILDOZER_IMAGE" android release
+tools/check_build_env.sh "$HOME/.buildozer"
 
 APK="$(ls -t bin/*-release.apk | head -1)"
 cp "$APK" "dist/VDL-v$VERSION-all-devices.apk"
 
 # Small per-CPU APKs, re-signed with the same key
-BUILD_TOOLS="$(ls -d "$HOME"/.buildozer/android/platform/android-sdk/build-tools/*/ | sort -V | tail -1)"
+BUILD_TOOLS="$HOME/.buildozer/android/platform/android-sdk/build-tools/$ANDROID_BUILD_TOOLS"
 KS_PASS="$P4A_RELEASE_KEYSTORE_PASSWD" KEY_PASS="$P4A_RELEASE_KEYALIAS_PASSWD" \
   python3 tools/split_apk.py "dist/VDL-v$VERSION-all-devices.apk" dist "VDL-v$VERSION" \
     --build-tools "$BUILD_TOOLS" --keystore "$STORE_FILE" \

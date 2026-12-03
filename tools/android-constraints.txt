@@ -1,0 +1,18 @@
+# Exact versions of the pure-Python packages python-for-android resolves from
+# PyPI for the APK (Kivy's recipe asks for certifi, chardet, idna, requests,
+# urllib3 and filetype without versions; buildozer.spec asks for certifi).
+# Without these pins every build would take whatever is newest on PyPI.
+#
+# Used as PIP_CONSTRAINT inside the build container (build-apk.sh and
+# .github/workflows/build-apk.yml). Versions verified against the v2.8.0 release
+# build log and against the packages inside the published v2.8.0 APK.
+# chardet is installed but left out of the APK (android_res/blacklist.txt); it
+# is pinned so the resolution itself is identical to v2.8.0's.
+certifi==2026.11.20
+chardet==7.7.0
+charset-normalizer==3.5.3
+filetype==1.2.0
+idna==3.20
+requests==2.34.2
+six==1.17.0
+urllib3==2.8.0

@@ -20,12 +20,30 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+. tools/pins.env                              # P4A_URL, P4A_COMMIT
+
+# python-for-android at exactly the pinned commit (tools/pins.env). It is checked
+# out as a local branch "master" with origin = P4A_URL, which is what buildozer
+# expects (default p4a.url/p4a.branch), so buildozer reuses it and never pulls.
+# (buildozer's own p4a.commit option is NOT used: it runs "git reset --hard",
+# which would throw away the fixes below.)
 P4A_DIR=".buildozer/android/platform/python-for-android"
 if [ ! -d "$P4A_DIR/.git" ]; then
-  mkdir -p "$(dirname "$P4A_DIR")"
-  git clone --depth 1 -b master --single-branch \
-    https://github.com/kivy/python-for-android.git "$P4A_DIR"
+  mkdir -p "$P4A_DIR"
+  git -C "$P4A_DIR" init -q
+  git -C "$P4A_DIR" remote add origin "$P4A_URL"
+  git -C "$P4A_DIR" fetch -q --depth 1 origin "$P4A_COMMIT"
+  git -C "$P4A_DIR" checkout -q -b master FETCH_HEAD
 fi
+P4A_HEAD="$(git -C "$P4A_DIR" rev-parse HEAD)"
+P4A_ORIGIN="$(git -C "$P4A_DIR" config --get remote.origin.url)"
+if [ "$P4A_HEAD" != "$P4A_COMMIT" ] || [ "$P4A_ORIGIN" != "$P4A_URL" ]; then
+  echo "python-for-android in $P4A_DIR is $P4A_HEAD from $P4A_ORIGIN," >&2
+  echo "but tools/pins.env pins $P4A_COMMIT from $P4A_URL." >&2
+  echo "Delete $P4A_DIR (it is re-created at the pinned commit) and run again." >&2
+  exit 1
+fi
+echo "python-for-android: $P4A_HEAD (pinned)"
 
 python3 - "$P4A_DIR/pythonforandroid/build.py" <<'PY'
 import sys

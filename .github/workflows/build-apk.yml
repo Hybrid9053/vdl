@@ -1,8 +1,9 @@
 name: Build Android APK
 
 # Runs when you push a version tag (e.g. v2.1.0) or press "Run workflow" in
-# the Actions tab. Each run bundles the newest yt-dlp, so re-running it is
-# also how the app picks up fixes when a website changes.
+# the Actions tab. Every build input is pinned (tools/pins.env, buildozer.spec,
+# tools/android-constraints.txt and the action commits below; see docs/BUILD.md),
+# so re-running it rebuilds the same app. A newer yt-dlp is a pin change.
 #
 # Signing: if the repository secrets below exist, the APK is signed with the
 # permanent release key, so new versions install as updates over old ones.
@@ -19,16 +20,19 @@ permissions:
 
 jobs:
   apk:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      - name: Load build pins (tools/pins.env)
+        run: grep -E '^[A-Z0-9_]+=' tools/pins.env >> "$GITHUB_ENV"
 
       - name: Read app version
         run: echo "VERSION=$(sed -nE 's/^__version__ = "(.*)"/\1/p' vdl_core.py)" >> "$GITHUB_ENV"
 
       - name: Cache Android SDK/NDK
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
           path: ~/.buildozer
           key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
@@ -37,7 +41,7 @@ jobs:
       # Gradle's downloads (Android build tools from Maven Central). Caching them
       # avoids "429 Too Many Requests" from Maven Central on shared CI runners.
       - name: Cache Gradle downloads
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
           path: ~/.gradle
           key: gradle-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
@@ -46,14 +50,14 @@ jobs:
       - name: Prepare Android build (p4a fixes, aria2, yt_dlp.zip)
         run: tools/prepare_android.sh
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
-          python-version: "3.12"
+          python-version: ${{ env.CI_PYTHON }}
 
       # Never ship something untested: the same unit tests as the Tests workflow
       - name: Run unit tests
         run: |
-          pip install -r requirements.txt
+          pip install -r requirements.txt "yt-dlp==$YTDLP_VERSION"
           python -m unittest discover -s tests
 
       - name: Restore release signing key
@@ -90,7 +94,8 @@ jobs:
               -e P4A_RELEASE_KEYSTORE -e P4A_RELEASE_KEYSTORE_PASSWD \
               -e P4A_RELEASE_KEYALIAS -e P4A_RELEASE_KEYALIAS_PASSWD \
               -e GRADLE_USER_HOME=/home/user/.gradle \
-              kivy/buildozer android release
+              -e PIP_CONSTRAINT=/home/user/hostcwd/tools/android-constraints.txt \
+              "$BUILDOZER_IMAGE" android release
             cp "$(ls -t bin/*-release.apk | head -1)" "dist/VDL-v$VERSION-all-devices.apk"
           else
             docker run --rm \
@@ -98,10 +103,12 @@ jobs:
               -v "$HOME/.gradle":/home/user/.gradle \
               -v "$PWD":/home/user/hostcwd \
               -e GRADLE_USER_HOME=/home/user/.gradle \
-              kivy/buildozer android debug
+              -e PIP_CONSTRAINT=/home/user/hostcwd/tools/android-constraints.txt \
+              "$BUILDOZER_IMAGE" android debug
             cp "$(ls -t bin/*-debug.apk | head -1)" "dist/VDL-v$VERSION-debug.apk"
           fi
           ls -l dist
+          tools/check_build_env.sh "$HOME/.buildozer"
 
       - name: Split into small per-CPU APKs (same signing key)
         if: env.SIGNED == '1'
@@ -110,7 +117,7 @@ jobs:
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          BUILD_TOOLS="$(ls -d "$HOME"/.buildozer/android/platform/android-sdk/build-tools/*/ | sort -V | tail -1)"
+          BUILD_TOOLS="$HOME/.buildozer/android/platform/android-sdk/build-tools/$ANDROID_BUILD_TOOLS"
           mkdir -p dist/split
           python3 tools/split_apk.py "dist/VDL-v$VERSION-all-devices.apk" dist/split "VDL-v$VERSION" \
             --build-tools "$BUILD_TOOLS" --keystore "$RUNNER_TEMP/keys/release.keystore" \
@@ -121,7 +128,7 @@ jobs:
       - name: Verify APKs before publishing
         if: env.SIGNED == '1'
         run: |
-          export BUILD_TOOLS="$(ls -d "$HOME"/.buildozer/android/platform/android-sdk/build-tools/*/ | sort -V | tail -1)"
+          export BUILD_TOOLS="$HOME/.buildozer/android/platform/android-sdk/build-tools/$ANDROID_BUILD_TOOLS"
           mkdir -p dist/check
           cp dist/*.apk dist/split/*.apk dist/check/
           tools/verify_release.sh --dir dist/check "$VERSION"
@@ -132,7 +139,7 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/keys"
 
       - name: Upload APK as workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: VDL-v${{ env.VERSION }}-apk
           path: dist/**/*.apk
@@ -145,7 +152,7 @@ jobs:
 
       - name: Attach universal APK to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
         with:
           files: dist/*.apk
           body_path: release-notes.md
@@ -153,6 +160,6 @@ jobs:
 
       - name: Attach per-CPU APKs to the GitHub Release
         if: startsWith(github.ref, 'refs/tags/') && env.SIGNED == '1'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
         with:
           files: dist/split/*.apk

@@ -19,6 +19,7 @@ else
   TAG="${1:?usage: verify_release.sh vX.Y.Z [emulator-serial]}"
   SERIAL="${2:-}"
 fi
+PIN_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="Hybrid9053/vdl"
 PKG="org.vdlapp.vdl"
 EXPECTED_CERT="ebb26f7a40b96203e240c9213bf31698fd47ec2c04ad94e6ad308761c4303941"
@@ -85,6 +86,47 @@ for apk in "$WORK"/*.apk; do
   if [ "$(printf '%s\n' 2.7.0 "$VERSION" | sort -V | head -1)" = 2.7.0 ]; then    # in-app player (Media3)
     unzip -p "$apk" AndroidManifest.xml 2>/dev/null | LC_ALL=C grep -aq "V.d.l.P.l.a.y.e.r.A.c.t.i.v.i.t.y" \
       && ok "player screen declared" || bad "VdlPlayerActivity missing from the manifest"
+  fi
+  # Pinned build inputs (v2.9.0+ checkout; the v2.8.0 release was built with the
+  # same values, so it is checked too). Run from the checkout the APK was built from.
+  if [ -f "$PIN_DIR/tools/android-constraints.txt" ] && [ "$(printf '%s\n' 2.8.0 "$VERSION" | sort -V | head -1)" = 2.8.0 ]; then
+    api="$(sed -nE 's/^android\.api *= *([0-9]+) *$/\1/p' "$PIN_DIR/buildozer.spec")"
+    grep -q "targetSdkVersion:'$api'" <<<"$badging" && grep -q "compileSdkVersion='$api'" <<<"$badging" \
+      && ok "target/compile SDK $api (buildozer.spec)" || bad "target/compile SDK is not $api"
+    pins_out="$(python3 - "$apk" "$PIN_DIR" $abis <<'PY'
+import io, re, sys, tarfile, zipfile
+apk, pin_dir, abis = sys.argv[1], sys.argv[2], sys.argv[3:]
+norm = lambda n: re.sub(r"[-_.]+", "-", n).lower()
+want = {}
+for line in open(f"{pin_dir}/tools/android-constraints.txt"):
+    line = line.split("#")[0].strip()
+    if line:
+        name, ver = line.split("==")
+        want[norm(name)] = ver
+pins = dict(l.strip().split("=", 1) for l in open(f"{pin_dir}/tools/pins.env")
+            if re.match(r"^[A-Z0-9_]+=", l))
+problems = []
+with zipfile.ZipFile(apk) as z:
+    for abi in abis:
+        with tarfile.open(fileobj=io.BytesIO(z.read(f"lib/{abi}/libpybundle.so"))) as t:
+            found = {}
+            for n in t.getnames():
+                m = re.search(r"([^/]+)-([^-/]+)\.dist-info$", n)
+                if m:
+                    found[norm(m.group(1))] = m.group(2)
+        for name, ver in found.items():
+            if name in want and want[name] != ver:
+                problems.append(f"{abi}: {name} {ver}, pinned {want[name]}")
+        if not set(want) - {"chardet"} <= set(found):
+            problems.append(f"{abi}: missing {sorted(set(want) - {'chardet'} - set(found))}")
+    with tarfile.open(fileobj=io.BytesIO(z.read("assets/private.tar"))) as t:
+        ytz = zipfile.ZipFile(io.BytesIO(t.extractfile("yt_dlp.zip").read()))
+    if pins["YTDLP_VERSION"].encode() not in ytz.read("yt_dlp/version.pyc"):
+        problems.append(f"yt_dlp.zip is not yt-dlp {pins['YTDLP_VERSION']}")
+print("\n".join(problems) if problems else "OK")
+PY
+)"
+    [ "$pins_out" = "OK" ] && ok "bundled Python packages and yt-dlp match the pins" || bad "pins: $pins_out"
   fi
   for abi in $abis; do      # history database (v2.6+) needs Python's sqlite3 module
     bundle="$(unzip -p "$apk" "lib/$abi/libpybundle.so" | gunzip 2>/dev/null | tar -t 2>/dev/null)"
