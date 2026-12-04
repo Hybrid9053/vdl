@@ -24,3 +24,36 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: CLI smoke test
         run: python vdl.py --version
+
+  gui:
+    # The desktop GUI tests (tests/test_gui_smoke.py, test_characterization.py,
+    # test_download_hook.py) under a virtual display. They need a display, so the
+    # headless "test" job above skips them. Run inside a fixed image, the one the
+    # job was verified with locally (v2.9.0 WP2 follow-up, docs/V2.9-TEST-REPORT.md).
+    # The tmpfs hides the host VM's input devices: inside a container Kivy would
+    # otherwise find them listed but not openable, and its input thread crashes.
+    runs-on: ubuntu-26.04
+    container:
+      image: python@sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d  # python:3.10-slim
+      options: --mount type=tmpfs,destination=/sys/class/input
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - name: Install virtual display and clipboard tool
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb xauth xclip libgl1 libegl1 libmtdev1
+      - name: Install dependencies
+        # Kivy 2.3.2: the version the v2.8.0 golden screens were recorded with.
+        run: pip install -r requirements-gui.txt "kivy[base]==2.3.2"
+      - name: GUI tests (must run, not skip)
+        shell: bash
+        run: |
+          set -o pipefail
+          xvfb-run -a -s "-screen 0 1920x1080x24" python -m unittest -v \
+            tests.test_gui_smoke tests.test_characterization tests.test_download_hook 2>&1 | tee gui.log
+          # A skip would mean no display was found: that is a failure here.
+          grep -qx "OK" gui.log || { echo "GUI tests were skipped or did not pass"; exit 1; }
+      - name: Full suite with a display
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" python -m unittest discover -s tests -v

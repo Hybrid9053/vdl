@@ -22,7 +22,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 GOLDEN = os.path.join(HERE, "golden", "gui_v280.json")
 
 
+def _same_number(a, b):
+    return (isinstance(a, (int, float)) and isinstance(b, (int, float))
+            and not isinstance(a, bool) and not isinstance(b, bool) and a == b)
+
+
 def _diff(a, b, path=""):
+    if _same_number(a, b):                 # 800 and 800.0: same value, window-system type
+        return []
     if type(a) is not type(b):
         return [f"{path}: {a!r} -> {b!r}"]
     if isinstance(a, dict):

@@ -100,7 +100,12 @@ class SnapshotApp(main.VDLApp):
                       self.s_settings, self.s_about, self.s_narrow, self.s_sheet, self.s_back, self.s_end]
         Clock.schedule_once(self.next_step, 3)
 
-    def next_step(self, dt):
+    def next_step(self, dt, waited=0.0):
+        # VDL repaints (opacity 0.99 -> 1 for 50 ms) after a clock gap; slow virtual
+        # displays cause such gaps. Capture once that repaint is over (max 5 s).
+        if self.root_widget.opacity != 1 and waited < 5:
+            Clock.schedule_once(lambda dt: self.next_step(dt, waited + 0.1), 0.1)
+            return
         step = self.steps.pop(0)
         step()
         if self.steps:
