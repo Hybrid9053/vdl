@@ -1,0 +1,228 @@
+"""
+v2.9.0 WP4: Root (main.py) is split into screen-area mixins, unchanged.
+
+Root inherits plain mixin classes (vdl_dialogs.py, vdl_ctl_*.py) that hold
+methods moved word for word from v2.8.0's Root. These tests prove:
+
+* the same methods: Root plus its mixins has exactly v2.8.0 Root's methods,
+  each statement for statement v2.8.0's (decorators included); git tag
+  v2.8.0 needed, skipped without it (shallow CI checkout);
+* every method is defined once (no name in two classes, so the method
+  resolution order can never pick a different one);
+* the mixins are plain: no base class, no __init__, no class attributes, no
+  super() - nothing to initialise, and Root's Kivy properties stay on Root;
+* every global name a moved method uses exists in its new module (a missing
+  import would only fail when the method runs);
+* no mixin imports main (main.py runs as __main__: importing it again would
+  start a second copy) and the mixin modules import each other without cycles;
+* every module-level name of v2.8.0's main.py is still a name of main.py, so
+  `main.X` keeps working for anything that uses it.
+"""
+
+import ast
+import builtins
+import os
+import subprocess
+import symtable
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+
+def read(name):
+    with open(os.path.join(ROOT, name)) as f:
+        return f.read()
+
+
+def v280_main():
+    try:
+        return subprocess.run(["git", "show", "v2.8.0:main.py"], cwd=ROOT,
+                              capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def class_node(tree, name):
+    return next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name)
+
+
+def methods(cls):
+    return {n.name: n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+
+def top_level_names(tree):
+    names = set()
+    for n in tree.body:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(n.name)
+        elif isinstance(n, ast.Assign):
+            names |= {t.id for t in n.targets if isinstance(t, ast.Name)}
+        elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
+            names.add(n.target.id)
+        elif isinstance(n, ast.Import):
+            names |= {(a.asname or a.name).split(".")[0] for a in n.names}
+        elif isinstance(n, ast.ImportFrom):
+            names |= {a.asname or a.name for a in n.names}
+    return names
+
+
+def mixins():
+    """[(module, class name, ast.ClassDef)] in Root's base order (without BoxLayout)."""
+    tree = ast.parse(read("main.py"))
+    where = {}
+    for n in tree.body:
+        if isinstance(n, ast.ImportFrom) and n.module:
+            for a in n.names:
+                where[a.asname or a.name] = n.module
+    out = []
+    for base in class_node(tree, "Root").bases:
+        name = ast.unparse(base)
+        if name == "BoxLayout":
+            continue
+        module = where[name]
+        out.append((module, name, class_node(ast.parse(read(module + ".py")), name)))
+    return out
+
+
+def all_root_methods():
+    """name -> [(owner, FunctionDef)] for Root's own methods and its mixins'."""
+    found = {}
+    owners = [("main.Root", class_node(ast.parse(read("main.py")), "Root"))]
+    owners += [(f"{m}.{c}", node) for m, c, node in mixins()]
+    for owner, node in owners:
+        for name, fn in methods(node).items():
+            found.setdefault(name, []).append((owner, fn))
+    return found
+
+
+def global_names_used(module_source, filename, class_name):
+    """Global names read by the methods of class_name (lambdas and nested functions included)."""
+    table = symtable.symtable(module_source, filename, "exec")
+    cls = next(c for c in table.get_children() if c.get_name() == class_name)
+    used = set()
+
+    def walk(t):
+        for s in t.get_symbols():
+            if s.is_global() and s.is_referenced():
+                used.add(s.get_name())
+        for c in t.get_children():
+            walk(c)
+    for child in cls.get_children():
+        walk(child)
+    return used
+
+
+class SameMethodsAsV280(unittest.TestCase):
+    def test_every_method_is_v280s(self):
+        released = v280_main()
+        if released is None:
+            self.skipTest("git or tag v2.8.0 not available (shallow CI checkout)")
+        old = methods(class_node(ast.parse(released), "Root"))
+        now = all_root_methods()
+        self.assertEqual(sorted(now), sorted(old), "Root's method names differ from v2.8.0")
+        for name, fn in old.items():
+            with self.subTest(method=name):
+                (owner, new), = now[name]
+                self.assertEqual(ast.dump(new), ast.dump(fn), f"{name} ({owner}) changed")
+
+    def test_root_class_body_otherwise_unchanged(self):
+        # the Kivy properties and class attributes stay on Root, exactly as in v2.8.0
+        released = v280_main()
+        if released is None:
+            self.skipTest("git or tag v2.8.0 not available (shallow CI checkout)")
+        attrs = lambda cls: [ast.dump(n) for n in cls.body if not isinstance(n, ast.FunctionDef)]  # noqa: E731
+        self.assertEqual(attrs(class_node(ast.parse(read("main.py")), "Root")),
+                         attrs(class_node(ast.parse(released), "Root")))
+
+
+class DefinedOnce(unittest.TestCase):
+    def test_no_method_in_two_classes(self):
+        twice = {n: [o for o, _ in v] for n, v in all_root_methods().items() if len(v) > 1}
+        self.assertFalse(twice, f"defined more than once: {twice}")
+
+    def test_bases_are_the_mixins_then_boxlayout(self):
+        bases = [ast.unparse(b) for b in class_node(ast.parse(read("main.py")), "Root").bases]
+        self.assertEqual(bases[-1], "BoxLayout")
+        self.assertEqual(bases[:-1], [c for _, c, _ in mixins()])
+        self.assertEqual(len(set(bases)), len(bases))
+
+
+class PlainMixins(unittest.TestCase):
+    def test_nothing_to_initialise(self):
+        for module, name, node in mixins():
+            with self.subTest(mixin=name):
+                self.assertEqual(node.bases, [], "a mixin has no base class")
+                self.assertEqual(node.keywords, [])
+                self.assertEqual(node.decorator_list, [])
+                for item in node.body:
+                    docstring = isinstance(item, ast.Expr) and isinstance(item.value, ast.Constant)
+                    self.assertTrue(isinstance(item, ast.FunctionDef) or docstring,
+                                    f"{name}: only methods allowed, found {ast.unparse(item)[:60]}")
+                self.assertNotIn("__init__", methods(node))
+                self.assertNotIn("super(", ast.unparse(node))
+
+
+class ImportsResolve(unittest.TestCase):
+    def test_every_global_a_method_uses_exists_in_its_module(self):
+        cases = [("main.py", "Root")] + [(m + ".py", c) for m, c, _ in mixins()]
+        for filename, cls in cases:
+            source = read(filename)
+            defined = top_level_names(ast.parse(source))
+            missing = sorted(n for n in global_names_used(source, filename, cls)
+                             if n not in defined and not hasattr(builtins, n))
+            with self.subTest(module=filename):
+                self.assertFalse(missing, f"{filename}: names used by {cls} but not defined: {missing}")
+
+    def test_no_mixin_imports_main_and_no_cycles(self):
+        graph = {}
+        for module, _, _ in mixins():
+            tree = ast.parse(read(module + ".py"))
+            deps = set()
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Import):
+                    deps |= {a.name.split(".")[0] for a in n.names}
+                elif isinstance(n, ast.ImportFrom) and n.module:
+                    deps.add(n.module.split(".")[0])
+            self.assertNotIn("main", deps, f"{module} imports main")
+            graph[module] = deps
+
+        def visit(module, path):
+            self.assertNotIn(module, path, f"import cycle: {' -> '.join(path + [module])}")
+            for dep in graph.get(module, ()):
+                visit(dep, path + [module])
+        for module in graph:
+            visit(module, [])
+
+    def test_v280_module_names_still_in_main(self):
+        released = v280_main()
+        if released is None:
+            self.skipTest("git or tag v2.8.0 not available (shallow CI checkout)")
+        gone = top_level_names(ast.parse(released)) - top_level_names(ast.parse(read("main.py")))
+        # WP3 removed main.py's unused `import shutil` (its only user moved to
+        # vdl_android, which imports shutil itself; reported in the WP3 section
+        # of docs/V2.9-TEST-REPORT.md). Everything else must still be there.
+        self.assertEqual(sorted(gone), ["shutil"], "no longer available as main.<name>")
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"),
+                     "needs a display (Kivy window)")
+class RealClass(unittest.TestCase):
+    def test_root_resolves_every_v280_method(self):
+        sys.path.insert(0, ROOT)
+        import main
+        names = all_root_methods()
+        for name in names:
+            with self.subTest(method=name):
+                self.assertTrue(callable(getattr(main.Root, name)) or isinstance(
+                    getattr(main.Root, name), property))
+        for module, cls, _ in mixins():
+            mixin = getattr(sys.modules[module], cls)
+            self.assertIn(mixin, main.Root.__mro__)
+            self.assertLess(main.Root.__mro__.index(mixin),
+                            main.Root.__mro__.index(main.BoxLayout), "mixins come before BoxLayout")
+
+
+if __name__ == "__main__":
+    unittest.main()

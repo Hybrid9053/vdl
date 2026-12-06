@@ -217,6 +217,7 @@ vdl/
 ├── vdl_legacy.py        # Finds downloads from before the history (one-time import)
 ├── vdl_update.py        # In-app updates: pick, download and check the release APK
 ├── vdl_android.py       # Android glue: folders, Java classes, notifications, background service, links
+├── vdl_dialogs.py       # Small shared dialogs: choice sheet, text prompt, confirmation
 ├── vdl_ui.py            # Look: colours, icons, screens (Kivy)
 ├── android_muxer.py     # Merges video+audio on Android with MediaMuxer (no ffmpeg)
 ├── buildozer.spec       # Android build configuration
