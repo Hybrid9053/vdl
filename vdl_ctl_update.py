@@ -135,7 +135,8 @@ class UpdateMixin:
             Clock.unschedule(self._update_watch)
             reason = status.split(":", 1)[1] if ":" in status else ""
             self._update_failed(tr("Update cancelled") if reason == "cancelled"
-                                else tr("Android could not install the update") + (f" ({reason})" if reason else ""))
+                                else tr("Android could not install the update")
+                                + (f" ({reason})" if reason else ""))
         elif status == "success":
             Clock.unschedule(self._update_watch)
             self.update_text = tr("Updated - please reopen VDL")

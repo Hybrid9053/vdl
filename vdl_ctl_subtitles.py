@@ -23,6 +23,7 @@ import vdl_core as core
 import vdl_files
 import vdl_subtitles as subs
 import vdl_ui as ui
+from vdl_i18n import tr
 
 SUB_MODE_LABELS = {"ask": "Ask me", "auto": "Automatic", "never": "Never"}
 SUB_MODE_KEYS = {v: k for k, v in SUB_MODE_LABELS.items()}
@@ -58,12 +59,12 @@ class SubtitlesMixin:
         if item_id in self._asked_subtitles:
             self._asked_subtitles.discard(item_id)
             if problem:
-                self._say_soon(f"Subtitles: {problem}")
+                self._say_soon(tr("Subtitles: {problem}", problem=problem))
             elif saved:
-                self._say_soon("Subtitles added: " + ", ".join(subs.label(x["language"], x["kind"])
+                self._say_soon(tr("Subtitles added: ") + ", ".join(subs.label(x["language"], x["kind"])
                                                               for x in saved))
             else:
-                self._say_soon("No subtitles in your languages for this video")
+                self._say_soon(tr("No subtitles in your languages for this video"))
 
     def _subtitles_after_download(self, job):  # (download thread)
         """Automatic mode, or the subtitles chosen on the Preview card."""
@@ -114,10 +115,10 @@ class SubtitlesMixin:
             return ""
         chosen = self._subtitle_choice(meta)
         if not chosen:
-            return "Subtitles: off"
+            return tr("Subtitles: off")
         names = [subs.label(subs.base_language(c), k, translated=bool(t)).replace(" (from None)", "")
                  for c, k, t in chosen]
-        return "CC: " + ", ".join(n.replace(" (subtitles)", "") for n in names)
+        return tr("CC: ") + ", ".join(n.replace(" (subtitles)", "") for n in names)
 
     def collect_subtitle_chip(self, key, row):
         item = self.collect_items.get(key)
@@ -127,7 +128,7 @@ class SubtitlesMixin:
         from kivy.uix.dropdown import DropDown
         dropdown = DropDown(auto_width=False, width=dp(260))
         chosen = self._subtitle_choice(meta)
-        for text, pick in [("No subtitles", None)] + self._subtitle_options(meta):
+        for text, pick in [(tr("No subtitles"), None)] + self._subtitle_options(meta):
             button = ui.FlatButton(text=text, size_hint_y=None, height=dp(44), font_size="13sp")
             selected = (pick is None and not chosen) or (pick is not None and pick in chosen)
             button.style = "primary" if selected else "ghost"
@@ -155,16 +156,17 @@ class SubtitlesMixin:
             rows = []
         ids = {os.path.abspath(r["path"]): r["id"] for r in rows if r.get("path")}
         have = subs.subtitles_for_player(rows, target, site=entry.get("site"))
-        buttons = [((f"Delete  {s['label']}" if s["vdl_file"] else f"Hide  {s['label']}"),
+        buttons = [((tr("Delete  {label}", label=s['label']) if s["vdl_file"]
+                     else tr("Hide  {label}", label=s['label'])),
                     lambda s=s: self._remove_subtitle(entry, s, ids), "ghost") for s in have]
         url = entry.get("url") or ""
         if self.subtitle_fetcher is not None and url.startswith(("http://", "https://")):
-            buttons.append(("Get from the source", lambda: self._subtitles_from_source(key), "primary"))
-        buttons.append(("Pick a subtitle file", lambda: self.pick_subtitle_file(key), "ghost"))
-        note = ("No subtitles yet." if not have else
-                "Subtitles marked \"automatic captions\" or \"machine-translated\" are made by a computer "
-                "and can contain mistakes.")
-        self._sheet("Subtitles", buttons, note=note)
+            buttons.append((tr("Get from the source"), lambda: self._subtitles_from_source(key), "primary"))
+        buttons.append((tr("Pick a subtitle file"), lambda: self.pick_subtitle_file(key), "ghost"))
+        note = (tr("No subtitles yet.") if not have else
+                tr("Subtitles marked \"automatic captions\" or \"machine-translated\" are made by a computer "
+                   "and can contain mistakes."))
+        self._sheet(tr("Subtitles"), buttons, note=note)
 
     def _remove_subtitle(self, entry, sub, ids):
         """VDL's own subtitle files are deleted; a file the user put there is only hidden."""
@@ -184,17 +186,20 @@ class SubtitlesMixin:
                     self.history.hide_subtitle(entry["id"], sub["path"])
             except Exception as e:
                 print("VDL: could not remove the subtitle:", repr(e))
-                self.say("Could not remove the subtitle - please try again")
+                self.say(tr("Could not remove the subtitle - please try again"))
                 return
-            self.say("Subtitle deleted" if own else "Subtitle hidden - your file is kept")
+            self.say(tr("Subtitle deleted") if own else tr("Subtitle hidden - your file is kept"))
             self._sidecars, self._hidden_subs = {}, None
             self._search_now()
         if own:
-            self._confirm(f"Delete {sub['label']}?", "VDL saved this subtitle file next to the video, "
-                          "so it is deleted. The video is not touched.", "Delete", remove)
+            self._confirm(tr("Delete {label}?", label=sub['label']),
+                          tr("VDL saved this subtitle file next to the video, "
+                             "so it is deleted. The video is not touched."), tr("Delete"), remove)
         else:
-            self._confirm(f"Hide {sub['label']}?", "This subtitle file was put next to the video by you "
-                          "or another app. VDL stops offering it, but the file itself is kept.", "Hide", remove)
+            self._confirm(tr("Hide {label}?", label=sub['label']),
+                          tr("This subtitle file was put next to the video by you "
+                             "or another app. VDL stops offering it, but the file itself is kept."),
+                          tr("Hide"), remove)
 
     def _subtitles_from_source(self, key):
         entry = self.library_items.get(key)
@@ -203,12 +208,12 @@ class SubtitlesMixin:
         options = self._subtitle_options(entry.get("meta") or {})
         if not options:                       # not read yet: your languages, by your settings
             self.request_subtitles(entry["id"], None, asked=True)
-            self.say("Looking for subtitles in your languages...")
+            self.say(tr("Looking for subtitles in your languages..."))
             return
         buttons = [(text, lambda p=pick: (self.request_subtitles(entry["id"], [p], asked=True),
-                                          self.say("Getting subtitles...")), "ghost")
+                                          self.say(tr("Getting subtitles..."))), "ghost")
                    for text, pick in options]
-        self._sheet("Get subtitles", buttons)
+        self._sheet(tr("Get subtitles"), buttons)
 
     def pick_subtitle_file(self, key):
         entry = self.library_items.get(key)
@@ -228,7 +233,7 @@ class SubtitlesMixin:
         chooser = FileChooserListView(path=os.path.expanduser("~"),
                                       filters=["*" + e for e in sorted(subs.SUB_EXTS)])
         row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
-        cancel, ok = ui.FlatButton(text="Cancel"), ui.FlatButton(text="Use this file")
+        cancel, ok = ui.FlatButton(text=tr("Cancel")), ui.FlatButton(text=tr("Use this file"))
         ok.style = "primary"
         cancel.bind(on_release=lambda b: sheet.dismiss())
         ok.bind(on_release=lambda b: chooser.selection and (sheet.dismiss(), on_pick(chooser.selection[0])))
@@ -252,8 +257,8 @@ class SubtitlesMixin:
                                      + ["en", "sw", "fr", "ar", "es"]))
         buttons = [(subs.language_name(c), lambda c=c: self._attach_subtitle_file(entry, path, c),
                     "primary" if c == language else "ghost") for c in choices]
-        buttons.append(("Not sure", lambda: self._attach_subtitle_file(entry, path, None), "ghost"))
-        self._sheet("Which language is this subtitle?", buttons, note=name or "",
+        buttons.append((tr("Not sure"), lambda: self._attach_subtitle_file(entry, path, None), "ghost"))
+        self._sheet(tr("Which language is this subtitle?"), buttons, note=name or "",
                     on_dismiss=lambda: self._discard_picked(path))
 
     def _discard_picked(self, path):
@@ -271,10 +276,10 @@ class SubtitlesMixin:
             return
         except Exception as e:
             print("VDL: could not add the subtitle file:", e)
-            self.say("Could not add the subtitle file")
+            self.say(tr("Could not add the subtitle file"))
             return
         finally:
             vdl_files.discard_picked(path)        # VDL's temporary copy of the picked file (Android)
-        self.say("Subtitle added: " + subs.label(language, "file"))
+        self.say(tr("Subtitle added: ") + subs.label(language, "file"))
         self._sidecars = {}
         self._search_now()
