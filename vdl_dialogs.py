@@ -16,6 +16,7 @@ from kivy.uix.modalview import ModalView
 from kivy.utils import get_color_from_hex as hexc
 
 import vdl_ui as ui
+from vdl_i18n import tr
 
 
 class DialogsMixin:
@@ -77,7 +78,7 @@ class DialogsMixin:
                           foreground_color=hexc(ui.WHITE), cursor_color=hexc(ui.SILVER),
                           padding=(dp(12), dp(11)))
         row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
-        cancel = ui.FlatButton(text="Cancel")
+        cancel = ui.FlatButton(text=tr("Cancel"))
         ok = ui.FlatButton(text=ok_label)
         ok.style = "primary"
 
@@ -96,4 +97,4 @@ class DialogsMixin:
         Clock.schedule_once(lambda dt: setattr(field, "focus", True), 0.2)
 
     def _confirm(self, title, note, ok_label, on_ok):
-        self._sheet(title, [(ok_label, on_ok, "primary"), ("Cancel", lambda: None, "ghost")], note=note)
+        self._sheet(title, [(ok_label, on_ok, "primary"), (tr("Cancel"), lambda: None, "ghost")], note=note)
