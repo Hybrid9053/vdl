@@ -52,8 +52,8 @@ from vdl_dialogs import DialogsMixin  # noqa: E402
 from vdl_ctl_update import UpdateMixin  # noqa: E402
 from vdl_ctl_subtitles import SUB_LANG_CHOICES, SUB_MODE_KEYS, SUB_MODE_LABELS, SubtitlesMixin  # noqa: E402
 from vdl_ctl_collect import QUALITY_LABELS, CollectMixin  # noqa: E402
+from vdl_ctl_downloads import ACTIVE, FINISHED, WAITING, DownloadsMixin  # noqa: E402
 
-WAITING = (core.RETRY_WAIT, core.WAITING_NETWORK)
 HISTORY_ON_SCREEN = 100      # most recent downloads shown again when VDL opens
 PLAYER_LABELS = {"vdl": "In VDL", "ask": "Ask every time", "external": "In another app"}
 PLAYER_KEYS = {v: k for k, v in PLAYER_LABELS.items()}
@@ -131,8 +131,6 @@ class AboutView(ModalView):
         popup.open()
 
 
-ACTIVE = (core.QUEUED, core.WORKING, core.MERGING)
-FINISHED = (core.DONE, core.SKIPPED, core.MISSING)      # these live in the Library
 # Activity order: what is moving first, then what waits, then what needs the user
 ORDER = {core.WORKING: 0, core.MERGING: 0, core.QUEUED: 1, core.RETRY_WAIT: 2,
          core.WAITING_NETWORK: 2, core.PAUSED: 3, core.FAILED: 4, core.CANCELLED: 5}
@@ -157,7 +155,7 @@ class RestoredBatch:
         pass
 
 
-class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, BoxLayout):
+class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMixin, BoxLayout):
     author = StringProperty(core.AUTHOR)
     version = StringProperty(core.__version__)
     tab = StringProperty("collect")
@@ -412,46 +410,7 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, BoxLayout):
     def show_about(self):
         AboutView().open()
 
-    # ----- adding links
-    def paste(self):
-        box = self.ids.link_input
-        box.text = (box.text + "\n" + (Clipboard.paste() or "")).strip()
-        box.focus = True
-
-    def add_from_input(self):
-        box = self.ids.link_input
-        if self.add_links(box.text):
-            box.text = ""
-            box.focus = False
-
-    def add_links(self, text):
-        """Start the links in `text` right away (joining running downloads)."""
-        urls = core.extract_urls(text if isinstance(text, str) else " ".join(text))
-        if not urls:
-            self.say("That doesn't look like a link (http://, https:// or magnet:)")
-            return False
-        new = [u for u in urls if not core.is_downloading(u)]
-        if not new:
-            self.say("Already downloading - see Activity")
-            self.show_tab("activity")
-            return True
-        self._submit(new)
-        n, skipped = len(new), len(urls) - len(new)
-        self.say(f"Added {n} link{'s' if n != 1 else ''}" + (
-            f" ({skipped} already downloading)" if skipped else ""))
-        self.show_tab("activity")
-        return True
-
-    def _submit(self, entries):
-        """
-        Start links or history items (Resume / Retry), joining running downloads.
-        Also called from the Scheduler's thread (automatic retries).
-        """
-        with self._submit_lock:
-            if not (self.manager and self.manager.add(entries)):
-                self._start_batch(entries)
-        self.service.ensure_running()          # keep downloading when VDL is in the background
-
+    # ----- adding links: vdl_ctl_downloads.DownloadsMixin (_start_batch, _job_changed stay here)
     def _start_batch(self, urls):
         self.folder = self.default_folder()
         quality = QUALITY_LABELS.get(self.quality_label, "best")
@@ -488,145 +447,7 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, BoxLayout):
 
     # ----- collect (preview before downloading): vdl_ctl_collect.CollectMixin
 
-    # ----- row buttons
-    def row_action(self, key, action):
-        if key.startswith("lib:"):
-            return self.library_action(key, action)
-        if key.startswith("col:"):
-            return self.collect_action(key, action)
-        job, manager = self.rows.get(key, (None, None))
-        if job is None:
-            return
-        if action == "Pause" and job.status in ACTIVE:
-            manager.pause_job(job)
-        elif action == "Cancel" and job.status in ACTIVE:
-            manager.cancel_job(job)
-        elif action == "Cancel" and job.status in (core.PAUSED,) + WAITING:
-            self._set_history_state(job, vdl_store.CANCELLED)
-            job.status = core.CANCELLED
-        elif action in ("Resume", "Retry", "Try now") and job.status in (
-                core.PAUSED, core.FAILED, core.CANCELLED) + WAITING:
-            self.resume(job)
-        elif action == "Remove":
-            self._forget(job)
-            job.hidden = True
-        self._refresh(0)
-
-    def resume(self, job):
-        """Resume / Retry: the same history item continues (its old row is replaced)."""
-        item = None
-        if self.history is not None and job.item_id is not None:
-            try:
-                item = self.history.get(job.item_id)
-            except Exception as e:
-                print("VDL: could not read history:", e)
-        if core.is_downloading(job.url):
-            self.say("Already downloading")
-            return
-        self._submit([item] if item else [job.url])
-        self.say("Resuming..." if job.status == core.PAUSED else "Trying again...")
-
-    def _set_history_state(self, job, state):
-        if self.history is None or job.item_id is None:
-            return
-        try:
-            self.history.transition(job.item_id, state, detail="by user")
-        except Exception as e:
-            print("VDL: could not update history:", e)
-
-    def row_details(self, key):
-        if key.startswith("col:"):
-            item = self.collect_items.get(key)
-            if item is not None:
-                job = core.Job.from_item(dict(item, state=vdl_store.QUEUED))
-                job.status, job.note = core.QUEUED, ""
-                job.error = (item.get("meta") or {}).get("error")
-                self.show_job_details(job)
-            return
-        if key.startswith("lib:") and self.wide and isinstance(self.library_items.get(key), dict) \
-                and not getattr(self, "_details_popup", False):
-            self.show_detail(key)
-            return
-        if key.startswith("lib:"):
-            entry = self.library_items.get(key)
-            job = core.Job.from_item(entry) if isinstance(entry, dict) else entry
-            if job is not None:
-                actions = []
-                if job.filepath and job.status == core.DONE:
-                    first = "Play" if vdl_player.can_play_in_vdl(job.filepath) else "Open"
-                    actions += [first, "Share" if core.IS_ANDROID else "Folder"]
-                    if first == "Play" and core.IS_ANDROID:
-                        actions.insert(1, "Open with")
-                actions.append("More" if isinstance(entry, dict) else "Remove")
-                self.show_job_details(job, actions=[(a, lambda a=a: self.library_action(key, a))
-                                                    for a in actions])
-        else:
-            job = self.rows.get(key, (None, None))[0]
-            if job is not None:
-                self.show_job_details(job)
-
-    def show_full_details(self, key):
-        self._details_popup = True
-        try:
-            self.row_details(key)
-        finally:
-            self._details_popup = False
-
-    def show_job_details(self, job, actions=()):
-        """Full details of one download - including the complete error message.
-        `actions`: (label, callback) buttons shown under the details."""
-        from kivy.uix.label import Label
-        from kivy.uix.popup import Popup
-        from kivy.uix.scrollview import ScrollView
-        from kivy.utils import escape_markup as esc      # titles/errors may contain [ ] &
-        lines = [f"[b]{esc(job.title)}[/b]", "", f"Status: {esc(job.status_text())}", f"Link: {esc(job.url)}"]
-        if job.error:
-            lines += ["", "[b]Error[/b]", esc(job.error)]
-        if job.filepath:
-            lines += ["", f"Saved to: {esc(job.filepath)}"]
-        if job.resumable is not None and job.status not in FINISHED:
-            lines += ["", "If paused or interrupted: " + (
-                "continues where it stopped" if job.resumable else "starts again from the beginning")]
-        label = Label(text="\n".join(lines), markup=True, font_size="13sp", halign="left",
-                      valign="top", size_hint_y=None, color=hexc(ui.WHITE))
-        label.bind(width=lambda w, v: setattr(w, "text_size", (v, None)),
-                   texture_size=lambda w, v: setattr(w, "height", v[1]))
-        scroll = ScrollView(do_scroll_x=False)
-        scroll.add_widget(label)
-        content = BoxLayout(orientation="vertical", spacing=dp(10))
-        content.add_widget(scroll)
-        popup = Popup(title="Download details", content=content, size_hint=(0.92, 0.6),
-                      title_color=hexc(ui.WHITE), separator_color=hexc(ui.SILVER),
-                      background="", background_color=hexc(ui.SURFACE))
-        if actions:
-            row = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
-            for n, (text, callback) in enumerate(actions):
-                button = ui.FlatButton(text=text, font_size="13sp")
-                button.style = "primary" if n == 0 and text != "Remove" else "ghost"
-                button.bind(on_release=lambda b, cb=callback: (popup.dismiss(), cb()))
-                row.add_widget(button)
-            content.add_widget(row)
-        popup.open()
-
-    def clear_finished(self):
-        """Activity: remove failed / cancelled downloads from the list (and history)."""
-        for job, _ in list(self.rows.values()):
-            if job.status in (core.FAILED, core.CANCELLED):
-                self._forget(job)
-                job.hidden = True
-        self._refresh(0)
-
-    def pause_all(self):
-        for manager in self.managers:
-            for job in list(manager.all_jobs):
-                if job.status in ACTIVE and not job.stop_requested:
-                    manager.pause_job(job)
-        self.say("Pausing all downloads - tap Resume to continue")
-
-    def cancel_all(self):
-        for manager in self.managers:
-            manager.cancel()
-        self._cancel_time = time.time()
+    # ----- row buttons: vdl_ctl_downloads.DownloadsMixin
 
     # ----- library
     def set_library_query(self, text):
@@ -1294,13 +1115,7 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, BoxLayout):
         self.legacy_import = value
         self.save_settings()
 
-    # ----- screen refresh
-    def _batch_over(self, manager):
-        # A job stuck on a network request may not notice Cancel at once:
-        # treat cancelled batches as over after a few seconds (they won't start).
-        return manager._finished or (manager.cancelled and self._cancel_time
-                                     and time.time() - self._cancel_time > 8)
-
+    # ----- screen refresh (Activity row data: vdl_ctl_downloads.DownloadsMixin)
     def force_redraw(self):
         """
         Repaint everything. After VDL was in the background Android hands back
@@ -1310,21 +1125,6 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, BoxLayout):
         """
         self.opacity = 0.99
         Clock.schedule_once(lambda dt: setattr(self, "opacity", 1), 0.05)
-
-    def _listed_jobs(self):
-        """(job, manager) pairs for Activity: newest copy of each history item only."""
-        seen_items, out = set(), []
-        for manager in reversed(self.managers):
-            for job in reversed(list(manager.all_jobs)):
-                if getattr(job, "hidden", False):
-                    continue
-                if job.item_id is not None:
-                    if job.item_id in seen_items:
-                        continue                 # resumed/retried: the newer job replaces it
-                    seen_items.add(job.item_id)
-                out.append((job, manager))
-        out.reverse()
-        return out
 
     def _refresh(self, dt):
         # The clock stops while VDL is in the background: a long gap between
@@ -1378,40 +1178,6 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, BoxLayout):
         if self._library_dirty and self.tab == "library":
             self._refresh_library()
         self._refresh_collect()
-
-    def _row_data(self, job, manager):
-        status = job.status_text()
-        bar, status_color = ui.PROGRESS["active"], ui.MUTED
-        progress = job.percent / 100.0 if job.status == core.WORKING else 0
-        over = self._batch_over(manager)
-        a1 = a2 = ""
-        s1 = s2 = "ghost"
-        if job.status in ACTIVE and (job.stop_requested or manager.cancelled):
-            pausing = job.pause_requested and not manager.cancelled
-            status = ("Paused" if pausing else "Cancelled") if over else (
-                "Pausing..." if pausing else "Cancelling...")
-        elif job.status == core.MERGING:              # almost done: pausing would only lose time
-            a1, s1, progress = "Cancel", "danger", 1
-            status_color = ui.SILVER
-        elif job.status in ACTIVE:
-            a1, a2, s2 = "Pause", "Cancel", "danger"
-            status_color = ui.SILVER if job.status == core.WORKING else ui.MUTED
-        elif job.status == core.PAUSED:
-            a1, s1, a2 = "Resume", "primary", "Cancel"
-            bar = ui.PROGRESS["idle"]
-            progress = job.downloaded / job.total if job.total else 0
-        elif job.status in WAITING:
-            a1, s1, a2 = "Try now", "primary", "Cancel"
-            bar = ui.PROGRESS["idle"]
-            progress = job.downloaded / job.total if job.total else 0
-        elif job.status == core.FAILED:
-            a1, s1, a2 = "Retry", "primary", "Remove"
-            bar, status_color = ui.PROGRESS["error"], ui.RED
-        else:                                          # cancelled
-            a1, s1, a2 = "Retry", "primary", "Remove"
-        return {"key": f"j{id(job)}", "title": job.title, "status": status,
-                "progress": progress, "bar": hexc(bar), "status_color": hexc(status_color),
-                "action": a1, "action_style": s1, "action2": a2, "action2_style": s2}
 
 
 def open_history(folder):
