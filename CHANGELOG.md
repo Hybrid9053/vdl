@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.9.0 - Foundation: the same VDL, safer to change
+No visible changes; under-the-hood work for safer updates. Your Library,
+history, Spaces, subtitles and settings stay exactly as they are (same
+database, no migration).
+
+**Highlights**
+- **Nothing new to learn**: every screen, setting and download works as in
+  2.8.0. Only the version number in About changes.
+- **Safer to change**: the app's code is split into smaller parts (Android
+  start-up; Collect, Activity, Library, Subtitles and Updates each on its own),
+  and automated tests compare the moved code with 2.8.0's.
+- **Reproducible builds**: the build inputs (build image, python-for-android,
+  Android tools, yt-dlp 2026.11.23, Python packages, CI actions) are pinned
+  to the exact versions that built 2.8.0. The full list, how each was
+  verified and what is not pinned:
+  [docs/BUILD.md](https://github.com/Hybrid9053/vdl/blob/v2.9.0/docs/BUILD.md).
+- **Ready for translation**: the app's texts go through one translation
+  function. VDL stays English in 2.9.0; Swahili is planned for 3.0.
+
+**Details**
+- 364 automated tests (278 in 2.8.0): 2.8.0 -> 2.9.0 upgrade and rollback
+  of the history database, every screen compared with 2.8.0, the moved code
+  compared with 2.8.0, the build pins, and the translation texts.
+- Release check (tools/verify_release.sh): each APK's versionCode must be
+  higher than the last published release's, or Android would refuse the
+  update.
+- Evidence: docs/V2.9-TEST-REPORT.md.
+
 ## 2.8.0 - Updates inside VDL, and a real desktop layout
 
 **Highlights**
