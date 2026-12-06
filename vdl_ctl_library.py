@@ -32,6 +32,7 @@ import vdl_thumbs
 import vdl_ui as ui
 from vdl_android import android_public_dir
 from vdl_ctl_downloads import FINISHED
+from vdl_i18n import tr
 
 PLAYER_LABELS = {"vdl": "In VDL", "ask": "Ask every time", "external": "In another app"}
 PLAYER_KEYS = {v: k for k, v in PLAYER_LABELS.items()}
@@ -80,7 +81,7 @@ class LibraryMixin:
                 self._mark_missing(entry)
         except Exception as e:
             print("VDL: could not open the file:", e)
-            self.say("Could not open the file")
+            self.say(tr("Could not open the file"))
 
     # ----- playing downloads (vdl_player)
     def play(self, entry, from_start=False, choice=None):
@@ -89,7 +90,7 @@ class LibraryMixin:
         path = item.get("file_path") if item else entry.filepath
         target = vdl_files.main_file(path) if path else None
         if not target or not os.path.exists(target):
-            raise vdl_files.FileProblem("The file was deleted or moved")
+            raise vdl_files.FileProblem(tr("The file was deleted or moved"))
         preference = choice or PLAYER_KEYS.get(self.player_label, vdl_player.DEFAULT_PREFERENCE)
         if not core.IS_ANDROID or not vdl_player.can_play_in_vdl(target) or item is None \
                 or self.history is None:
@@ -132,9 +133,9 @@ class LibraryMixin:
 
     def _ask_player(self, entry, from_start):
         title = entry.get("title") if isinstance(entry, dict) else getattr(entry, "title", "")
-        self._sheet(title or "Play", [
-            ("Play in VDL", lambda: self._play_safely(entry, from_start, "vdl"), "primary"),
-            ("Open with another app", lambda: self._play_safely(entry, from_start, "external"), "ghost")])
+        self._sheet(title or tr("Play"), [
+            (tr("Play in VDL"), lambda: self._play_safely(entry, from_start, "vdl"), "primary"),
+            (tr("Open with another app"), lambda: self._play_safely(entry, from_start, "external"), "ghost")])
 
     def _play_safely(self, entry, from_start, choice):
         try:
@@ -143,7 +144,7 @@ class LibraryMixin:
             self.say(str(e))
         except Exception as e:
             print("VDL: could not play:", e)
-            self.say("Could not play this file")
+            self.say(tr("Could not play this file"))
 
     def apply_player_results(self):
         """Positions etc. the player screen left behind (called when VDL comes back)."""
@@ -171,7 +172,7 @@ class LibraryMixin:
                     pass
         else:
             entry.hidden = True
-        self.say("Removed from the Library (the file is kept)")
+        self.say(tr("Removed from the Library (the file is kept)"))
         self._search_now()
 
     def _mark_missing(self, entry):
@@ -234,11 +235,11 @@ class LibraryMixin:
                 thumb, progress, cc = "", 0, False
             self.library_items[key] = entry
             total += size if not missing else 0
-            parts = (["CC"] if cc and not missing else []) + ([site] if site else [])
+            parts = ([tr("CC")] if cc and not missing else []) + ([site] if site else [])
             if missing:
-                parts.append("file was deleted or moved")
+                parts.append(tr("file was deleted or moved"))
             elif skipped:
-                parts.append("already downloaded before")
+                parts.append(tr("already downloaded before"))
             elif size:
                 parts.append(core.human_size(size))
             if when:
@@ -271,10 +272,10 @@ class LibraryMixin:
         n = len(data)
         filtered = (bool(self.library_query.strip()) or self.library_category != "All"
                     or self.library_space >= 0)
-        self.library_summary = (f"{n} {'found' if filtered else 'download' + ('s' if n != 1 else '')}"
+        self.library_summary = (f"{n} {tr('found') if filtered else tr('download') + ('s' if n != 1 else '')}"
                                 + (f"  -  {core.human_size(total)}" if total else "") if n else "")
-        self.library_empty = ("Nothing matches - try other words or All." if filtered else
-                              self.history_problem or "Finished downloads appear here.")
+        self.library_empty = (tr("Nothing matches - try other words or All.") if filtered else
+                              self.history_problem or tr("Finished downloads appear here."))
 
     # ----- Library pictures, Continue Watching, Spaces (v2.7)
     def _background_network_ok(self):             # (picture / subtitle threads)
@@ -304,7 +305,8 @@ class LibraryMixin:
         for r in rows:
             pos, dur = r.get("position_ms") or 0, r.get("duration_ms") or 0
             left = max(0, (dur - pos) // 1000) if dur else 0
-            sub = (f"{left // 60} min left" if left >= 60 else f"{left} s left") if dur else ""
+            sub = (tr("{minutes} min left", minutes=left // 60) if left >= 60
+                   else tr("{left} s left", left=left)) if dur else ""
             strip.add_widget(ui.ContinueCard(key=f"lib:{r['id']}", title=r.get("title") or "",
                                              sub=sub, thumb=vdl_thumbs.usable(r.get("library_thumb")),
                                              progress=min(1.0, pos / dur) if dur else 0))
@@ -352,7 +354,7 @@ class LibraryMixin:
         if self.library_space >= 0 and all(sp["id"] != self.library_space for sp in spaces):
             self.library_space = -1
         box.clear_widgets()
-        chips = [("All", -1)] + [(f"{sp['name']}  {sp['count']}" if sp["count"] else sp["name"], sp["id"])
+        chips = [(tr("All"), -1)] + [(f"{sp['name']}  {sp['count']}" if sp["count"] else sp["name"], sp["id"])
                                  for sp in spaces]
         for text, space_id in chips:
             chip = ui.SpaceChip(text=text, space_id=space_id, font_size="12sp", size_hint_x=None)
@@ -360,7 +362,7 @@ class LibraryMixin:
             chip.bind(texture_size=lambda c, v: setattr(c, "width", v[0] + dp(24)))
             chip.bind(on_release=lambda c: self.set_library_space(c.space_id))
             box.add_widget(chip)
-        edit = ui.FlatButton(text="Edit Spaces", font_size="12sp", size_hint_x=None)
+        edit = ui.FlatButton(text=tr("Edit Spaces"), font_size="12sp", size_hint_x=None)
         edit.bind(texture_size=lambda c, v: setattr(c, "width", v[0] + dp(24)))
         edit.bind(on_release=lambda c: self.manage_spaces())
         box.add_widget(edit)
@@ -381,12 +383,12 @@ class LibraryMixin:
         except Exception as e:
             print("VDL: could not read Spaces:", e)
             return
-        buttons = [("New Space", self._new_space, "primary")]
+        buttons = [(tr("New Space"), self._new_space, "primary")]
         for sp in spaces:
             buttons.append((sp["name"], lambda sp=sp: self._space_options(sp), "ghost"))
-        self._sheet("Spaces", buttons,
-                    note="Group downloads your way. A download can be in several Spaces; "
-                         "deleting a Space never deletes downloads or files.")
+        self._sheet(tr("Spaces"), buttons,
+                    note=tr("Group downloads your way. A download can be in several Spaces; "
+                         "deleting a Space never deletes downloads or files."))
 
     def _new_space(self, then=None):
         def create(name):
@@ -398,13 +400,13 @@ class LibraryMixin:
             self._library_changed()
             if then:
                 then(space_id)
-        self._ask_text("New Space", "", "Create", create)
+        self._ask_text(tr("New Space"), "", tr("Create"), create)
 
     def _space_options(self, sp):
         self._sheet(sp["name"], [
-            ("Rename", lambda: self._rename_space(sp), "ghost"),
-            ("Delete", lambda: self._delete_space(sp), "ghost"),
-            ("Back", self.manage_spaces, "ghost")])
+            (tr("Rename"), lambda: self._rename_space(sp), "ghost"),
+            (tr("Delete"), lambda: self._delete_space(sp), "ghost"),
+            (tr("Back"), self.manage_spaces, "ghost")])
 
     def _rename_space(self, sp):
         def rename(name):
@@ -414,12 +416,13 @@ class LibraryMixin:
                 self.say(str(e).capitalize())
                 return
             self._library_changed()
-        self._ask_text("Rename Space", sp["name"], "Rename", rename)
+        self._ask_text(tr("Rename Space"), sp["name"], tr("Rename"), rename)
 
     def _delete_space(self, sp):
         n = sp.get("count") or 0
-        note = (f"Its {n} download{'s' if n != 1 else ''} stay{'s' if n == 1 else ''} in your Library "
-                "and the files are not touched." if n else "It is empty. Your files are not touched.")
+        note = (tr("Its {n} download{s} stay{s2} in your Library and the files are not touched.",
+                   n=n, s='s' if n != 1 else '', s2='s' if n == 1 else '')
+                if n else tr("It is empty. Your files are not touched."))
 
         def delete():
             try:
@@ -427,9 +430,9 @@ class LibraryMixin:
             except Exception as e:
                 print("VDL: could not delete the Space:", e)
                 return
-            self.say(f"Space \"{sp['name']}\" deleted")
+            self.say(tr('Space "{name}" deleted', name=sp['name']))
             self._library_changed()
-        self._confirm(f"Delete \"{sp['name']}\"?", note, "Delete Space", delete)
+        self._confirm(tr('Delete "{name}"?', name=sp['name']), note, tr("Delete Space"), delete)
 
     # one download: the More menu
     def _item_actions(self, key, entry, with_play=False):
@@ -440,27 +443,27 @@ class LibraryMixin:
         playable = exists and vdl_player.can_play_in_vdl(target)
         buttons = []
         if with_play and exists:
-            buttons.append(("Play" if playable else "Open", lambda: self._act(key, "Play" if playable else "Open"),
-                            "primary"))
+            buttons.append((tr("Play") if playable else tr("Open"),
+                            lambda: self._act(key, "Play" if playable else "Open"), "primary"))
         if playable:
             try:
                 pb = self.history.get_playback(entry["id"]) or {}
             except Exception:
                 pb = {}
             if pb.get("position_ms"):
-                buttons.append(("Play from the beginning", lambda: self._act(key, "Play from start"), "ghost"))
+                buttons.append((tr("Play from the beginning"), lambda: self._act(key, "Play from start"), "ghost"))
             if core.IS_ANDROID:
-                buttons.append(("Open with another app", lambda: self._act(key, "Open with"), "ghost"))
+                buttons.append((tr("Open with another app"), lambda: self._act(key, "Open with"), "ghost"))
         if exists:
-            buttons.append(("Share" if core.IS_ANDROID else "Show in folder",
+            buttons.append((tr("Share") if core.IS_ANDROID else tr("Show in folder"),
                             lambda: self._act(key, "Share" if core.IS_ANDROID else "Folder"), "ghost"))
         if playable and entry.get("category") != "Audio":
-            buttons.append(("Subtitles", lambda: self.subtitles_menu(key), "ghost"))
-        buttons.append(("Spaces", lambda: self.item_spaces_menu(key), "ghost"))
+            buttons.append((tr("Subtitles"), lambda: self.subtitles_menu(key), "ghost"))
+        buttons.append((tr("Spaces"), lambda: self.item_spaces_menu(key), "ghost"))
         if not with_play:
-            buttons.append(("Details", lambda: self.row_details(key), "ghost"))
-        buttons.append(("Remove from Library", lambda: self._confirm(
-            "Remove from the Library?", "The file itself is kept.", "Remove",
+            buttons.append((tr("Details"), lambda: self.row_details(key), "ghost"))
+        buttons.append((tr("Remove from Library"), lambda: self._confirm(
+            tr("Remove from the Library?"), tr("The file itself is kept."), tr("Remove"),
             lambda: self._act(key, "Remove")), "ghost"))
         return buttons
 
@@ -471,7 +474,7 @@ class LibraryMixin:
         if self.wide:
             self.show_detail(key)
             return
-        self._sheet(entry.get("title") or "Download", self._item_actions(key, entry))
+        self._sheet(entry.get("title") or tr("Download"), self._item_actions(key, entry))
 
     # one download: the details pane (wide windows)
     def show_detail(self, key):
@@ -512,19 +515,20 @@ class LibraryMixin:
             lines.append("  -  ".join(esc(x) for x in head))
         pos, dur = entry.get("position_ms") or 0, entry.get("duration_ms") or 0
         if pos and dur and not entry.get("finished"):
-            lines.append(f"Watched {int(pos / 1000) // 60}:{int(pos / 1000) % 60:02d} of "
-                         f"{int(dur / 1000) // 60}:{int(dur / 1000) % 60:02d}")
+            lines.append(tr("Watched {pos_min}:{pos_sec:02d} of {dur_min}:{dur_sec:02d}",
+                            pos_min=int(pos / 1000) // 60, pos_sec=int(pos / 1000) % 60,
+                            dur_min=int(dur / 1000) // 60, dur_sec=int(dur / 1000) % 60))
         try:
             spaces = {sp["id"]: sp["name"] for sp in self.history.spaces()}
             names = [spaces[i] for i in self.history.item_spaces(entry["id"]) if i in spaces]
             if names:
-                lines.append("Spaces: " + ", ".join(esc(n) for n in names))
+                lines.append(tr("Spaces: ") + ", ".join(esc(n) for n in names))
         except Exception:
             pass
         if entry.get("has_subtitles") or self._has_sidecars(entry):
-            lines.append("Subtitles available")
+            lines.append(tr("Subtitles available"))
         if entry["state"] == vdl_store.MISSING:
-            lines.append("[color=#e08080]The file was deleted or moved[/color]")
+            lines.append(tr("[color=#e08080]The file was deleted or moved[/color]"))
         elif entry.get("file_path"):
             lines.append(f"[size=12sp]{esc(entry['file_path'])}[/size]")
         return "\n".join(lines)
@@ -545,41 +549,41 @@ class LibraryMixin:
         buttons = []
         for sp in spaces:
             if sp["id"] in inside:
-                buttons.append((f"In {sp['name']}  -  tap to remove",
+                buttons.append((tr("In {name}  -  tap to remove", name=sp['name']),
                                 lambda sp=sp: self._space_change(entry, "remove", sp), "primary"))
             elif current is not None:
-                buttons.append((f"Move to {sp['name']}",
+                buttons.append((tr("Move to {name}", name=sp['name']),
                                 lambda sp=sp: self._space_change(entry, "move", sp, current), "ghost"))
             else:
-                buttons.append((f"Add to {sp['name']}",
+                buttons.append((tr("Add to {name}", name=sp['name']),
                                 lambda sp=sp: self._space_change(entry, "add", sp), "ghost"))
         if current is not None:
             others = [sp for sp in spaces if sp["id"] not in inside]
             if others:
-                buttons.append(("Add to another Space instead of moving",
+                buttons.append((tr("Add to another Space instead of moving"),
                                 lambda: self._space_add_only(entry, others), "ghost"))
-        buttons.append(("New Space", lambda: self._new_space(
-            then=lambda sid: self._space_change(entry, "add", {"id": sid, "name": "the new Space"})), "ghost"))
-        self._sheet("Spaces", buttons)
+        buttons.append((tr("New Space"), lambda: self._new_space(
+            then=lambda sid: self._space_change(entry, "add", {"id": sid, "name": tr("the new Space")})), "ghost"))
+        self._sheet(tr("Spaces"), buttons)
 
     def _space_add_only(self, entry, others):
-        self._sheet("Add to", [(sp["name"], lambda sp=sp: self._space_change(entry, "add", sp), "ghost")
+        self._sheet(tr("Add to"), [(sp["name"], lambda sp=sp: self._space_change(entry, "add", sp), "ghost")
                                for sp in others])
 
     def _space_change(self, entry, how, sp, from_id=None):
         try:
             if how == "add":
                 self.history.add_to_space(entry["id"], sp["id"])
-                self.say(f"Added to {sp['name']}")
+                self.say(tr("Added to {name}", name=sp['name']))
             elif how == "remove":
                 self.history.remove_from_space(entry["id"], sp["id"])
-                self.say(f"Removed from {sp['name']} (still in your Library)")
+                self.say(tr("Removed from {name} (still in your Library)", name=sp['name']))
             else:
                 self.history.move_to_space(entry["id"], from_id, sp["id"])
-                self.say(f"Moved to {sp['name']}")
+                self.say(tr("Moved to {name}", name=sp['name']))
         except Exception as e:
             print("VDL: could not change Spaces:", e)
-            self.say("Could not change Spaces")
+            self.say(tr("Could not change Spaces"))
             return
         self._library_changed()
 
@@ -624,7 +628,7 @@ class LibraryMixin:
                 result, problem = None, "failed"
             Clock.schedule_once(lambda dt: self._older_found(result, problem, foreign, asked), 0)
         if asked:
-            self.say("Looking for downloads that are not in your Library...")
+            self.say(tr("Looking for downloads that are not in your Library..."))
         threading.Thread(target=work, daemon=True).start()
 
     def _older_found(self, result, problem, foreign, asked):
@@ -636,58 +640,59 @@ class LibraryMixin:
         elif action == "explain":            # never "you have them all" when VDL couldn't look
             self._explain_no_access(result, foreign)
         elif action == "all-found":
-            self.say("All the downloads VDL can find are already in your Library")
+            self.say(tr("All the downloads VDL can find are already in your Library"))
         elif action == "retry-later":        # (not marked done: tried again next time)
-            self.say("VDL couldn't look through its download folder - please try again")
+            self.say(tr("VDL couldn't look through its download folder - please try again"))
 
     def _explain_no_access(self, result, foreign):
         n = len(result.unreadable)
-        what = (f"{n} file{'s' if n != 1 else ''} in Download/VDL" if n else "Files in Download/VDL")
-        self._sheet("Some downloads can't be added", [("OK", lambda: None, "primary")],
-                    note=f"{what} can't be opened by VDL - they were probably saved by an earlier "
-                         "installation of VDL, and Android only lets an app open its own files. "
-                         "Your files are safe. To watch them, open your phone's Files app and go to "
-                         "Download > VDL." if core.IS_ANDROID else
-                         f"{what.replace('Download/VDL', 'your download folder')} can't be opened by VDL "
-                         "(no permission). Your files are safe.")
+        what = (tr("{n} file{s} in Download/VDL", n=n, s='s' if n != 1 else '') if n
+                else tr("Files in Download/VDL"))
+        self._sheet(tr("Some downloads can't be added"), [(tr("OK"), lambda: None, "primary")],
+                    note=tr("{what} can't be opened by VDL - they were probably saved by an earlier "
+                            "installation of VDL, and Android only lets an app open its own files. "
+                            "Your files are safe. To watch them, open your phone's Files app and go to "
+                            "Download > VDL.", what=what) if core.IS_ANDROID else
+                         tr("{what} can't be opened by VDL (no permission). Your files are safe.",
+                            what=what.replace('Download/VDL', 'your download folder')))
 
     def _offer_older(self, found, cannot_read):
         where = "Download/VDL" if core.IS_ANDROID else self.folder
-        note = (f"VDL found {vdl_legacy.summary(found)} in {where} that "
-                f"{'is' if len(found) == 1 else 'are'} not in your Library. Add them? Files stay "
-                "where they are and are not changed. If you removed some of these from the Library "
-                "with an older VDL, it can't tell - check the list first.")
+        note = tr("VDL found {summary} in {where} that {verb} not in your Library. Add them? Files stay "
+                  "where they are and are not changed. If you removed some of these from the Library "
+                  "with an older VDL, it can't tell - check the list first.",
+                  summary=vdl_legacy.summary(found), where=where, verb='is' if len(found) == 1 else 'are')
         if cannot_read:
-            note += " (Some other files there can't be opened by VDL - see Settings > Find older downloads.)"
-        self._sheet("Downloads not in your Library", [
-            ("Add to Library", lambda: self._import_older(found), "primary"),
-            ("See the list", lambda: self._older_list(found), "ghost"),
-            ("No thanks", self._decline_older, "ghost")], note=note)
+            note += tr(" (Some other files there can't be opened by VDL - see Settings > Find older downloads.)")
+        self._sheet(tr("Downloads not in your Library"), [
+            (tr("Add to Library"), lambda: self._import_older(found), "primary"),
+            (tr("See the list"), lambda: self._older_list(found), "ghost"),
+            (tr("No thanks"), self._decline_older, "ghost")], note=note)
 
     def _older_list(self, found):
         shown = found[:60]
         rows = [(f"{e['title']}  -  {core.human_size(e['size'])}" if e["size"] else e["title"], None, "")
                 for e in shown]
         if len(found) > len(shown):
-            rows.append((f"... and {len(found) - len(shown)} more", None, ""))
-        rows += [("Add to Library", lambda: self._import_older(found), "primary"),
-                 ("No thanks", self._decline_older, "ghost")]
-        self._sheet(f"{len(found)} downloads not in your Library", rows)
+            rows.append((tr("... and {n} more", n=len(found) - len(shown)), None, ""))
+        rows += [(tr("Add to Library"), lambda: self._import_older(found), "primary"),
+                 (tr("No thanks"), self._decline_older, "ghost")]
+        self._sheet(tr("{n} downloads not in your Library", n=len(found)), rows)
 
     def _import_older(self, found):
         try:
             added = self.history.import_legacy(found)
         except Exception as e:
             print("VDL: could not add older downloads:", e)
-            self.say("Could not add the downloads - please try again")
+            self.say(tr("Could not add the downloads - please try again"))
             return
         self._set_legacy("done")
-        self.say(f"Added {added} download{'s' if added != 1 else ''} to your Library")
+        self.say(tr("Added {added} download{s} to your Library", added=added, s='s' if added != 1 else ''))
         self._search_now()
 
     def _decline_older(self):
         self._set_legacy("declined")
-        self.say("OK - you can add them later in Settings")
+        self.say(tr("OK - you can add them later in Settings"))
 
     def _set_legacy(self, value):
         self.legacy_import = value
