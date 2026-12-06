@@ -16,6 +16,7 @@ from kivy.utils import get_color_from_hex as hexc
 import vdl_core as core
 import vdl_files
 import vdl_ui as ui
+from vdl_i18n import tr
 
 QUALITY_LABELS = {v[0]: k for k, v in core.QUALITIES.items()}
 
@@ -36,14 +37,15 @@ class CollectMixin:
         """Add links to Collect for a preview instead of downloading them now."""
         urls = core.extract_urls(text if isinstance(text, str) else " ".join(text))
         if not urls:
-            self.say("That doesn't look like a link (http://, https:// or magnet:)")
+            self.say(tr("That doesn't look like a link (http://, https:// or magnet:)"))
             return False
         if self.collector is None:
-            self.say("Preview isn't available in this window - downloading instead")
+            self.say(tr("Preview isn't available in this window - downloading instead"))
             return self.add_links(text)
         added, existing = self.collector.add(urls, quality=QUALITY_LABELS.get(self.quality_label, "best"))
-        self.say(f"Reading {added} link{'s' if added != 1 else ''}..." if added else "Already in Collect"
-                 + (f" ({existing} already in Collect)" if added and existing else ""))
+        self.say(tr("Reading {added} link{s}...", added=added, s='s' if added != 1 else '') if added
+                 else tr("Already in Collect")
+                 + (tr(" ({existing} already in Collect)", existing=existing) if added and existing else ""))
         self.show_tab("collect")
         return True
 
@@ -70,14 +72,15 @@ class CollectMixin:
             qualities = {q["key"]: q for q in meta.get("qualities") or []}
             chosen = qualities.get(item.get("quality") or "best")
             if not meta.get("probed"):
-                sub = "Reading link..."
+                sub = tr("Reading link...")
             elif meta.get("error"):
-                sub, sub_color, chip = f"Couldn't read it: {meta['error']}", ui.RED, "Try again"
+                sub, sub_color, chip = (tr("Couldn't read it: {error}", error=meta['error']), ui.RED,
+                                        tr("Try again"))
             elif meta.get("duplicate"):
-                sub, chip, chip_style = "Already in your Library", "Open", "primary"
+                sub, chip, chip_style = tr("Already in your Library"), tr("Open"), "primary"
                 a1, s1 = "Get again", "ghost"
             elif item.get("kind") == "torrent":
-                sub = sub or "Torrent"
+                sub = sub or tr("Torrent")
             elif chosen:
                 size = f"  -  {core.human_size(chosen['size'])}" if chosen.get("size") else ""
                 chip = f"{chosen['label']}{size}"
@@ -95,7 +98,8 @@ class CollectMixin:
                          "action": a1, "action_style": s1, "action2": a2, "action2_style": "ghost"})
         self.collect_data = data
         n = len(data)
-        self.collect_summary = (f"{n} collected" + (f"  -  about {core.human_size(total)}" if sized else "")
+        self.collect_summary = (tr("{n} collected", n=n)
+                                + (tr("  -  about {size}", size=core.human_size(total)) if sized else "")
                                 if n else "")
 
     def collect_action(self, key, action):
@@ -104,7 +108,7 @@ class CollectMixin:
             return
         if action in ("Get", "Get again"):
             self._collect_start([item])
-            self.say(f"Started: {item.get('title') or item['url']}")
+            self.say(tr("Started: {title}", title=item.get('title') or item['url']))
         elif action == "Remove":
             self.collector.remove(item["id"])
 
@@ -145,11 +149,11 @@ class CollectMixin:
                  and not (i.get("meta") or {}).get("error")]
         held = len(items) - len(start)
         if not start:
-            self.say("Nothing to start - these are already in your Library or couldn't be read")
+            self.say(tr("Nothing to start - these are already in your Library or couldn't be read"))
             return
         self._collect_start(start)
-        self.say(f"Started {len(start)} download{'s' if len(start) != 1 else ''}"
-                 + (f" - {held} left in Collect (already downloaded or unreadable)" if held else ""))
+        self.say(tr("Started {n} download{s}", n=len(start), s='s' if len(start) != 1 else '')
+                 + (tr(" - {held} left in Collect (already downloaded or unreadable)", held=held) if held else ""))
         self.show_tab("activity")
 
     def collect_clear(self):
