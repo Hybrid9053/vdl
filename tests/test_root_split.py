@@ -18,6 +18,11 @@ methods moved word for word from v2.8.0's Root. These tests prove:
 * every module-level name of v2.8.0's main.py is still a name of main.py, so
   `main.X` keeps working for anything that uses it; constants moved to a
   mixin module (imported back into main) are still v2.8.0's, defined once.
+
+From WP5 (translation plumbing) the code is compared after undoing tr():
+tr("Library") counts as "Library" and tr("{n} queued", n=q) as f"{q} queued"
+(tests/i18n_norm.py, itself tested in tests/test_i18n.py). Any other change
+still fails.
 """
 
 import ast
@@ -30,6 +35,8 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from i18n_norm import untranslate  # noqa: E402
 
 
 def read(name):
@@ -132,14 +139,14 @@ class SameMethodsAsV280(unittest.TestCase):
         for name, fn in old.items():
             with self.subTest(method=name):
                 (owner, new), = now[name]
-                self.assertEqual(ast.dump(new), ast.dump(fn), f"{name} ({owner}) changed")
+                self.assertEqual(ast.dump(untranslate(new)), ast.dump(fn), f"{name} ({owner}) changed")
 
     def test_root_class_body_otherwise_unchanged(self):
         # the Kivy properties and class attributes stay on Root, exactly as in v2.8.0
         released = v280_main()
         if released is None:
             self.skipTest("git or tag v2.8.0 not available (shallow CI checkout)")
-        attrs = lambda cls: [ast.dump(n) for n in cls.body if not isinstance(n, ast.FunctionDef)]  # noqa: E731
+        attrs = lambda cls: [ast.dump(untranslate(n)) for n in cls.body if not isinstance(n, ast.FunctionDef)]  # noqa: E731
         self.assertEqual(attrs(class_node(ast.parse(read("main.py")), "Root")),
                          attrs(class_node(ast.parse(released), "Root")))
 
@@ -225,7 +232,7 @@ class ConstantsUnchanged(unittest.TestCase):
         for module in homes:
             for n in ast.parse(read(module + ".py")).body:
                 if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
-                    defined.setdefault(n.targets[0].id, []).append((module, ast.dump(n)))
+                    defined.setdefault(n.targets[0].id, []).append((module, ast.dump(untranslate(n))))
         for n in ast.parse(released).body:
             if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
                 name = n.targets[0].id

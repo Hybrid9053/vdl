@@ -223,6 +223,7 @@ vdl/
 ├── vdl_ctl_collect.py   # Collect screen: links waiting for a preview, chips, Get all
 ├── vdl_ctl_downloads.py # Adding links, Activity rows and their buttons, a download's details
 ├── vdl_ctl_library.py   # Library: search, play, pictures, Continue Watching, Spaces, details, older downloads
+├── vdl_i18n.py          # Translation plumbing: tr(), English only for now (texts in locale/en.json)
 ├── vdl_ui.py            # Look: colours, icons, screens (Kivy)
 ├── android_muxer.py     # Merges video+audio on Android with MediaMuxer (no ffmpeg)
 ├── buildozer.spec       # Android build configuration
@@ -234,9 +235,11 @@ vdl/
 │   ├── make_ytdlp_zip.py   # Packs yt-dlp as one zip (smaller Android install)
 │   ├── split_apk.py        # Makes small per-CPU APKs from the universal one
 │   ├── verify_release.sh   # Checks APKs (signature, contents) + install tests
+│   ├── extract_strings.py  # Collects every tr() text into locale/en.json (translation template)
 │   └── release_notes.py    # GitHub release text from CHANGELOG.md
 ├── android_res/         # Share-menu intent filter, size blacklist, player screen (Java)
 ├── assets/              # App icon and splash screen
+├── locale/              # en.json: every translatable text (template; not in the APK in 2.9)
 ├── tests/               # Offline unit tests (+ resume_check.py: real-network resume test)
 └── .github/workflows/   # CI: tests + APK build/release
 ```
