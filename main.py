@@ -54,6 +54,7 @@ from vdl_ctl_subtitles import SUB_LANG_CHOICES, SUB_MODE_KEYS, SUB_MODE_LABELS, 
 from vdl_ctl_collect import QUALITY_LABELS, CollectMixin  # noqa: E402
 from vdl_ctl_downloads import ACTIVE, FINISHED, WAITING, DownloadsMixin  # noqa: E402
 from vdl_ctl_library import PLAYER_KEYS, PLAYER_LABELS, LibraryMixin  # noqa: E402
+from vdl_i18n import tr  # noqa: E402
 
 HISTORY_ON_SCREEN = 100      # most recent downloads shown again when VDL opens
 PARALLEL_LABELS = {f"{n} at a time": n for n in (1, 2, 3, 4, 5)}
@@ -121,9 +122,9 @@ class AboutView(ModalView):
         scroll.add_widget(label)
         box = BoxLayout(orientation="vertical", spacing=dp(8))
         box.add_widget(scroll)
-        close = ui.FlatButton(text="Close", size_hint_y=None, height=dp(46))
+        close = ui.FlatButton(text=tr("Close"), size_hint_y=None, height=dp(46))
         box.add_widget(close)
-        popup = Popup(title="Open-source licences", content=box, size_hint=(0.94, 0.9),
+        popup = Popup(title=tr("Open-source licences"), content=box, size_hint=(0.94, 0.9),
                       title_color=hexc(ui.WHITE), separator_color=hexc(ui.SILVER),
                       background="", background_color=hexc(ui.SURFACE))
         close.bind(on_release=lambda b: popup.dismiss())
@@ -133,7 +134,8 @@ class AboutView(ModalView):
 # Activity order: what is moving first, then what waits, then what needs the user
 ORDER = {core.WORKING: 0, core.MERGING: 0, core.QUEUED: 1, core.RETRY_WAIT: 2,
          core.WAITING_NETWORK: 2, core.PAUSED: 3, core.FAILED: 4, core.CANCELLED: 5}
-TITLES = {"collect": "Collect", "activity": "Activity", "library": "Library", "settings": "Settings"}
+TITLES = {"collect": tr("Collect"), "activity": tr("Activity"), "library": tr("Library"),
+          "settings": tr("Settings")}
 
 
 class RestoredBatch:
@@ -159,7 +161,7 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
     author = StringProperty(core.AUTHOR)
     version = StringProperty(core.__version__)
     tab = StringProperty("collect")
-    title_text = StringProperty("Collect")
+    title_text = StringProperty(tr("Collect"))
     update_text = StringProperty("")
     message = StringProperty("")
     collect_note = StringProperty("")
@@ -189,7 +191,7 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
     detail_thumb = StringProperty("")
     detail_info = StringProperty("")
     has_history = BooleanProperty(False)
-    library_empty = StringProperty("Finished downloads appear here.")
+    library_empty = StringProperty(tr("Finished downloads appear here."))
     chip_labels = ListProperty(["All", "Video", "Audio", "Torrents", "Files"])
     folder = StringProperty("")
     running = BooleanProperty(False)
@@ -292,10 +294,10 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
 
     def _collect_note(self):
         if self.history is None:
-            return "History is off in this window (another VDL window is open)."
-        return ("Tap Preview to see what a link is - title, length, qualities and size - "
+            return tr("History is off in this window (another VDL window is open).")
+        return (tr("Tap Preview to see what a link is - title, length, qualities and size - "
                 "before downloading it.\n\nDownloads continue in the background, "
-                "even after VDL is closed.")
+                "even after VDL is closed."))
 
     # ----- navigation
     def show_tab(self, name):
@@ -347,8 +349,8 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
             self.managers.append(RestoredBatch(jobs))
         gave_up = len(getattr(self.history, "gave_up", ()))
         if gave_up:
-            self.say(f"{gave_up} download{'s were' if gave_up != 1 else ' was'} interrupted "
-                     "several times - see Activity", 8)
+            self.say(tr("{gave_up} download{were} interrupted several times - see Activity",
+                        gave_up=gave_up, were='s were' if gave_up != 1 else ' was'), 8)
         resume = [item for item in resume if item]
         if resume:
             # downloads interrupted by closing VDL continue by themselves
@@ -357,7 +359,7 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
     def _continue(self, items):
         self._submit(items)
         n = len(items)
-        self.say(f"Continuing {n} download{'s' if n != 1 else ''} from last time", 6)
+        self.say(tr("Continuing {n} download{s} from last time", n=n, s='s' if n != 1 else ''), 6)
         self.show_tab("activity")
 
     def _forget(self, job):
@@ -430,8 +432,8 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
         """Called from download threads on every change: notify when one is finished."""
         if job.status == core.SKIPPED and not getattr(job, "_notified", False):
             job._notified = True
-            self._say_soon(f"Already downloaded before: {job.title}. "
-                           "To get it again: Preview, then Get")
+            self._say_soon(tr("Already downloaded before: {title}. "
+                              "To get it again: Preview, then Get", title=job.title))
         if job.status in (core.DONE, core.FAILED) and not getattr(job, "_notified", False):
             job._notified = True
             if job.status == core.DONE:
@@ -508,15 +510,16 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
         self.can_clear = any(j.status in (core.FAILED, core.CANCELLED) for j in jobs)
         parts = []
         if moving:
-            parts.append(f"{moving} downloading" + (f"  -  [b]{core.human_size(speed)}/s[/b]" if speed else ""))
+            parts.append(tr("{moving} downloading", moving=moving)
+                         + (f"  -  [b]{core.human_size(speed)}/s[/b]" if speed else ""))
         if queued:
-            parts.append(f"{queued} queued")
+            parts.append(tr("{queued} queued", queued=queued))
         if waiting:
-            parts.append(f"{waiting} waiting")
+            parts.append(tr("{waiting} waiting", waiting=waiting))
         if paused:
-            parts.append(f"{paused} paused")
+            parts.append(tr("{paused} paused", paused=paused))
         if failed:
-            parts.append(f"[color={ui.RED}]{failed} failed[/color]")
+            parts.append(tr("[color={color}]{failed} failed[/color]", color=ui.RED, failed=failed))
         self.activity_summary = "  -  ".join(parts)
         busy = moving + queued + waiting
         self.activity_badge = str(busy) if busy else ""
@@ -534,21 +537,21 @@ def open_history(folder):
         history = vdl_store.Store.open_in(folder)
     except vdl_store.StoreLocked:
         print("VDL: another VDL window is open - this one keeps no history")
-        return None, "Your Library is open in another VDL window."
+        return None, tr("Your Library is open in another VDL window.")
     except vdl_store.HistoryUnavailable as e:
         print("VDL: history unavailable:", repr(e.__cause__ or e))
-        return None, (f"Your Library can't be opened right now: {e}. "
-                      "Nothing was deleted - your downloads and their files are safe.")
+        return None, tr("Your Library can't be opened right now: {error}. "
+                        "Nothing was deleted - your downloads and their files are safe.", error=e)
     except Exception as e:                      # never stop VDL from starting
         print("VDL: history unavailable:", repr(e))
-        return None, ("Your Library can't be opened right now. "
-                      "Nothing was deleted - your downloads and their files are safe.")
+        return None, (tr("Your Library can't be opened right now. "
+                      "Nothing was deleted - your downloads and their files are safe."))
     problem = ""
     try:
         if history.reset_reason:
             print("VDL:", history.reset_reason)
-            problem = ("VDL's Library file was damaged, so a new one was started. "
-                       "Your downloaded files are not affected.")
+            problem = (tr("VDL's Library file was damaged, so a new one was started. "
+                       "Your downloaded files are not affected."))
         history.recover()
         history.check_files()
     except Exception as e:
