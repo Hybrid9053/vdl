@@ -19,6 +19,21 @@ database, no migration).
 - **Ready for translation**: the app's texts go through one translation
   function. VDL stays English in 2.9.0; Swahili is planned for 3.0.
 
+**Known issues** (already in 2.8.0, not caused by 2.9.0; fixes are planned
+for 2.9.1)
+- **Android 16:** pressing Back while a menu sheet is open closes VDL
+  instead of the sheet. Tap outside the sheet to close it.
+- **Android:** after searching in the Library and closing the keyboard with
+  Back, the screen can look slightly dimmer until VDL is restarted.
+- **Paused or interrupted direct-file downloads** (not YouTube) from a server
+  that cannot continue a download can be marked as finished while the file
+  is incomplete. This affects 64-bit ARM phones and the desktop app. If such
+  a file is too small or will not open, remove it and download it again
+  without pausing.
+- **Some direct file links** (for example `.zip` files) are saved with the
+  extension `.unknown_video`. Rename the file to its real extension to open
+  it.
+
 **Details**
 - 364 automated tests (278 in 2.8.0): 2.8.0 -> 2.9.0 upgrade and rollback
   of the history database, every screen compared with 2.8.0, the moved code
