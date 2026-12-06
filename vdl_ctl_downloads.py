@@ -23,6 +23,7 @@ import vdl_core as core
 import vdl_player
 import vdl_store
 import vdl_ui as ui
+from vdl_i18n import tr
 
 WAITING = (core.RETRY_WAIT, core.WAITING_NETWORK)
 ACTIVE = (core.QUEUED, core.WORKING, core.MERGING)
@@ -47,17 +48,17 @@ class DownloadsMixin:
         """Start the links in `text` right away (joining running downloads)."""
         urls = core.extract_urls(text if isinstance(text, str) else " ".join(text))
         if not urls:
-            self.say("That doesn't look like a link (http://, https:// or magnet:)")
+            self.say(tr("That doesn't look like a link (http://, https:// or magnet:)"))
             return False
         new = [u for u in urls if not core.is_downloading(u)]
         if not new:
-            self.say("Already downloading - see Activity")
+            self.say(tr("Already downloading - see Activity"))
             self.show_tab("activity")
             return True
         self._submit(new)
         n, skipped = len(new), len(urls) - len(new)
-        self.say(f"Added {n} link{'s' if n != 1 else ''}" + (
-            f" ({skipped} already downloading)" if skipped else ""))
+        self.say(tr("Added {n} link{s}", n=n, s='s' if n != 1 else '') + (
+            tr(" ({skipped} already downloading)", skipped=skipped) if skipped else ""))
         self.show_tab("activity")
         return True
 
@@ -103,10 +104,10 @@ class DownloadsMixin:
             except Exception as e:
                 print("VDL: could not read history:", e)
         if core.is_downloading(job.url):
-            self.say("Already downloading")
+            self.say(tr("Already downloading"))
             return
         self._submit([item] if item else [job.url])
-        self.say("Resuming..." if job.status == core.PAUSED else "Trying again...")
+        self.say(tr("Resuming...") if job.status == core.PAUSED else tr("Trying again..."))
 
     def _set_history_state(self, job, state):
         if self.history is None or job.item_id is None:
@@ -161,14 +162,15 @@ class DownloadsMixin:
         from kivy.uix.popup import Popup
         from kivy.uix.scrollview import ScrollView
         from kivy.utils import escape_markup as esc      # titles/errors may contain [ ] &
-        lines = [f"[b]{esc(job.title)}[/b]", "", f"Status: {esc(job.status_text())}", f"Link: {esc(job.url)}"]
+        lines = [f"[b]{esc(job.title)}[/b]", "", tr("Status: {status}", status=esc(job.status_text())),
+                 tr("Link: {url}", url=esc(job.url))]
         if job.error:
-            lines += ["", "[b]Error[/b]", esc(job.error)]
+            lines += ["", tr("[b]Error[/b]"), esc(job.error)]
         if job.filepath:
-            lines += ["", f"Saved to: {esc(job.filepath)}"]
+            lines += ["", tr("Saved to: {path}", path=esc(job.filepath))]
         if job.resumable is not None and job.status not in FINISHED:
-            lines += ["", "If paused or interrupted: " + (
-                "continues where it stopped" if job.resumable else "starts again from the beginning")]
+            lines += ["", tr("If paused or interrupted: ") + (
+                tr("continues where it stopped") if job.resumable else tr("starts again from the beginning"))]
         label = Label(text="\n".join(lines), markup=True, font_size="13sp", halign="left",
                       valign="top", size_hint_y=None, color=hexc(ui.WHITE))
         label.bind(width=lambda w, v: setattr(w, "text_size", (v, None)),
@@ -177,7 +179,7 @@ class DownloadsMixin:
         scroll.add_widget(label)
         content = BoxLayout(orientation="vertical", spacing=dp(10))
         content.add_widget(scroll)
-        popup = Popup(title="Download details", content=content, size_hint=(0.92, 0.6),
+        popup = Popup(title=tr("Download details"), content=content, size_hint=(0.92, 0.6),
                       title_color=hexc(ui.WHITE), separator_color=hexc(ui.SILVER),
                       background="", background_color=hexc(ui.SURFACE))
         if actions:
@@ -203,7 +205,7 @@ class DownloadsMixin:
             for job in list(manager.all_jobs):
                 if job.status in ACTIVE and not job.stop_requested:
                     manager.pause_job(job)
-        self.say("Pausing all downloads - tap Resume to continue")
+        self.say(tr("Pausing all downloads - tap Resume to continue"))
 
     def cancel_all(self):
         for manager in self.managers:
@@ -240,8 +242,8 @@ class DownloadsMixin:
         s1 = s2 = "ghost"
         if job.status in ACTIVE and (job.stop_requested or manager.cancelled):
             pausing = job.pause_requested and not manager.cancelled
-            status = ("Paused" if pausing else "Cancelled") if over else (
-                "Pausing..." if pausing else "Cancelling...")
+            status = (tr("Paused") if pausing else tr("Cancelled")) if over else (
+                tr("Pausing...") if pausing else tr("Cancelling..."))
         elif job.status == core.MERGING:              # almost done: pausing would only lose time
             a1, s1, progress = "Cancel", "danger", 1
             status_color = ui.SILVER
