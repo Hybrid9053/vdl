@@ -19,6 +19,7 @@ from kivy.clock import Clock, mainthread
 import vdl_core as core
 import vdl_update
 from vdl_android import _JAVA, android_abi, open_url
+from vdl_i18n import tr
 
 
 class UpdateMixin:
@@ -41,9 +42,9 @@ class UpdateMixin:
     def _show_update(self, info):
         self._update = info
         if core.IS_ANDROID and info.get("asset"):
-            self.update_text = f"Update available: VDL {info['version']}  -  tap to update"
+            self.update_text = tr("Update available: VDL {version}  -  tap to update", version=info['version'])
         else:
-            self.update_text = f"Update available: v{info['version']}  -  tap to download"
+            self.update_text = tr("Update available: v{version}  -  tap to download", version=info['version'])
 
     def _updates_dir(self):
         return os.path.join(App.get_running_app().user_data_dir, "updates")
@@ -64,7 +65,7 @@ class UpdateMixin:
             self._install_update(ready)               # already downloaded and checked
             return
         self._update_busy = True
-        self.update_text = f"Downloading VDL {info['version']}..."
+        self.update_text = tr("Downloading VDL {version}...", version=info['version'])
         threading.Thread(target=self._download_update, args=(info,), daemon=True).start()
 
     def _download_update(self, info):                 # background thread
@@ -82,14 +83,15 @@ class UpdateMixin:
             return
         except Exception as e:
             print("VDL: update download:", repr(e))
-            self._update_failed("The update could not be downloaded - try again")
+            self._update_failed(tr("The update could not be downloaded - try again"))
             return
         self._update_downloaded(path)
 
     @mainthread
     def _update_progress(self, version, pct, done):
-        self.update_text = (f"Downloading VDL {version}...  {pct}%" if pct
-                            else f"Downloading VDL {version}...  {core.human_size(done)}")
+        self.update_text = (tr("Downloading VDL {version}...  {pct}%", version=version, pct=pct) if pct
+                            else tr("Downloading VDL {version}...  {size}", version=version,
+                                    size=core.human_size(done)))
 
     @mainthread
     def _update_failed(self, reason):
@@ -115,15 +117,15 @@ class UpdateMixin:
             return
         if not updater.canInstall(activity):
             self._pending_install = path
-            self._sheet("Allow VDL to install its updates", [
-                ("Open settings", lambda: updater.openInstallSettings(activity), "primary"),
-                ("Not now", lambda: self._show_update(self._update), "ghost")],
-                note="Android asks once: turn on \"Allow from this source\" for VDL, then come back. "
-                     "The update then installs over this VDL - your Library, history and settings stay.")
-            self.update_text = "Update ready - allow installs for VDL, then come back"
+            self._sheet(tr("Allow VDL to install its updates"), [
+                (tr("Open settings"), lambda: updater.openInstallSettings(activity), "primary"),
+                (tr("Not now"), lambda: self._show_update(self._update), "ghost")],
+                note=tr("Android asks once: turn on \"Allow from this source\" for VDL, then come back. "
+                        "The update then installs over this VDL - your Library, history and settings stay."))
+            self.update_text = tr("Update ready - allow installs for VDL, then come back")
             return
         self._pending_install = None
-        self.update_text = "Installing the update - confirm with Update if Android asks"
+        self.update_text = tr("Installing the update - confirm with Update if Android asks")
         updater.install(activity, path)
         self._update_watch = Clock.schedule_interval(self._watch_install, 1)
 
@@ -132,11 +134,11 @@ class UpdateMixin:
         if status.startswith("failure"):
             Clock.unschedule(self._update_watch)
             reason = status.split(":", 1)[1] if ":" in status else ""
-            self._update_failed("Update cancelled" if reason == "cancelled"
-                                else "Android could not install the update" + (f" ({reason})" if reason else ""))
+            self._update_failed(tr("Update cancelled") if reason == "cancelled"
+                                else tr("Android could not install the update") + (f" ({reason})" if reason else ""))
         elif status == "success":
             Clock.unschedule(self._update_watch)
-            self.update_text = "Updated - please reopen VDL"
+            self.update_text = tr("Updated - please reopen VDL")
 
     def resume_update(self):
         """Back from Android's settings: install if VDL may now install apps."""
