@@ -269,6 +269,7 @@ class SpaceChip(FlatButton):
 
 # ----------------------------------------------------------------- layout
 KV = """
+#:import tr vdl_i18n.tr
 #:import hexc kivy.utils.get_color_from_hex
 #:import ui vdl_ui
 #:import NoTransition kivy.uix.screenmanager.NoTransition
@@ -815,7 +816,7 @@ KV = """
             size_hint_y: None
             height: dp(30)
         Label:
-            text: 'Collect. Understand. Organize. Continue.  -  version ' + root.version
+            text: tr('Collect. Understand. Organize. Continue.  -  version {version}', version=root.version)
             font_size: '12sp'
             color: hexc(ui.MUTED)
             size_hint_y: None
@@ -824,7 +825,7 @@ KV = """
             size_hint_y: None
             height: dp(4)
         Label:
-            text: 'Made by'
+            text: tr('Made by')
             font_size: '13sp'
             color: hexc(ui.MUTED)
             size_hint_y: None
@@ -837,7 +838,7 @@ KV = """
             size_hint_y: None
             height: dp(30)
         Label:
-            text: 'Follow me for updates and new projects'
+            text: tr('Follow me for updates and new projects')
             font_size: '13sp'
             color: hexc(ui.MUTED)
             size_hint_y: None
@@ -854,12 +855,12 @@ KV = """
             height: dp(48)
             on_release: root.visit(root.linkedin)
         FlatButton:
-            text: 'Source code & new versions'
+            text: tr('Source code & new versions')
             size_hint_y: None
             height: dp(48)
             on_release: root.visit(root.repo)
         Label:
-            text: 'Free & open source (MIT) - powered by yt-dlp, aria2 and Kivy.\\nOnly download content you have the right to save.'
+            text: tr('Free & open source (MIT) - powered by yt-dlp, aria2 and Kivy.\\nOnly download content you have the right to save.')
             font_size: '11sp'
             color: hexc(ui.SILVER_DIM)
             halign: 'center'
@@ -867,12 +868,12 @@ KV = """
             size_hint_y: None
             height: dp(34)
         FlatButton:
-            text: 'Open-source licences'
+            text: tr('Open-source licences')
             size_hint_y: None
             height: dp(46)
             on_release: root.show_licences()
         FlatButton:
-            text: 'Close'
+            text: tr('Close')
             style: 'primary'
             size_hint_y: None
             height: dp(46)
@@ -939,7 +940,7 @@ KV = """
         size_hint_y: None
         height: self.minimum_height
     Label:
-        text: '' if root.key else 'Select a download to see its details here.'
+        text: '' if root.key else tr('Select a download to see its details here.')
         font_size: '14sp'
         color: hexc(ui.MUTED)
         text_size: self.width, None
@@ -1027,29 +1028,29 @@ KV = """
             halign: 'left'
             valign: 'middle'
     NavItem:
-        text: 'Collect'
+        text: tr('Collect')
         kind: 'collect'
         active: root.tab == 'collect'
         on_release: root.owner.show_tab('collect')
     NavItem:
-        text: 'Activity'
+        text: tr('Activity')
         kind: 'activity'
         active: root.tab == 'activity'
         badge: root.badge
         on_release: root.owner.show_tab('activity')
     NavItem:
-        text: 'Library'
+        text: tr('Library')
         kind: 'library'
         active: root.tab == 'library'
         on_release: root.owner.show_tab('library')
     Widget:
     NavItem:
-        text: 'Settings'
+        text: tr('Settings')
         kind: 'gear'
         active: root.tab == 'settings'
         on_release: root.owner.show_tab('settings')
     Label:
-        text: 'version ' + root.version
+        text: tr('version {version}', version=root.version)
         font_size: '11sp'
         color: hexc(ui.SILVER_DIM)
         size_hint_y: None
@@ -1136,7 +1137,7 @@ KV = """
                     spacing: dp(10)
                     TextInput:
                         id: link_input
-                        hint_text: 'Paste one or more links - or share them to VDL from any app'
+                        hint_text: tr('Paste one or more links - or share them to VDL from any app')
                         multiline: True
                         size_hint_y: None
                         height: dp(86)
@@ -1154,13 +1155,13 @@ KV = """
                         height: dp(48)
                         spacing: dp(8)
                         FlatButton:
-                            text: 'Paste'
+                            text: tr('Paste')
                             on_release: root.paste()
                         FlatButton:
-                            text: 'Preview'
+                            text: tr('Preview')
                             on_release: root.preview_from_input()
                         FlatButton:
-                            text: 'Download'
+                            text: tr('Download')
                             style: 'primary'
                             on_release: root.add_from_input()
                     BoxLayout:
@@ -1168,7 +1169,7 @@ KV = """
                         height: dp(40)
                         spacing: dp(8)
                         Label:
-                            text: 'Quality for Download'
+                            text: tr('Quality for Download')
                             color: hexc(ui.MUTED)
                             font_size: '13sp'
                             text_size: self.size
@@ -1195,14 +1196,14 @@ KV = """
                             valign: 'middle'
                             shorten: True
                         FlatButton:
-                            text: 'Clear'
+                            text: tr('Clear')
                             font_size: '12sp'
                             size_hint_x: None
                             width: dp(64)
                             disabled: not root.collect_data
                             on_release: root.collect_clear()
                         FlatButton:
-                            text: 'Get all'
+                            text: tr('Get all')
                             style: 'primary'
                             font_size: '12sp'
                             size_hint_x: None
@@ -1240,7 +1241,7 @@ KV = """
                             valign: 'middle'
                             shorten: True
                         FlatButton:
-                            text: 'Pause all'
+                            text: tr('Pause all')
                             font_size: '12sp'
                             size_hint_x: None
                             width: dp(88) if root.running else 0
@@ -1248,7 +1249,7 @@ KV = """
                             disabled: not root.running
                             on_release: root.pause_all()
                         FlatButton:
-                            text: 'Clear'
+                            text: tr('Clear')
                             font_size: '12sp'
                             size_hint_x: None
                             width: dp(70) if root.can_clear else 0
@@ -1261,7 +1262,7 @@ KV = """
                             viewclass: 'JobRow'
                             data: root.activity_data
                         EmptyNote:
-                            text: 'Nothing in progress.\\nAdd links in Collect, or share them to VDL.'
+                            text: tr('Nothing in progress.\\nAdd links in Collect, or share them to VDL.')
                             opacity: 0 if root.activity_data else 1
 
             # ---------------- LIBRARY
@@ -1275,7 +1276,7 @@ KV = """
                         spacing: dp(6)
                         TextInput:
                             id: library_search
-                            hint_text: 'Search title, site or channel'
+                            hint_text: tr('Search title, site or channel')
                             multiline: False
                             size_hint_y: None
                             height: dp(40)
@@ -1355,7 +1356,7 @@ KV = """
                             opacity: 1 if root.continue_count and not root.library_collapsed else 0
                             disabled: not root.continue_count or root.library_collapsed
                             SectionLabel:
-                                text: 'CONTINUE WATCHING'
+                                text: tr('CONTINUE WATCHING')
                                 height: dp(20)
                             ScrollView:
                                 do_scroll_y: False
@@ -1379,7 +1380,7 @@ KV = """
                                 valign: 'middle'
                                 shorten: True
                             FlatButton:
-                                text: 'Open folder'
+                                text: tr('Open folder')
                                 font_size: '12sp'
                                 size_hint_x: None
                                 width: dp(104) if root.can_open_folder else 0
@@ -1424,9 +1425,9 @@ KV = """
                         padding: (max(dp(18), (self.width - dp(760)) / 2) if root.wide else dp(18)), 0, (max(dp(18), (self.width - dp(760)) / 2) if root.wide else dp(18)), dp(18)
                         spacing: dp(2)
                         SectionLabel:
-                            text: 'DOWNLOADS'
+                            text: tr('DOWNLOADS')
                         SettingChoice:
-                            title: 'Quality'
+                            title: tr('Quality')
                             FlatSpinner:
                                 text: root.quality_label
                                 values: root.quality_values
@@ -1434,7 +1435,7 @@ KV = """
                                 width: dp(170)
                                 on_text: root.set_choice('quality_label', self.text)
                         SettingChoice:
-                            title: 'At the same time'
+                            title: tr('At the same time')
                             FlatSpinner:
                                 text: root.parallel_label
                                 values: root.parallel_values
@@ -1442,34 +1443,34 @@ KV = """
                                 width: dp(170)
                                 on_text: root.set_choice('parallel_label', self.text)
                         SettingToggle:
-                            title: 'Wi-Fi only'
-                            sub: 'Wait for Wi-Fi instead of using mobile data'
+                            title: tr('Wi-Fi only')
+                            sub: tr('Wait for Wi-Fi instead of using mobile data')
                             active: root.wifi_only
                             on_release: root.toggle('wifi_only')
                         SettingToggle:
-                            title: 'Turbo'
-                            sub: 'Faster YouTube downloads (several connections)'
+                            title: tr('Turbo')
+                            sub: tr('Faster YouTube downloads (several connections)')
                             active: root.turbo
                             on_release: root.toggle('turbo')
                         SettingToggle:
-                            title: 'Whole playlists'
-                            sub: 'A playlist or channel link downloads every video'
+                            title: tr('Whole playlists')
+                            sub: tr('A playlist or channel link downloads every video')
                             active: root.playlist
                             on_release: root.toggle('playlist')
                         SettingToggle:
-                            title: 'Shared links start right away'
-                            sub: 'Off: links shared to VDL wait in Collect for a preview'
+                            title: tr('Shared links start right away')
+                            sub: tr('Off: links shared to VDL wait in Collect for a preview')
                             active: root.share_starts
                             on_release: root.toggle('share_starts')
                         SettingToggle:
-                            title: 'Notifications'
-                            sub: 'Tell me when a download is ready or failed'
+                            title: tr('Notifications')
+                            sub: tr('Tell me when a download is ready or failed')
                             active: root.notify
                             on_release: root.toggle('notify')
                         SectionLabel:
-                            text: 'PLAYBACK'
+                            text: tr('PLAYBACK')
                         SettingChoice:
-                            title: 'Play videos'
+                            title: tr('Play videos')
                             height: dp(56) if root.is_android else 0
                             opacity: 1 if root.is_android else 0
                             disabled: not root.is_android
@@ -1480,11 +1481,11 @@ KV = """
                                 width: dp(170)
                                 on_text: root.set_choice('player_label', self.text)
                         Muted:
-                            text: "You can always choose another app from a video's menu." if root.is_android else "Videos open in your computer's player. Subtitle files saved next to a video are picked up by VLC, mpv and most players."
+                            text: tr("You can always choose another app from a video's menu.") if root.is_android else tr("Videos open in your computer's player. Subtitle files saved next to a video are picked up by VLC, mpv and most players.")
                         SectionLabel:
-                            text: 'SUBTITLES'
+                            text: tr('SUBTITLES')
                         SettingChoice:
-                            title: 'Get subtitles'
+                            title: tr('Get subtitles')
                             FlatSpinner:
                                 text: root.subtitle_mode_label
                                 values: root.subtitle_mode_values
@@ -1492,7 +1493,7 @@ KV = """
                                 width: dp(170)
                                 on_text: root.set_choice('subtitle_mode_label', self.text)
                         SettingChoice:
-                            title: 'Languages'
+                            title: tr('Languages')
                             FlatSpinner:
                                 text: root.subtitle_langs_label
                                 values: root.subtitle_langs_values
@@ -1500,21 +1501,21 @@ KV = """
                                 width: dp(210)
                                 on_text: root.set_choice('subtitle_langs_label', self.text)
                         SettingToggle:
-                            title: 'Use automatic captions'
-                            sub: "Machine-made captions when the uploader gave no subtitles"
+                            title: tr('Use automatic captions')
+                            sub: tr("Machine-made captions when the uploader gave no subtitles")
                             active: root.auto_captions
                             on_release: root.toggle('auto_captions')
                         Muted:
-                            text: "Ask me: choose on the Preview card or from a video's menu. Automatic: uploader subtitles in your languages, else automatic captions. Machine translations are only used when you choose them."
+                            text: tr("Ask me: choose on the Preview card or from a video's menu. Automatic: uploader subtitles in your languages, else automatic captions. Machine translations are only used when you choose them.")
                         SectionLabel:
-                            text: 'STORAGE'
+                            text: tr('STORAGE')
                         Muted:
-                            text: 'Saving to: ' + root.folder
+                            text: tr('Saving to: {folder}', folder=root.folder)
                         Widget:
                             size_hint_y: None
                             height: dp(8)
                         FlatButton:
-                            text: 'Open folder'
+                            text: tr('Open folder')
                             size_hint_y: None
                             height: dp(46) if root.can_open_folder else 0
                             opacity: 1 if root.can_open_folder else 0
@@ -1524,23 +1525,23 @@ KV = """
                             size_hint_y: None
                             height: dp(8) if root.has_history else 0
                         FlatButton:
-                            text: 'Find older downloads'
+                            text: tr('Find older downloads')
                             size_hint_y: None
                             height: dp(46) if root.has_history else 0
                             opacity: 1 if root.has_history else 0
                             disabled: not root.has_history
                             on_release: root.find_older_downloads(asked=True)
                         Muted:
-                            text: "Adds files in VDL's download folder that are not in your Library (for example from older versions of VDL). Files are not moved or changed." if root.has_history else ""
+                            text: tr("Adds files in VDL's download folder that are not in your Library (for example from older versions of VDL). Files are not moved or changed.") if root.has_history else ""
                         SectionLabel:
-                            text: 'ABOUT'
+                            text: tr('ABOUT')
                         Muted:
-                            text: 'VDL ' + root.version + '  -  made by ' + root.author
+                            text: tr('VDL {version}  -  made by {author}', version=root.version, author=root.author)
                         Widget:
                             size_hint_y: None
                             height: dp(8)
                         FlatButton:
-                            text: 'About VDL & the author'
+                            text: tr('About VDL & the author')
                             size_hint_y: None
                             height: dp(46)
                             on_release: root.show_about()
@@ -1579,18 +1580,18 @@ KV = """
                     pos: self.x, self.top - 1
                     size: self.width, 1
             TabButton:
-                text: 'Collect'
+                text: tr('Collect')
                 kind: 'collect'
                 active: root.tab == 'collect'
                 on_release: root.show_tab('collect')
             TabButton:
-                text: 'Activity'
+                text: tr('Activity')
                 kind: 'activity'
                 active: root.tab == 'activity'
                 badge: root.activity_badge
                 on_release: root.show_tab('activity')
             TabButton:
-                text: 'Library'
+                text: tr('Library')
                 kind: 'library'
                 active: root.tab == 'library'
                 on_release: root.show_tab('library')

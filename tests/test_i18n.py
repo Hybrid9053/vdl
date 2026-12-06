@@ -4,6 +4,12 @@ v2.9.0 WP5: translation plumbing, English only.
 * tr() returns the English text unchanged when no catalogue is loaded, fills
   {placeholders}, and falls back to English for a missing or broken
   translation;
+* no user-visible literal in a KV text rule (text, hint_text, title, sub)
+  is left without tr(), except names that are never translated;
+* every KV rule still shows exactly v2.8.0's text: a changed rule is
+  evaluated for each true/false combination of the values it reads and
+  must give v2.8.0's string, and every other KV line is unchanged (the GUI
+  snapshots record Root's properties, not the texts written in KV);
 * every tr() call passes one plain string literal (no f-string, no variable)
   and named placeholders that match the text exactly, so every text can be
   collected and translated;
@@ -15,6 +21,7 @@ v2.9.0 WP5: translation plumbing, English only.
 """
 
 import ast
+import itertools
 import json
 import os
 import string
@@ -38,6 +45,11 @@ from vdl_i18n import tr  # noqa: E402
 # not in the WP5 plan either.
 NOT_IN_SCOPE_UNCHANGED = ["vdl_update.py", "vdl_player.py"]
 NOT_IN_SCOPE = NOT_IN_SCOPE_UNCHANGED + ["vdl_core.py", "vdl_android.py", "vdl.py"]
+
+# KV properties whose value the user reads
+KV_VISIBLE = ("text", "hint_text", "title", "sub")
+# names, not words: the same in every language
+KV_NOT_TRANSLATED = {"VDL", "GitHub  -  @Hybrid9053", "LinkedIn  -  Ibrahim Abdalla Sharif"}
 
 
 def read(name):
@@ -122,6 +134,69 @@ class EveryTextCanBeTranslated(unittest.TestCase):
         with open(extract_strings.EN_JSON, encoding="utf-8") as f:
             self.assertEqual(f.read(), extract_strings.render(),
                              "locale/en.json is out of date - run tools/extract_strings.py")
+
+
+class KvRules(unittest.TestCase):
+    def test_kv_imports_tr(self):
+        self.assertIn("#:import tr vdl_i18n.tr", extract_strings.kv_source().splitlines())
+
+    def test_every_visible_kv_literal_is_wrapped(self):
+        rules = [r for r in extract_strings.kv_rules() if r[1] in KV_VISIBLE]
+        self.assertGreater(len(rules), 100)          # the parser still finds the rules
+        for number, prop, expr in rules:
+            wrapped = {id(c.args[0]) for c in extract_strings.tr_calls(expr) if c.args}
+            for node in ast.walk(expr):
+                if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                        and any(ch.isalpha() for ch in node.value) and id(node) not in wrapped):
+                    with self.subTest(line=number, prop=prop):
+                        self.assertIn(node.value, KV_NOT_TRANSLATED,
+                                      f"KV line {number}: {prop}: {node.value!r} is not wrapped in tr()")
+
+
+class FakeRoot:
+    """root.<name> as a marker string, or a falsy value, so a KV rule can be evaluated outside Kivy."""
+
+    def __init__(self, falsy=()):
+        self._falsy = set(falsy)
+
+    def __getattr__(self, name):
+        return "" if name in self._falsy else f"<{name}>"
+
+
+class KvSameAsV280(unittest.TestCase):
+    def test_kv_shows_v280s_texts(self):
+        try:
+            released = subprocess.run(["git", "show", "v2.8.0:vdl_ui.py"], cwd=ROOT, capture_output=True,
+                                      text=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("git or tag v2.8.0 not available (shallow CI checkout)")
+        old_kv = next(n.value.value for n in ast.parse(released).body
+                      if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "KV")
+        new_kv = extract_strings.kv_source()
+        new_lines = [line for line in new_kv.splitlines() if line != "#:import tr vdl_i18n.tr"]
+        old_lines = old_kv.splitlines()
+        self.assertEqual(len(new_lines), len(old_lines))
+        changed = 0
+        for number, (new, old) in enumerate(zip(new_lines, old_lines), 1):
+            if new == old:
+                continue
+            changed += 1
+            m_new, m_old = extract_strings.KV_RULE.match(new), extract_strings.KV_RULE.match(old)
+            with self.subTest(line=number, old=old.strip()):
+                self.assertTrue(m_new and m_old, "only property rules may change")
+                self.assertEqual(m_new.group(1, 2), m_old.group(1, 2), "same indent and property")
+                self.assertIn(m_new.group(2), KV_VISIBLE)
+                e_new = ast.parse(m_new.group(3).strip(), mode="eval")
+                e_old = ast.parse(m_old.group(3).strip(), mode="eval")
+                names = sorted({n.attr for n in ast.walk(e_old)
+                                if isinstance(n, ast.Attribute) and getattr(n.value, "id", "") == "root"})
+                for falsy in itertools.chain.from_iterable(
+                        itertools.combinations(names, k) for k in range(len(names) + 1)):
+                    env = {"root": FakeRoot(falsy), "tr": tr}
+                    got = eval(compile(e_new, "<kv>", "eval"), env)
+                    want = eval(compile(e_old, "<kv>", "eval"), {"root": FakeRoot(falsy)})
+                    self.assertEqual(got, want, f"with {falsy or 'nothing'} falsy")
+        self.assertGreater(changed, 0)
 
 
 class Normaliser(unittest.TestCase):
