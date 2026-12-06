@@ -17,7 +17,11 @@ v2.9.0 WP5: translation plumbing, English only.
 * the tr() normaliser used by tests/test_root_split.py undoes tr() exactly
   and nothing else;
 * the files kept out of WP5 (the updater and the player, by the owner's
-  decision) are untouched, and 2.9 ships no catalogue.
+  decision) are untouched, and 2.9 ships no catalogue;
+* identifier strings stay English (owner's decision, WP5): texts that are
+  compared, used as keys, saved in settings or the history database, or
+  passed as action names never go through tr() - test_root_split cannot see
+  such a mistake, because it undoes tr() before comparing.
 """
 
 import ast
@@ -223,6 +227,113 @@ class Normaliser(unittest.TestCase):
         self.assertFalse(self.same('x = tr(f"{n} queued")', 'x = f"{n} queued"'))
         self.assertFalse(self.same('x = tr("A", **kw)', 'x = "A"'))
         self.assertFalse(self.same('x = other("A")', 'x = "A"'))
+
+
+# Identifier strings: the code compares them, uses them as keys or saves them, so they
+# must stay English (translating them would break row buttons, settings or history).
+# Calls whose arguments are identifiers or are saved:
+ID_CALLS = {"_act", "row_action", "library_action", "collect_action", "_play_safely", "put"}
+# names and dict keys that hold an action identifier (row buttons, Collect rows)
+ID_NAMES = {"a1", "a2"}
+ID_DICT_KEYS = {"action", "action2"}
+# label tables whose texts are saved in settings or mapped back to keys
+ID_TABLES = {"PLAYER_LABELS", "PLAYER_KEYS", "SUB_MODE_LABELS", "SUB_MODE_KEYS", "SUB_LANG_CHOICES",
+             "QUALITY_LABELS", "PARALLEL_LABELS", "ORDER"}
+# Root properties that hold a setting label, a category or a tab key
+ID_ROOT_ATTRS = {"tab", "player_label", "player_values", "subtitle_mode_label", "subtitle_mode_values",
+                 "subtitle_langs_label", "subtitle_langs_values", "quality_label", "parallel_label",
+                 "chip_labels"}
+
+
+def with_parents(tree):
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            child._parent = parent
+    return tree
+
+
+def ancestors(node):
+    while getattr(node, "_parent", None) is not None:
+        node = node._parent
+        yield node
+
+
+def call_name(call):
+    f = call.func
+    return f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+
+
+def is_history_call(call):
+    """self.history.x(...) or history.x(...): a write to (or read of) the database."""
+    f = call.func
+    if not isinstance(f, ast.Attribute):
+        return False
+    owner = f.value
+    return ((isinstance(owner, ast.Name) and owner.id == "history")
+            or (isinstance(owner, ast.Attribute) and owner.attr == "history"))
+
+
+def identifier_use(call):
+    """Why this tr() call sits where only an identifier belongs, or None."""
+    child = call
+    for node in ancestors(call):
+        if isinstance(node, ast.Compare):
+            return "compared"
+        if isinstance(node, ast.Dict):
+            if any(child is k for k in node.keys if k is not None):
+                return "a dict key"
+            for k, v in zip(node.keys, node.values):
+                if child is v and isinstance(k, ast.Constant) and k.value in ID_DICT_KEYS:
+                    return f"the {k.value!r} of a row"
+        if isinstance(node, ast.Subscript) and child is node.slice:
+            return "a subscript key"
+        if isinstance(node, ast.Call) and child is not node.func:
+            if call_name(node) in ID_CALLS:
+                return f"passed to {call_name(node)}()"
+            if is_history_call(node):
+                return "written to the history database"
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = set()
+            for t in targets:
+                names |= {n.id for n in ast.walk(t) if isinstance(n, ast.Name)}
+                names |= {n.attr for n in ast.walk(t) if isinstance(n, ast.Attribute)}
+            if names & (ID_NAMES | ID_TABLES | ID_ROOT_ATTRS):
+                return f"assigned to {sorted(names & (ID_NAMES | ID_TABLES | ID_ROOT_ATTRS))}"
+            break
+        if isinstance(node, ast.stmt):
+            break
+        child = node
+    return None
+
+
+class IdentifiersStayEnglish(unittest.TestCase):
+    def test_no_tr_where_an_identifier_belongs(self):
+        for name in extract_strings.SCOPE:
+            tree = with_parents(ast.parse(read(name)))
+            for call in extract_strings.tr_calls(tree):
+                with self.subTest(where=f"{name}:{call.lineno}"):
+                    self.assertIsNone(identifier_use(call), ast.get_source_segment(read(name), call))
+
+    def test_the_guard_finds_each_kind_of_mistake(self):
+        bad = ['if action == tr("Pause"): pass',
+               'x = {tr("Play"): 1}',
+               'x = LABELS[tr("All")]',
+               'self._act(key, tr("Open with"))',
+               'self.store.put("settings", parallel=tr("3 at a time"))',
+               'self.history.transition(i, s, detail=tr("by user"))',
+               'a1, s1, a2 = tr("Retry"), "primary", "Remove"',
+               'rows.append({"action": tr("Get"), "text": t})',
+               'PLAYER_LABELS = {"vdl": tr("In VDL")}',
+               'player_label = StringProperty(tr("In VDL"))',
+               'self.quality_label = tr("Best available")']
+        good = ['self.say(tr("Removed"))', 'x = {"text": tr("Get")}', 'title_text = tr("Collect")',
+                'buttons.append((tr("Play"), lambda: self._act(key, "Play"), "primary"))']
+        for src in bad + good:
+            tree = with_parents(ast.parse(src))
+            found = [identifier_use(c) for c in extract_strings.tr_calls(tree)]
+            with self.subTest(src=src):
+                self.assertEqual(any(found), src in bad, found)
 
 
 class OutOfScope(unittest.TestCase):
