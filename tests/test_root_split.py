@@ -11,8 +11,8 @@ methods moved word for word from v2.8.0's Root. These tests prove:
   resolution order can never pick a different one);
 * the mixins are plain: no base class, no __init__, no class attributes, no
   super() - nothing to initialise, and Root's Kivy properties stay on Root;
-* every global name a moved method uses exists in its new module (a missing
-  import would only fail when the method runs);
+* every global name a moved method uses (decorators included) exists in its
+  new module (a missing import would only fail when the method runs);
 * no mixin imports main (main.py runs as __main__: importing it again would
   start a second copy) and the mixin modules import each other without cycles;
 * every module-level name of v2.8.0's main.py is still a name of main.py, so
@@ -111,6 +111,12 @@ def global_names_used(module_source, filename, class_name):
             walk(c)
     for child in cls.get_children():
         walk(child)
+    # decorators (e.g. @mainthread) are read in the class body, not in the method
+    tree = ast.parse(module_source)
+    node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
+    for fn in methods(node).values():
+        for d in fn.decorator_list:
+            used |= {n.id for n in ast.walk(d) if isinstance(n, ast.Name)}
     return used
 
 
