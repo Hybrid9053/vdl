@@ -23,6 +23,11 @@ PIN_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="Hybrid9053/vdl"
 PKG="org.vdlapp.vdl"
 EXPECTED_CERT="ebb26f7a40b96203e240c9213bf31698fd47ec2c04ad94e6ad308761c4303941"
+# The last PUBLISHED release and its versionCode (from its APKs). Android installs an
+# update only over a lower versionCode, so every newer version must have a higher one.
+# Update both values after publishing a release.
+PREV_RELEASE="2.8.0"
+PREV_VERSION_CODE=102420800
 BT="${BUILD_TOOLS:-$(ls -d "$HOME"/Android/Sdk/build-tools/*/ 2>/dev/null | sort -V | tail -1)}"
 VERSION="${TAG#v}"
 WORK="$(mktemp -d)"
@@ -58,6 +63,15 @@ for apk in "$WORK"/*.apk; do
   badging="$("$BT/aapt2" dump badging "$apk" 2>/dev/null)"
   grep -q "package: name='$PKG'.*versionName='$VERSION'" <<<"$badging" && ok "package $PKG version $VERSION" || bad "package name/version wrong"
   grep -q "minSdkVersion:'24'" <<<"$badging" && ok "minimum Android 7.0 (API 24)" || bad "unexpected minSdk"
+  # versionCode as the APK itself declares it (aapt2), never a value given to this script
+  if [ "$VERSION" != "$PREV_RELEASE" ] && [ "$(printf '%s\n' "$PREV_RELEASE" "$VERSION" | sort -V | tail -1)" = "$VERSION" ]; then
+    code="$(sed -nE "s/^package: .* versionCode='([0-9]+)'.*/\1/p" <<<"$badging")"
+    if [[ "$code" =~ ^[0-9]+$ ]] && [ "$code" -gt "$PREV_VERSION_CODE" ]; then
+      ok "versionCode $code is higher than v$PREV_RELEASE's $PREV_VERSION_CODE"
+    else
+      bad "versionCode '$code' is not higher than v$PREV_RELEASE's $PREV_VERSION_CODE (Android would refuse the update)"
+    fi
+  fi
   abis="$(grep native-code <<<"$badging" | sed "s/native-code: //; s/'//g")"
   case "$name" in
     *-all-devices.apk) expect="arm64-v8a armeabi-v7a x86_64" ;;
