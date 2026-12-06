@@ -80,7 +80,7 @@ for apk in "$WORK"/*.apk; do
   # player, subtitles, Library pictures, older downloads: since v2.7.0
   [ "$(printf '%s\n' 2.7.0 "$VERSION" | sort -V | head -1)" = 2.7.0 ] && files="$files vdl_player.pyc vdl_subtitles.pyc vdl_thumbs.pyc vdl_legacy.pyc vdl_text.pyc vdl_notices.pyc vdl_update.pyc"
   # Android glue and Root's screen areas, moved out of main.py: since v2.9.0 (main.py cannot start without them)
-  [ "$(printf '%s\n' 2.9.0 "$VERSION" | sort -V | head -1)" = 2.9.0 ] && files="$files vdl_android.pyc vdl_dialogs.pyc vdl_ctl_update.pyc"
+  [ "$(printf '%s\n' 2.9.0 "$VERSION" | sort -V | head -1)" = 2.9.0 ] && files="$files vdl_android.pyc vdl_dialogs.pyc vdl_ctl_update.pyc vdl_ctl_subtitles.pyc"
   for f in $files; do
     grep -qx "$f" <<<"$app_files" || bad "app file $f missing"
   done

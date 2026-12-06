@@ -16,7 +16,8 @@ methods moved word for word from v2.8.0's Root. These tests prove:
 * no mixin imports main (main.py runs as __main__: importing it again would
   start a second copy) and the mixin modules import each other without cycles;
 * every module-level name of v2.8.0's main.py is still a name of main.py, so
-  `main.X` keeps working for anything that uses it.
+  `main.X` keeps working for anything that uses it; constants moved to a
+  mixin module (imported back into main) are still v2.8.0's, defined once.
 """
 
 import ast
@@ -210,6 +211,27 @@ class ImportsResolve(unittest.TestCase):
         # vdl_android, which imports shutil itself; reported in the WP3 section
         # of docs/V2.9-TEST-REPORT.md). Everything else must still be there.
         self.assertEqual(sorted(gone), ["shutil"], "no longer available as main.<name>")
+
+
+class ConstantsUnchanged(unittest.TestCase):
+    def test_module_constants_are_v280s_wherever_they_live(self):
+        # WP4 moves a few constants (e.g. SUB_MODE_KEYS) to the mixin module that
+        # uses them; main.py imports them back. Each must still be v2.8.0's.
+        released = v280_main()
+        if released is None:
+            self.skipTest("git or tag v2.8.0 not available (shallow CI checkout)")
+        homes = ["main"] + [m for m, _, _ in mixins()] + ["vdl_android"]
+        defined = {}
+        for module in homes:
+            for n in ast.parse(read(module + ".py")).body:
+                if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+                    defined.setdefault(n.targets[0].id, []).append((module, ast.dump(n)))
+        for n in ast.parse(released).body:
+            if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+                name = n.targets[0].id
+                with self.subTest(constant=name):
+                    self.assertEqual(len(defined.get(name, [])), 1, f"{name} defined in {defined.get(name)}")
+                    self.assertEqual(defined[name][0][1], ast.dump(n), f"{name} changed")
 
 
 @unittest.skipUnless(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"),

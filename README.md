@@ -219,6 +219,7 @@ vdl/
 ├── vdl_android.py       # Android glue: folders, Java classes, notifications, background service, links
 ├── vdl_dialogs.py       # Small shared dialogs: choice sheet, text prompt, confirmation
 ├── vdl_ctl_update.py    # Update bar and in-app update steps on the main screen
+├── vdl_ctl_subtitles.py # Subtitle settings, Collect subtitle chip, a download's subtitle menu
 ├── vdl_ui.py            # Look: colours, icons, screens (Kivy)
 ├── android_muxer.py     # Merges video+audio on Android with MediaMuxer (no ffmpeg)
 ├── buildozer.spec       # Android build configuration
