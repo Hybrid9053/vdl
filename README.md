@@ -222,6 +222,7 @@ vdl/
 ├── vdl_ctl_subtitles.py # Subtitle settings, Collect subtitle chip, a download's subtitle menu
 ├── vdl_ctl_collect.py   # Collect screen: links waiting for a preview, chips, Get all
 ├── vdl_ctl_downloads.py # Adding links, Activity rows and their buttons, a download's details
+├── vdl_ctl_library.py   # Library: search, play, pictures, Continue Watching, Spaces, details, older downloads
 ├── vdl_ui.py            # Look: colours, icons, screens (Kivy)
 ├── android_muxer.py     # Merges video+audio on Android with MediaMuxer (no ffmpeg)
 ├── buildozer.spec       # Android build configuration
