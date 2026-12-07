@@ -39,11 +39,18 @@ jobs:
     env:
       TZ: UTC
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
-      - name: Install virtual display and clipboard tool
+      # git before the checkout: without it actions/checkout downloads the files
+      # with no history, and the golden-file test needs the full history
+      # (git log/show), so it would skip and fail the "must run" check below.
+      - name: Install git, virtual display and clipboard tool
         run: |
           apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb xauth xclip libgl1 libegl1 libmtdev1
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git xvfb xauth xclip libgl1 libegl1 libmtdev1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0
+      - name: Allow git in the workspace (owned by another user in the container)
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install dependencies
         # Kivy 2.3.2: the version the v2.8.0 golden screens were recorded with.
         run: pip install -r requirements-gui.txt "kivy[base]==2.3.2"
