@@ -9,6 +9,10 @@ site-packages/pkg_resources/*
 # requests uses charset_normalizer; chardet is an unused duplicate
 site-packages/chardet/*
 site-packages/chardet-*
+# pip's console launcher scripts (chardetect, idna, normalizer, filetype, yt-dlp):
+# text files whose #! points into the build machine; never run on a phone.
+# tools/verify_release.sh refuses any APK that still contains a bin/ file.
+site-packages/bin/*
 # Docs / shell completions installed by packages
 site-packages/share/*
 # CPython test modules
