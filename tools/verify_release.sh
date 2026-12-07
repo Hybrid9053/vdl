@@ -48,7 +48,10 @@ else
     echo "  download attempt $attempt failed, retrying..."; sleep 10
     [ "$attempt" = 5 ] && { echo "download failed"; exit 1; }
   done
-  gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[]|.name+" "+(.size|tostring)' > "$WORK/sizes.txt"
+  # name, size and GitHub's SHA-256 digest of every asset (digest "none" if GitHub has none)
+  gh api "repos/$REPO/releases/tags/$TAG" --jq '.assets[]|.name+" "+(.size|tostring)+" "+(.digest//"none")' > "$WORK/sizes.txt" \
+    || { echo "could not read the release's asset list"; exit 1; }
+  [ "$(ls "$WORK"/*.apk | wc -l)" -eq 4 ] || { echo "expected 4 APKs in the release"; exit 1; }
 fi
 
 for apk in "$WORK"/*.apk; do
@@ -56,6 +59,20 @@ for apk in "$WORK"/*.apk; do
   echo "== $name"
   want_size="$(awk -v n="$name" '$1==n{print $2}' "$WORK/sizes.txt")"
   [ "$(stat -c %s "$apk")" = "$want_size" ] && ok "complete download ($want_size bytes)" || bad "size differs from GitHub ($want_size)"
+  if [ -z "$LOCAL_DIR" ]; then
+    # Published release: VDL's updater checks the APK against GitHub's digest, and skips
+    # that check when an asset has none (v2.9.0 RC, case N7). So every published APK must
+    # carry a valid digest that matches the file, or the release fails this audit.
+    want_digest="$(awk -v n="$name" '$1==n{print $3}' "$WORK/sizes.txt")"
+    have_digest="sha256:$(sha256sum "$apk" | cut -d' ' -f1)"
+    if ! [[ "$want_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+      bad "GitHub digest missing or malformed ('$want_digest')"
+    elif [ "$want_digest" = "$have_digest" ]; then
+      ok "GitHub SHA-256 digest present and matches the file"
+    else
+      bad "GitHub digest $want_digest does not match the file ($have_digest)"
+    fi
+  fi
   unzip -tq "$apk" >/dev/null 2>&1 && ok "valid zip archive" || bad "corrupt archive"
   "$BT/zipalign" -c -p 4 "$apk" >/dev/null 2>&1 && ok "zip-aligned" || bad "not zip-aligned"
   certs="$("$BT/apksigner" verify --print-certs "$apk" 2>/dev/null)"

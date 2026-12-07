@@ -10,9 +10,11 @@ the value checked is the one in the file, and nothing else is passed to the
 script. The other checks of the script fail on these fake APKs; only the
 versionCode lines are looked at.
 
-v2.9.0 RC: PackagingGuard covers the check against build-machine leftovers.
+v2.9.0 RC: PackagingGuard covers the check against build-machine leftovers;
+PublishedDigest the GitHub SHA-256 digest of every published APK.
 """
 
+import hashlib
 import io
 import os
 import re
@@ -242,6 +244,88 @@ class PackagingGuard(FakeToolsCase):
             for i, data in items:
                 z.writestr(i, data)
         self.assert_only(self.packaging(apks), {"x86_64"}, "lib/x86_64/libpybundle.so missing")
+
+
+FAKE_GH = """#!/bin/bash
+# fake gh: 'release download' copies the APKs of $FAKE_RELEASE; 'api' prints its asset list
+case "$1 $2" in
+  "release download") dest=""; while [ $# -gt 0 ]; do [ "$1" = -D ] && dest="$2"; shift; done
+                      cp "$FAKE_RELEASE"/*.apk "$dest"/ ;;
+  "api repos/"*)      cat "$FAKE_RELEASE/assets.txt" ;;
+  *) exit 1 ;;
+esac
+"""
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("unzip") and shutil.which("sha256sum"),
+                     "needs bash, unzip and sha256sum")
+class PublishedDigest(FakeToolsCase):
+    """v2.9.0 RC (owner decision on case N7): checking a PUBLISHED release, every APK
+    must carry GitHub's SHA-256 digest, well-formed and equal to the file's; one
+    missing or wrong digest fails the whole audit."""
+
+    def release(self, digest_for):
+        rel = os.path.join(self.tmp, f"rel{len(os.listdir(self.tmp))}")
+        os.makedirs(rel)
+        lines = []
+        for name in NAMES:
+            path = os.path.join(rel, f"VDL-v2.9.0-{name}.apk")
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("badging.txt", badging("2.9.0", 102420900))
+            with open(path, "rb") as f:
+                real = "sha256:" + hashlib.sha256(f.read()).hexdigest()
+            lines.append(f"VDL-v2.9.0-{name}.apk {os.path.getsize(path)} {digest_for(name, real)}")
+        with open(os.path.join(rel, "assets.txt"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+        gh = os.path.join(self.tmp, "bin", "gh")
+        os.makedirs(os.path.dirname(gh), exist_ok=True)
+        with open(gh, "w") as f:
+            f.write(FAKE_GH)
+        os.chmod(gh, 0o755)
+        env = dict(os.environ, BUILD_TOOLS=self.tools, HOME=self.tmp, FAKE_RELEASE=rel,
+                   PATH=os.path.dirname(gh) + os.pathsep + os.environ["PATH"])
+        run = subprocess.run(["bash", SCRIPT, "v2.9.0"], capture_output=True, text=True, env=env, timeout=120)
+        out = re.sub(r"\x1b\[[0-9;]*m", "", run.stdout)
+        lines, current = {}, None
+        for line in out.splitlines():
+            if line.startswith("== VDL-"):
+                current = line[len("== VDL-v2.9.0-"):-len(".apk")]
+            elif "digest" in line:
+                lines[current] = line.strip()
+        self.assertNotEqual(run.returncode, 0)     # other checks fail on the fake APKs anyway
+        return lines
+
+    def test_matching_digests_pass(self):
+        lines = self.release(lambda n, real: real)
+        self.assertEqual(set(lines), set(NAMES))
+        for line in lines.values():
+            self.assertEqual(line, "OK   GitHub SHA-256 digest present and matches the file")
+
+    def test_one_missing_digest_fails(self):
+        lines = self.release(lambda n, real: "none" if n == "x86_64" else real)
+        self.assertTrue(lines["x86_64"].startswith("FAIL GitHub digest missing or malformed ('none')"))
+        self.assertTrue(all(lines[n].startswith("OK") for n in NAMES if n != "x86_64"), lines)
+
+    def test_wrong_digest_fails(self):
+        wrong = "sha256:" + "0" * 64
+        lines = self.release(lambda n, real: wrong if n == "armeabi-v7a" else real)
+        self.assertTrue(lines["armeabi-v7a"].startswith(f"FAIL GitHub digest {wrong} does not match"))
+
+    def test_malformed_digests_fail(self):
+        for bad in ["sha256:abc", "md5:" + "0" * 32, "SHA256:" + "A" * 64]:
+            lines = self.release(lambda n, real, bad=bad: bad if n == "all-devices" else real)
+            self.assertTrue(lines["all-devices"].startswith("FAIL GitHub digest missing or malformed"), (bad, lines))
+
+    def test_local_mode_has_no_digest_line(self):
+        # --dir (CI before publishing) has no GitHub digest to check yet
+        apks = os.path.join(self.tmp, "local")
+        os.makedirs(apks)
+        for name in NAMES:
+            with zipfile.ZipFile(os.path.join(apks, f"VDL-v2.9.0-{name}.apk"), "w") as z:
+                z.writestr("badging.txt", badging("2.9.0", 102420900))
+        env = dict(os.environ, BUILD_TOOLS=self.tools, HOME=self.tmp)
+        run = subprocess.run(["bash", SCRIPT, "--dir", apks, "2.9.0"], capture_output=True, text=True, env=env, timeout=120)
+        self.assertNotIn("digest", run.stdout)
 
 
 if __name__ == "__main__":
