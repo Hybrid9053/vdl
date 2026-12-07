@@ -1,11 +1,18 @@
 # Changelog
 
 ## 2.9.0 - Foundation: the same VDL, safer to change
-No visible changes; under-the-hood work for safer updates. Your Library,
-history, Spaces, subtitles and settings stay exactly as they are (same
-database, no migration).
+Under-the-hood work for safer updates, and one fix: in-app updates now work
+on Android 9 and 10. Your Library, history, Spaces, subtitles and settings
+stay exactly as they are (same database, no migration).
 
 **Highlights**
+- **In-app updates on Android 9 and 10**: until now VDL refused every update
+  there with "The download is not signed by VDL's author", because Android
+  9 and 10 did not report who signed the downloaded file. VDL now asks
+  Android for the verified signature in the way those versions support and
+  still installs only an update signed with VDL's own key. On Android 9 or
+  10, install 2.9.0 by hand once (download the APK below and install it
+  over VDL; your data is kept); later updates then work inside VDL.
 - **Nothing new to learn**: every screen, setting and download works as in
   2.8.0. Only the version number in About changes.
 - **Safer to change**: the app's code is split into smaller parts (Android
@@ -38,9 +45,10 @@ for 2.9.1)
   it.
 
 **Details**
-- 364 automated tests (278 in 2.8.0): 2.8.0 -> 2.9.0 upgrade and rollback
+- 395 automated tests (278 in 2.8.0): 2.8.0 -> 2.9.0 upgrade and rollback
   of the history database, every screen compared with 2.8.0, the moved code
-  compared with 2.8.0, the build pins, and the translation texts.
+  compared with 2.8.0, the build pins, the translation texts, and the
+  updater's signature check on old and new Android versions.
 - Release check (tools/verify_release.sh): each APK's versionCode must be
   higher than the last published release's, or Android would refuse the
   update; and no file from the build machine may be packed in (launcher

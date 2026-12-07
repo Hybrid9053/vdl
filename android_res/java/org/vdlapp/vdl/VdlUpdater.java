@@ -20,7 +20,6 @@ import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.MessageDigest;
-import java.util.Arrays;
 
 /**
  * VDL's in-app update (v2.8): installs a downloaded VDL APK as an update of
@@ -71,7 +70,7 @@ public class VdlUpdater {
             PackageInfo installed = installedInfo(pm, me);
             if (versionCode(apk) <= versionCode(installed)) return "The download is not newer than this VDL";
             byte[][] a = signers(apk), b = signers(installed);
-            if (a.length == 0 || !sameSigners(a, b)) return "The download is not signed by VDL's author";
+            if (a.length == 0 || !VdlSignerCheck.sameSigners(a, b)) return "The download is not signed by VDL's author";
             return "";
         } catch (Exception e) {
             Log.w(TAG, "check failed", e);
@@ -154,6 +153,10 @@ public class VdlUpdater {
     private static PackageInfo archiveInfo(PackageManager pm, String path) {
         int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES
                                                 : PackageManager.GET_SIGNATURES;
+        // Android 9/10 only read (and verify) an APK file's certificates when
+        // GET_SIGNATURES is asked for; with GET_SIGNING_CERTIFICATES alone
+        // signingInfo stays empty and every update was refused (2.8.0)
+        if (Build.VERSION.SDK_INT >= 28 && Build.VERSION.SDK_INT < 30) flags |= PackageManager.GET_SIGNATURES;
         PackageInfo info = pm.getPackageArchiveInfo(path, flags);
         if (info != null && info.applicationInfo != null) {
             info.applicationInfo.sourceDir = path;
@@ -176,25 +179,20 @@ public class VdlUpdater {
 
     @SuppressWarnings("deprecation")
     private static byte[][] signers(PackageInfo info) throws Exception {
-        Signature[] sigs;
-        if (Build.VERSION.SDK_INT >= 28) {
-            if (info.signingInfo == null) return new byte[0][];
-            sigs = info.signingInfo.hasMultipleSigners() ? info.signingInfo.getApkContentsSigners()
-                                                         : info.signingInfo.getSigningCertificateHistory();
-        } else {
-            sigs = info.signatures;
+        byte[][] modern = null;
+        if (Build.VERSION.SDK_INT >= 28 && info.signingInfo != null) {
+            modern = digests(info.signingInfo.hasMultipleSigners() ? info.signingInfo.getApkContentsSigners()
+                                                                   : info.signingInfo.getSigningCertificateHistory());
         }
-        if (sigs == null) return new byte[0][];
+        return VdlSignerCheck.pick(modern, digests(info.signatures), Build.VERSION.SDK_INT);
+    }
+
+    private static byte[][] digests(Signature[] sigs) throws Exception {
+        if (sigs == null) return null;
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
         byte[][] out = new byte[sigs.length][];
         for (int i = 0; i < sigs.length; i++) out[i] = sha.digest(sigs[i].toByteArray());
         return out;
-    }
-
-    private static boolean sameSigners(byte[][] a, byte[][] b) {
-        // the newest certificate must match (key rotation keeps older ones in the history)
-        if (a.length == 0 || b.length == 0) return false;
-        return Arrays.equals(a[a.length - 1], b[b.length - 1]);
     }
 
     /** SHA-256 of this app's signing certificate, hex (shown in diagnostics/tests). */
