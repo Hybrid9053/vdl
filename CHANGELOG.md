@@ -25,11 +25,14 @@ for 2.9.1)
   instead of the sheet. Tap outside the sheet to close it.
 - **Android:** after searching in the Library and closing the keyboard with
   Back, the screen can look slightly dimmer until VDL is restarted.
-- **Paused or interrupted direct-file downloads** (not YouTube) from a server
-  that cannot continue a download can be marked as finished while the file
-  is incomplete. This affects 64-bit ARM phones and the desktop app. If such
-  a file is too small or will not open, remove it and download it again
-  without pausing.
+- **A paused direct download can be marked complete when it is not.** If you
+  pause and then resume a direct download (not YouTube) from a server that
+  does not support resuming (HTTP Range requests), VDL may mark it as
+  complete even though the file is incomplete. The same may happen when
+  such a download is interrupted and continued. This affects 64-bit ARM
+  phones and the desktop app. Until 2.9.1, avoid pausing direct downloads;
+  if a finished file is smaller than expected or will not open, remove it
+  and download it again without pausing.
 - **Some direct file links** (for example `.zip` files) are saved with the
   extension `.unknown_video`. Rename the file to its real extension to open
   it.
@@ -40,7 +43,10 @@ for 2.9.1)
   compared with 2.8.0, the build pins, and the translation texts.
 - Release check (tools/verify_release.sh): each APK's versionCode must be
   higher than the last published release's, or Android would refuse the
-  update.
+  update; and no file from the build machine may be packed in (launcher
+  scripts in a `bin/` folder, or native code for another CPU type).
+- Unused launcher scripts that earlier APKs carried (`site-packages/bin/`)
+  are no longer packed.
 - Evidence: docs/V2.9-TEST-REPORT.md.
 
 ## 2.8.0 - Updates inside VDL, and a real desktop layout
