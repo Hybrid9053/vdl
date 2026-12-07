@@ -9,12 +9,16 @@ script allows) prints the badging stored in the APK it is asked about. So
 the value checked is the one in the file, and nothing else is passed to the
 script. The other checks of the script fail on these fake APKs; only the
 versionCode lines are looked at.
+
+v2.9.0 RC: PackagingGuard covers the check against build-machine leftovers.
 """
 
+import io
 import os
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -31,14 +35,15 @@ FAKE_TOOLS = {
 }
 
 
-def badging(version, code):
+def badging(version, code, abis=None):
     code_part = f" versionCode='{code}'" if code is not None else ""
+    native = f"native-code: {' '.join(repr(a) for a in abis)}\n" if abis else ""
     return (f"package: name='org.vdlapp.vdl'{code_part} versionName='{version}' "
-            f"platformBuildVersionName='16' compileSdkVersion='36'\nminSdkVersion:'24'\n")
+            f"platformBuildVersionName='16' compileSdkVersion='36'\nminSdkVersion:'24'\n{native}")
 
 
-@unittest.skipUnless(shutil.which("bash") and shutil.which("unzip"), "needs bash and unzip")
-class VersionCodeCheck(unittest.TestCase):
+class FakeToolsCase(unittest.TestCase):
+    """A temp dir with the fake build tools, given to the script through BUILD_TOOLS."""
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.tools = os.path.join(self.tmp, "build-tools")
@@ -51,6 +56,10 @@ class VersionCodeCheck(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.tmp)
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("unzip"), "needs bash and unzip")
+class VersionCodeCheck(FakeToolsCase):
 
     def run_script(self, version, codes):
         """verify_release.sh --dir on 4 APKs with these versionCodes -> {apk name: versionCode line}."""
@@ -99,6 +108,140 @@ class VersionCodeCheck(unittest.TestCase):
         # re-checking v2.8.0 itself, or an older release, must not demand a higher code
         self.assertEqual(self.run_script("2.8.0", [102420800] * 4), {})
         self.assertEqual(self.run_script("2.7.0", [102420700] * 4), {})
+
+
+def elf(cls, machine):
+    """The first 20 bytes of a little-endian ELF file: class (1 = 32-bit, 2 = 64-bit), machine."""
+    return b"\x7fELF" + bytes([cls, 1, 1]) + bytes(9) + (3).to_bytes(2, "little") + machine.to_bytes(2, "little")
+
+
+ARM64, ARM32, X86_64 = elf(2, 183), elf(1, 40), elf(2, 62)
+RIGHT = {"arm64-v8a": ARM64, "armeabi-v7a": ARM32, "x86_64": X86_64}
+APK_ABIS = {"all-devices": ["arm64-v8a", "armeabi-v7a", "x86_64"], "arm64-v8a": ["arm64-v8a"],
+            "armeabi-v7a": ["armeabi-v7a"], "x86_64": ["x86_64"]}
+
+
+def gz_tar(members):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("unzip") and shutil.which("python3"),
+                     "needs bash, unzip and python3")
+class PackagingGuard(FakeToolsCase):
+    """v2.9.0 RC: verify_release.sh refuses build-machine leftovers - bin/ launcher
+    scripts and ELF files for another CPU type (a local build once packed an x86-64
+    library into the 32-bit ARM bundle). Each fake APK is a correct one, except for
+    what a test adds through `extra`."""
+
+    def build(self, extra=None):
+        """4 fake APKs; extra(apk_name, abi) -> additions: {"lib": {...}, "bundle": {...}, "app": {...},
+        "zip": {raw entry: bytes}}."""
+        apks = os.path.join(self.tmp, f"apks{len(os.listdir(self.tmp))}")
+        os.makedirs(apks)
+        for name, abis in APK_ABIS.items():
+            app = {"main.pyc": b"x", "vdl_core.pyc": b"x"}
+            with zipfile.ZipFile(os.path.join(apks, f"VDL-v2.9.0-{name}.apk"), "w") as z:
+                z.writestr("badging.txt", badging("2.9.0", 102420900, abis))
+                for abi in abis:
+                    add = (extra or (lambda n, a: {}))(name, abi)
+                    libs = {"libmain.so": RIGHT[abi], "libpython3.14.so": RIGHT[abi], **add.get("lib", {})}
+                    for lib, data in libs.items():
+                        z.writestr(f"lib/{abi}/{lib}", data)
+                    bundle = {"_python_bundle/modules/_sqlite3.cpython-314.so": RIGHT[abi],
+                              "_python_bundle/site-packages/idna/core.pyc": b"pyc", **add.get("bundle", {})}
+                    z.writestr(f"lib/{abi}/libpybundle.so", gz_tar(bundle))
+                    app.update(add.get("app", {}))
+                    for entry, data in add.get("zip", {}).items():
+                        z.writestr(entry, data)
+                z.writestr("assets/private.tar", gz_tar(app))
+        return apks
+
+    def packaging(self, apks):
+        env = dict(os.environ, BUILD_TOOLS=self.tools, HOME=self.tmp)
+        run = subprocess.run(["bash", SCRIPT, "--dir", apks, "2.9.0"], capture_output=True, text=True,
+                             env=env, timeout=120)
+        lines, current = {}, None
+        for line in re.sub(r"\x1b\[[0-9;]*m", "", run.stdout).splitlines():
+            if line.startswith("== VDL-"):
+                current = line[len("== VDL-v2.9.0-"):-len(".apk")]
+            elif "packaging" in line:
+                lines[current] = line.strip()
+        self.assertEqual(set(lines), set(APK_ABIS), run.stdout + run.stderr)
+        return lines
+
+    def assert_only(self, lines, failing, *words):
+        for name, line in lines.items():
+            if name in failing:
+                self.assertTrue(line.startswith("FAIL packaging:"), (name, line))
+                for w in words:
+                    self.assertIn(w, line, (name, line))
+            else:
+                self.assertTrue(line.startswith("OK   packaging"), (name, line))
+
+    def test_clean_apks_pass(self):
+        self.assert_only(self.packaging(self.build()), set())
+
+    def test_bin_launcher_in_bundle_is_refused(self):
+        script = b"#!/home/user/hostcwd/.buildozer/venv/bin/python\nfrom idna.cli import main\n"
+        lines = self.packaging(self.build(lambda n, a: {"bundle": {"_python_bundle/site-packages/bin/idna": script}}))
+        self.assert_only(lines, set(APK_ABIS), "site-packages/bin/idna", "host launcher/bin file")
+
+    def test_host_x86_64_library_in_32bit_bundle_is_refused(self):
+        leak = "_python_bundle/site-packages/650fdafa2468af73c11f__mypyc.so"
+        lines = self.packaging(self.build(
+            lambda n, a: {"bundle": {leak: X86_64}} if a == "armeabi-v7a" else {}))
+        self.assert_only(lines, {"armeabi-v7a", "all-devices"}, "lib/armeabi-v7a/libpybundle.so:" + leak,
+                         "not 32-bit ARM")
+
+    def test_wrong_architecture_native_library_is_refused(self):
+        lines = self.packaging(self.build(lambda n, a: {"lib": {"libaria2c.so": ARM32}} if a == "arm64-v8a" else {}))
+        self.assert_only(lines, {"arm64-v8a", "all-devices"}, "lib/arm64-v8a/libaria2c.so", "not 64-bit ARM")
+
+    def test_64bit_x86_vs_arm_is_told_apart(self):
+        # same ELF class (64-bit), different machine: still refused
+        lines = self.packaging(self.build(lambda n, a: {"lib": {"libSDL2.so": X86_64}} if a == "arm64-v8a" else {}))
+        self.assert_only(lines, {"arm64-v8a", "all-devices"}, "libSDL2.so")
+
+    def test_non_elf_file_in_lib_is_refused(self):
+        lines = self.packaging(self.build(lambda n, a: {"lib": {"libfake.so": b"#!/bin/sh\n"}} if a == "x86_64" else {}))
+        self.assert_only(lines, {"x86_64", "all-devices"}, "lib/x86_64/libfake.so", "not an ELF library")
+
+    def test_elf_in_app_files_is_refused(self):
+        lines = self.packaging(self.build(lambda n, a: {"app": {"helper.so": ARM64}}))
+        self.assert_only(lines, set(APK_ABIS), "assets/private.tar:helper.so", "CPU-independent")
+
+    def test_bin_in_app_files_is_refused(self):
+        lines = self.packaging(self.build(lambda n, a: {"app": {"bin/tool": b"#!/usr/bin/python3\n"}}))
+        self.assert_only(lines, set(APK_ABIS), "assets/private.tar:bin/tool")
+
+    def test_a_folder_merely_named_like_bin_is_allowed(self):
+        lines = self.packaging(self.build(lambda n, a: {"bundle": {
+            "_python_bundle/site-packages/binascii_helpers/x.pyc": b"pyc",
+            "_python_bundle/site-packages/pkg/bin.pyc": b"pyc"}}))
+        self.assert_only(lines, set())
+
+    def test_undeclared_cpu_folder_is_checked(self):
+        # lib/x86_64/ inside the arm64 APK is not in its native-code line: still checked
+        lines = self.packaging(self.build(lambda n, a: {"zip": {"lib/x86_64/libstray.so": ARM64}}
+                                          if n == "arm64-v8a" else {}))
+        self.assert_only(lines, {"arm64-v8a"}, "lib/x86_64/libstray.so", "not x86-64",
+                         "lib/x86_64/libpybundle.so missing")
+
+    def test_missing_bundle_fails_closed(self):
+        apks = self.build()
+        path = os.path.join(apks, "VDL-v2.9.0-x86_64.apk")
+        with zipfile.ZipFile(path) as z:
+            items = [(i, z.read(i)) for i in z.namelist() if i != "lib/x86_64/libpybundle.so"]
+        with zipfile.ZipFile(path, "w") as z:
+            for i, data in items:
+                z.writestr(i, data)
+        self.assert_only(self.packaging(apks), {"x86_64"}, "lib/x86_64/libpybundle.so missing")
 
 
 if __name__ == "__main__":

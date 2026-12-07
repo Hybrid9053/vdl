@@ -144,6 +144,69 @@ PY
 )"
     [ "$pins_out" = "OK" ] && ok "bundled Python packages and yt-dlp match the pins" || bad "pins: $pins_out"
   fi
+  # Packaging guard (v2.9.0 RC): nothing from the build machine may leak into the APK.
+  # A local 2.9.0 build carried the host's site-packages/bin/yt-dlp launcher and, in
+  # the armeabi-v7a bundle, an x86-64 chardet library. Phones cannot use them.
+  # Rejects: any file under a bin/ folder; any ELF file whose class/machine does not
+  # match the CPU type it is packed for (lib/<abi>/*, lib/<abi>/libpybundle.so
+  # members); any ELF in assets/private.tar (shared by all CPU types); a non-ELF file
+  # in lib/<abi>/ other than libpybundle.so.
+  pack_out="$(python3 - "$apk" $abis <<'PY'
+import io, sys, tarfile, zipfile
+apk, abis = sys.argv[1], sys.argv[2:]
+WANT = {"arm64-v8a": (2, 183, "64-bit ARM"), "armeabi-v7a": (1, 40, "32-bit ARM"),
+        "x86_64": (2, 62, "x86-64")}
+def elf_kind(head):
+    if head[:4] != b"\x7fELF" or len(head) < 20:
+        return None
+    order = "little" if head[5] == 1 else "big"
+    return head[4], int.from_bytes(head[18:20], order)
+def in_bin(path):
+    return "bin" in path.strip("/").split("/")[:-1]
+problems = []
+def check_elf(where, head, abi):
+    kind = elf_kind(head)
+    if kind is None:
+        return False
+    if kind != WANT[abi][:2]:
+        problems.append(f"{where}: ELF class/machine {kind}, not {WANT[abi][2]}")
+    return True
+with zipfile.ZipFile(apk) as z:
+    # every lib/<abi>/ folder in the file, not only the declared ones
+    present = {n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.count("/") >= 2}
+    for abi in sorted(set(abis) | present):
+        if abi not in WANT:
+            problems.append(f"unknown CPU type {abi}")
+            continue
+        for n in z.namelist():
+            if n.startswith(f"lib/{abi}/") and not n.endswith("/") and n != f"lib/{abi}/libpybundle.so":
+                if not check_elf(n, z.open(n).read(20), abi):
+                    problems.append(f"{n}: not an ELF library")
+        if f"lib/{abi}/libpybundle.so" not in z.namelist():
+            problems.append(f"lib/{abi}/libpybundle.so missing")
+            continue
+        with tarfile.open(fileobj=io.BytesIO(z.read(f"lib/{abi}/libpybundle.so"))) as t:
+            for m in t.getmembers():
+                if not m.isfile():
+                    continue
+                where = f"lib/{abi}/libpybundle.so:{m.name}"
+                if in_bin(m.name):
+                    problems.append(f"{where}: host launcher/bin file")
+                check_elf(where, t.extractfile(m).read(20), abi)
+    with tarfile.open(fileobj=io.BytesIO(z.read("assets/private.tar"))) as t:
+        for m in t.getmembers():
+            if not m.isfile():
+                continue
+            where = f"assets/private.tar:{m.name}"
+            if in_bin(m.name):
+                problems.append(f"{where}: host launcher/bin file")
+            if elf_kind(t.extractfile(m).read(20)):
+                problems.append(f"{where}: ELF file in the CPU-independent app files")
+print("\n".join(problems) if problems else "OK")
+PY
+)"
+  [ "$pack_out" = "OK" ] && ok "packaging: no bin/ scripts, every ELF matches its CPU type" \
+    || bad "packaging: $(head -5 <<<"$pack_out" | paste -sd ';' -)$( [ "$(wc -l <<<"$pack_out")" -gt 5 ] && echo " (+$(( $(wc -l <<<"$pack_out") - 5 )) more)")"
   for abi in $abis; do      # history database (v2.6+) needs Python's sqlite3 module
     bundle="$(unzip -p "$apk" "lib/$abi/libpybundle.so" | gunzip 2>/dev/null | tar -t 2>/dev/null)"
     grep -q "modules/_sqlite3\." <<<"$bundle" && unzip -l "$apk" "lib/$abi/libsqlite3.so" >/dev/null 2>&1 \
