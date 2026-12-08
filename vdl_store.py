@@ -853,6 +853,66 @@ class Store:
                 changed.append(item["id"])
         return changed
 
+    # ----- backup, restore and storage figures (v3.0 Phase 1; see vdl_backup.py)
+    BACKUP_TABLES = ("items", "events", "spaces", "space_items", "playback", "subtitles",
+                     "removed_files", "settings")
+
+    def snapshot(self):
+        """Every row of every table, read in one transaction (a consistent copy).
+        -> {table: [row dict, ...]} in BACKUP_TABLES order; values exactly as stored."""
+        out = {}
+        with self._lock:
+            self._conn.execute("BEGIN")
+            try:
+                for table in self.BACKUP_TABLES:
+                    out[table] = [dict(r) for r in
+                                  self._conn.execute(f"SELECT * FROM {table} ORDER BY rowid")]
+            finally:
+                self._conn.execute("COMMIT")
+        return out
+
+    def copy_to(self, dest):
+        """A complete, consistent copy of the database (SQLite backup API, WAL included),
+        written to a temporary name first so a failed copy never leaves half a file."""
+        tmp = dest + ".tmp"
+        try:
+            with self._lock:
+                target = sqlite3.connect(tmp)
+                try:
+                    self._conn.backup(target)
+                finally:
+                    target.close()
+            os.replace(tmp, dest)
+        except (OSError, sqlite3.Error):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
+        return dest
+
+    def merge(self, work, dry_run=False):
+        """
+        Run work(conn) in ONE immediate transaction: committed when it returns,
+        rolled back when it raises - or always rolled back with dry_run (used
+        to tell the user exactly what a restore would do). Returns work's result.
+        """
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                result = work(self._conn)
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+            self._conn.execute("ROLLBACK" if dry_run else "COMMIT")
+        return result
+
+    def storage_rows(self):
+        """(state, category, file_path, bytes_total, bytes_done) of every item, for storage figures."""
+        with self._lock:
+            return [tuple(r) for r in self._conn.execute(
+                "SELECT state, category, file_path, bytes_total, bytes_done FROM items")]
+
     # ----- settings
     def get_setting(self, key, default=None):
         with self._lock:

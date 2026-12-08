@@ -15,6 +15,13 @@ screen shows the app's version, so its line "... version 2.8.0" must show
 the current vdl_core.__version__ instead. Only that version number may
 differ; the golden file itself is not changed. The checks of that rule
 (VersionInAbout) need no display.
+
+v3.0 Phase 1 (data safety, approved milestone) adds one action: "Delete
+file" (shown just before "Remove from Library" for a download whose file
+exists - on the desktop exactly the entries that offer "Show in folder").
+expected() inserts it there and nowhere else; the golden file is unchanged.
+The new Settings lines (storage figures, backup buttons) are KV texts, not
+Root properties, so the snapshot does not record them.
 """
 
 import copy
@@ -48,6 +55,25 @@ def expected(golden, version):
     if out[screen][row][col] != ABOUT_V280:
         raise AssertionError(f"golden About line changed: {out[screen][row][col]!r}")
     out[screen][row][col] = ABOUT_V280[:-len("2.8.0")] + version
+    return with_delete_file(out)
+
+
+DELETE_FILE = "Delete file"
+
+
+def _add_delete_file(actions):
+    if "Show in folder" not in actions or DELETE_FILE in actions:
+        return actions
+    at = actions.index("Remove from Library")
+    return actions[:at] + [DELETE_FILE] + actions[at:]
+
+
+def with_delete_file(snapshot):
+    """v3.0 Phase 1: "Delete file" before "Remove from Library" where the file exists."""
+    out = copy.deepcopy(snapshot)
+    for pane in out.get("4_detail", []):
+        pane["actions"] = _add_delete_file(pane["actions"])
+    out["7_sheet"] = [[_add_delete_file(texts) for texts in sheet] for sheet in out.get("7_sheet", [])]
     return out
 
 
@@ -105,7 +131,7 @@ class VersionInAbout(unittest.TestCase):
             self.golden = json.load(f)
 
     def screens(self, about_line, version="2.9.0", change=None):
-        now = copy.deepcopy(self.golden)
+        now = with_delete_file(self.golden)              # (v3.0 Phase 1 action, see the docstring)
         now["6_about"][0][1] = about_line
         if change:
             change(now)
@@ -138,6 +164,15 @@ class VersionInAbout(unittest.TestCase):
         def put_version_elsewhere(s):
             s["6_about"][0][3] = s["6_about"][0][3] + " 2.9.0"
         self.assertTrue(self.screens(ABOUT_V280.replace("2.8.0", "2.9.0"), change=put_version_elsewhere))
+
+    def test_delete_file_only_where_the_file_exists(self):
+        got = with_delete_file(self.golden)
+        for before, after in zip(self.golden["7_sheet"], got["7_sheet"]):
+            added = [t for t in after[0] if t not in before[0]]
+            self.assertEqual(added, [DELETE_FILE] if "Show in folder" in before[0] else [])
+        self.assertEqual(got["4_detail"][0], self.golden["4_detail"][0])      # "Gone video": no file
+        self.assertEqual({k: v for k, v in got.items() if k not in ("4_detail", "7_sheet")},
+                         {k: v for k, v in self.golden.items() if k not in ("4_detail", "7_sheet")})
 
     def test_a_changed_golden_file_is_refused(self):
         golden = copy.deepcopy(self.golden)

@@ -15,6 +15,8 @@ at all - scan() reports what it could not read instead of finding "nothing".
 import os
 import re
 
+BACKUP_FOLDER = "VDL backups"      # = vdl_backup.BACKUP_FOLDER (Library backups, not downloads)
+
 VIDEO_EXTS = {"mp4", "mkv", "webm", "mov", "avi", "flv", "m4v", "3gp", "ts", "wmv", "mpg", "mpeg"}
 AUDIO_EXTS = {"mp3", "m4a", "aac", "opus", "ogg", "oga", "flac", "wav", "wma", "weba"}
 # not downloads: unfinished pieces, VDL's own lists, subtitles/pictures next to videos
@@ -137,6 +139,8 @@ def _consider(path, name, archive):
         return None
     try:
         if os.path.isdir(path):
+            if name == BACKUP_FOLDER:
+                return None                                       # VDL's Library backups (v3.0)
             try:
                 if not any(not n.startswith(".") for n in os.listdir(path)):
                     return None                                   # empty folder

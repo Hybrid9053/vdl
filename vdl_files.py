@@ -210,12 +210,14 @@ def discard_picked(path, files_dir=None):
         pass
 
 
-def pick_file(on_picked, mime="*/*"):
+def pick_file(on_picked, mime="*/*", limit=PICK_LIMIT, too_large=None):
     """
     Android: let the user pick one file with the system picker. VDL copies it
     into its own folder (the picker grants only temporary access) and calls
     on_picked(path, display_name, problem) on the main thread - problem is a
     short reason when the file could not be used; nothing when cancelled.
+    limit / too_large: the largest file accepted and the reason given for a
+    larger one (default: subtitle files).
     """
     from android import activity as android_activity
     from jnius import autoclass
@@ -231,7 +233,7 @@ def pick_file(on_picked, mime="*/*"):
             return
         path, name, problem = None, None, None
         try:
-            path, name = _copy_picked(act, data.getData())
+            path, name = _copy_picked(act, data.getData(), limit, too_large)
         except ValueError as e:
             problem = str(e)
         except Exception as e:
@@ -246,7 +248,7 @@ def pick_file(on_picked, mime="*/*"):
     act.startActivityForResult(intent, PICK_REQUEST)
 
 
-def _copy_picked(act, uri, limit=PICK_LIMIT):
+def _copy_picked(act, uri, limit=PICK_LIMIT, too_large=None):
     import tempfile
     resolver = act.getContentResolver()
     reported = None
@@ -275,7 +277,7 @@ def _copy_picked(act, uri, limit=PICK_LIMIT):
                     break
                 copied += len(chunk)
                 if copied > limit:
-                    raise ValueError("That file is too large to be a subtitle file")
+                    raise ValueError(too_large or "That file is too large to be a subtitle file")
                 out.write(chunk)
     except BaseException:
         discard_picked(dest, str(act.getFilesDir().getAbsolutePath()))

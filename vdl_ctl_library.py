@@ -462,8 +462,11 @@ class LibraryMixin:
         buttons.append((tr("Spaces"), lambda: self.item_spaces_menu(key), "ghost"))
         if not with_play:
             buttons.append((tr("Details"), lambda: self.row_details(key), "ghost"))
+        if exists and self.history is not None:     # (v3.0) deleting the file is separate from removing
+            buttons.append((tr("Delete file"), lambda: self.confirm_delete_file(key), "danger"))
         buttons.append((tr("Remove from Library"), lambda: self._confirm(
-            tr("Remove from the Library?"), tr("The file itself is kept."), tr("Remove"),
+            tr("Remove from the Library?"), tr("Only the entry is removed from your Library. "
+                                               "The file stays on your device."), tr("Remove"),
             lambda: self._act(key, "Remove")), "ghost"))
         return buttons
 

@@ -1414,6 +1414,9 @@ KV = """
             # ---------------- SETTINGS
             Screen:
                 name: 'settings'
+                # v3.0 Phase 1 (data safety) - begin
+                on_enter: root.refresh_storage_info()
+                # v3.0 Phase 1 (data safety) - end
                 ScrollView:
                     do_scroll_x: False
                     bar_width: dp(3)
@@ -1511,6 +1514,11 @@ KV = """
                             text: tr('STORAGE')
                         Muted:
                             text: tr('Saving to: {folder}', folder=root.folder)
+                        # v3.0 Phase 1 (data safety) - begin
+                        Muted:
+                            id: storage_info
+                            text: ''
+                        # v3.0 Phase 1 (data safety) - end
                         Widget:
                             size_hint_y: None
                             height: dp(8)
@@ -1533,6 +1541,30 @@ KV = """
                             on_release: root.find_older_downloads(asked=True)
                         Muted:
                             text: tr("Adds files in VDL's download folder that are not in your Library (for example from older versions of VDL). Files are not moved or changed.") if root.has_history else ""
+                        # v3.0 Phase 1 (data safety) - begin
+                        Widget:
+                            size_hint_y: None
+                            height: dp(8) if root.has_history else 0
+                        FlatButton:
+                            text: tr('Back up Library')
+                            size_hint_y: None
+                            height: dp(46) if root.has_history else 0
+                            opacity: 1 if root.has_history else 0
+                            disabled: not root.has_history
+                            on_release: root.backup_library()
+                        Widget:
+                            size_hint_y: None
+                            height: dp(8) if root.has_history else 0
+                        FlatButton:
+                            text: tr('Restore from a backup')
+                            size_hint_y: None
+                            height: dp(46) if root.has_history else 0
+                            opacity: 1 if root.has_history else 0
+                            disabled: not root.has_history
+                            on_release: root.restore_library()
+                        Muted:
+                            text: tr("A backup is one file with your Library list, Spaces, playback positions and settings - not the downloaded files themselves. VDL never uploads it.") if root.has_history else ""
+                        # v3.0 Phase 1 (data safety) - end
                         SectionLabel:
                             text: tr('ABOUT')
                         Muted:

@@ -54,6 +54,7 @@ from vdl_ctl_subtitles import SUB_LANG_CHOICES, SUB_MODE_KEYS, SUB_MODE_LABELS, 
 from vdl_ctl_collect import QUALITY_LABELS, CollectMixin  # noqa: E402
 from vdl_ctl_downloads import ACTIVE, FINISHED, WAITING, DownloadsMixin  # noqa: E402
 from vdl_ctl_library import PLAYER_KEYS, PLAYER_LABELS, LibraryMixin  # noqa: E402
+from vdl_ctl_storage import StorageMixin  # noqa: E402
 from vdl_i18n import tr  # noqa: E402
 
 HISTORY_ON_SCREEN = 100      # most recent downloads shown again when VDL opens
@@ -157,7 +158,7 @@ class RestoredBatch:
 
 
 class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMixin,
-           LibraryMixin, BoxLayout):
+           LibraryMixin, StorageMixin, BoxLayout):
     author = StringProperty(core.AUTHOR)
     version = StringProperty(core.__version__)
     tab = StringProperty("collect")

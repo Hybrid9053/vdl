@@ -25,7 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EN_JSON = os.path.join(ROOT, "locale", "en.json")
 
 SCOPE = ["main.py", "vdl_ui.py", "vdl_dialogs.py", "vdl_ctl_update.py", "vdl_ctl_subtitles.py",
-         "vdl_ctl_collect.py", "vdl_ctl_downloads.py", "vdl_ctl_library.py"]
+         "vdl_ctl_collect.py", "vdl_ctl_downloads.py", "vdl_ctl_library.py", "vdl_ctl_storage.py"]
 
 KV_RULE = re.compile(r"^(\s*)([a-z_][a-z_0-9]*):\s*(\S.*)$")
 

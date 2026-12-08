@@ -98,3 +98,7 @@ class DialogsMixin:
 
     def _confirm(self, title, note, ok_label, on_ok):
         self._sheet(title, [(ok_label, on_ok, "primary"), (tr("Cancel"), lambda: None, "ghost")], note=note)
+
+    def _confirm_danger(self, title, note, ok_label, on_ok):
+        """(v3.0) A confirmation for something that can't be undone: Cancel first, the action in red."""
+        self._sheet(title, [(tr("Cancel"), lambda: None, "ghost"), (ok_label, on_ok, "danger")], note=note)

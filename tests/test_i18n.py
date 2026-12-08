@@ -167,6 +167,50 @@ class FakeRoot:
         return "" if name in self._falsy else f"<{name}>"
 
 
+# v3.0 Phase 1 (data safety, approved milestone): new KV lines are added only
+# inside marked blocks; everything outside them must still be v2.8.0's.
+V30_BEGIN = "# v3.0 Phase 1 (data safety) - begin"
+V30_END = "# v3.0 Phase 1 (data safety) - end"
+
+
+def without_v30_blocks(kv):
+    out, inside = [], False
+    for line in kv.splitlines():
+        mark = line.strip()
+        if mark == V30_BEGIN:
+            assert not inside, "nested v3.0 block"
+            inside = True
+        elif mark == V30_END:
+            assert inside, "v3.0 block end without begin"
+            inside = False
+        elif not inside:
+            out.append(line)
+    assert not inside, "v3.0 block not closed"
+    return "\n".join(out)
+
+
+class V30Blocks(unittest.TestCase):
+    def test_blocks_are_removed_exactly(self):
+        kv = "a:\n    " + V30_BEGIN + "\n    b: 1\n    " + V30_END + "\n    c: 2"
+        self.assertEqual(without_v30_blocks(kv), "a:\n    c: 2")
+
+    def test_an_unclosed_block_is_refused(self):
+        with self.assertRaises(AssertionError):
+            without_v30_blocks("a:\n    " + V30_BEGIN + "\n    b: 1")
+
+    def test_the_blocks_hold_only_the_data_safety_additions(self):
+        kv = extract_strings.kv_source()
+        added = [line.strip() for line in kv.splitlines()
+                 if line.strip() and line not in without_v30_blocks(kv).splitlines()]
+        visible = [line for line in added if line.startswith("text:")]
+        self.assertEqual(visible, [
+            "text: ''",
+            "text: tr('Back up Library')",
+            "text: tr('Restore from a backup')",
+            'text: tr("A backup is one file with your Library list, Spaces, playback positions and '
+            'settings - not the downloaded files themselves. VDL never uploads it.") if root.has_history else ""'])
+
+
 class KvSameAsV280(unittest.TestCase):
     def test_kv_shows_v280s_texts(self):
         try:
@@ -176,7 +220,7 @@ class KvSameAsV280(unittest.TestCase):
             self.skipTest("git or tag v2.8.0 not available (shallow CI checkout)")
         old_kv = next(n.value.value for n in ast.parse(released).body
                       if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "KV")
-        new_kv = extract_strings.kv_source()
+        new_kv = without_v30_blocks(extract_strings.kv_source())
         new_lines = [line for line in new_kv.splitlines() if line != "#:import tr vdl_i18n.tr"]
         old_lines = old_kv.splitlines()
         self.assertEqual(len(new_lines), len(old_lines))

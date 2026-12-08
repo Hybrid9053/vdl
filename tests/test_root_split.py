@@ -128,6 +128,40 @@ def global_names_used(module_source, filename, class_name):
     return used
 
 
+# v3.0 Phase 1 (data safety, approved milestone). New Root methods, each in
+# the module named; none of them existed in v2.8.0.
+ADDED_IN_V30 = {
+    "_confirm_danger": "vdl_dialogs",
+    **{name: "vdl_ctl_storage" for name in (
+        "_settings_file", "_backup_dir", "_app_backup_dir", "_backup_dir_is_temporary", "_backup_where",
+        "backup_library",
+        "_backup_done", "_open_backup", "restore_library", "_pick_backup", "_forget_picked",
+        "_check_backup", "_restore_problem", "_confirm_restore", "_do_restore", "confirm_delete_file",
+        "_delete_file", "refresh_storage_info")},
+}
+# The one v2.8.0 method that changes: the Library item menu gains "Delete file"
+# and says more plainly that "Remove from Library" keeps the file. Undoing
+# exactly those two edits must give v2.8.0's method back.
+V30_DELETE_FILE_TEST = "exists and self.history is not None"
+V30_REMOVE_NOTE = ("Only the entry is removed from your Library. The file stays on your device.",
+                   "The file itself is kept.")
+
+
+class _UndoV30(ast.NodeTransformer):
+    def visit_If(self, node):
+        if ast.unparse(node.test) == V30_DELETE_FILE_TEST:
+            return None
+        return self.generic_visit(node)
+
+    def visit_Constant(self, node):
+        if node.value == V30_REMOVE_NOTE[0]:
+            return ast.copy_location(ast.Constant(V30_REMOVE_NOTE[1]), node)
+        return node
+
+
+CHANGED_IN_V30 = {"_item_actions": _UndoV30}
+
+
 class SameMethodsAsV280(unittest.TestCase):
     def test_every_method_is_v280s(self):
         released = v280_main()
@@ -135,11 +169,20 @@ class SameMethodsAsV280(unittest.TestCase):
             self.skipTest("git or tag v2.8.0 not available (shallow CI checkout)")
         old = methods(class_node(ast.parse(released), "Root"))
         now = all_root_methods()
-        self.assertEqual(sorted(now), sorted(old), "Root's method names differ from v2.8.0")
+        self.assertFalse(set(ADDED_IN_V30) & set(old), "a v3.0 addition already existed in v2.8.0")
+        self.assertEqual(sorted(set(now) - set(ADDED_IN_V30)), sorted(old),
+                         "Root's method names differ from v2.8.0 (plus the listed v3.0 additions)")
+        for name, module in ADDED_IN_V30.items():
+            with self.subTest(added=name):
+                (owner, _), = now[name]
+                self.assertTrue(owner.startswith(module + "."), f"{name} is in {owner}")
         for name, fn in old.items():
             with self.subTest(method=name):
                 (owner, new), = now[name]
-                self.assertEqual(ast.dump(untranslate(new)), ast.dump(fn), f"{name} ({owner}) changed")
+                new = untranslate(new)
+                if name in CHANGED_IN_V30:
+                    new = ast.fix_missing_locations(CHANGED_IN_V30[name]().visit(new))
+                self.assertEqual(ast.dump(new), ast.dump(fn), f"{name} ({owner}) changed")
 
     def test_root_class_body_otherwise_unchanged(self):
         # the Kivy properties and class attributes stay on Root, exactly as in v2.8.0
