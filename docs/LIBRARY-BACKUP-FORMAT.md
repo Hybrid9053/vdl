@@ -1,6 +1,8 @@
 # VDL Library backup format (format version 1)
 
 Introduced in VDL 3.0 (Phase 1, data safety). Written and read by `vdl_backup.py`.
+VDL 3.0 Phase 2 adds the Plan (`plan_items`, database schema 4) to the same format;
+the format version stays 1 (see "Database schema versions" below).
 
 A backup is **one ZIP file** that the user keeps. VDL saves it on the device and
 never uploads it anywhere. The default location is the `VDL backups` folder inside
@@ -33,9 +35,10 @@ same second gets the suffix ` (2)`.
   "platform": "android",
   "created_at": "2026-12-08T07:15:08Z",
   "created_at_ts": 1796714108.2,
-  "schema_version": 3,
+  "schema_version": 4,
   "counts": {"items": 120, "events": 950, "spaces": 5, "space_items": 40,
-             "playback": 12, "subtitles": 30, "removed_files": 4, "settings": 0},
+             "playback": 12, "subtitles": 30, "removed_files": 4, "settings": 0,
+             "plan_items": 9},
   "library_json": {"sha256": "<hex>", "bytes": 182344},
   "settings": "included",
   "not_included": ["The downloaded files themselves ...", "..."]
@@ -57,20 +60,39 @@ same second gets the suffix ` (2)`.
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "tables": {
     "items": [ {row}, ... ],
     "events": [...], "spaces": [...], "space_items": [...], "playback": [...],
-    "subtitles": [...], "removed_files": [...], "settings": [...]
+    "subtitles": [...], "removed_files": [...], "settings": [...], "plan_items": [...]
   },
   "settings_json": { ...the app's settings.json... }
 }
 ```
 
 Each table is a list of rows. Each row is an object holding **exactly** that table's
-columns from `vdl_store.py` (schema 3), with values as stored: numbers, strings or
+columns from `vdl_store.py` (the backup's schema), with values as stored: numbers, strings or
 null. Timestamps are Unix seconds. `items.meta` is a JSON string. `vdl_backup.COLUMNS`
 lists every column and the kinds of value it may hold.
+
+### Database schema versions
+
+A backup holds exactly the tables of the database schema it was made from:
+
+| `schema_version` | Tables |
+|---|---|
+| 3 (VDL 3.0 Phase 1) | items, events, spaces, space_items, playback, subtitles, removed_files, settings |
+| 4 (VDL 3.0 Phase 2) | the same, plus `plan_items` (the Plan: Continue, Up next, Done) |
+
+`plan_items` rows are `{"item_id", "added_at", "started_at", "done_at"}`: the entry
+(`items.id`), when it entered the Plan, when it was last opened from the Plan (or `null`),
+and when it was finished (or `null`). Which section an entry is in is not stored; VDL works
+it out from this row and the entry's playback position (`vdl_plan.py`).
+
+A schema-3 backup is restored as an empty Plan. A schema-3 backup that has `plan_items`,
+or a schema-4 backup without it, is damaged and refused. The format version stays 1: the
+format itself did not change, and a VDL that knows only schema 3 refuses a schema-4
+backup ("made by a newer VDL"), as for any newer schema.
 
 ## What is not included
 
@@ -107,6 +129,7 @@ already there.
 - **Nothing starts downloading by itself.** Downloads that were queued, downloading, paused or waiting come back as *failed* with "Restored from a backup - tap Retry to download it again".
 - **Missing files are marked.** Finished downloads whose file is not on this device are marked *file was deleted or moved*.
 - **Spaces are merged by name.** Memberships and playback positions merge onto the matching entries. An existing playback position is never replaced.
+- **The Plan merges like playback positions.** A backup's Plan entry goes onto the matching entry (added or already there). An entry already in the Plan keeps its own section; it is never changed.
 - **Settings are not changed.** The current app settings stay as they are. The backup's copy of `settings.json` is kept in the file for reference. Rows from the database's own settings table are added only for keys that are not set yet.
 
 Before restoring, VDL shows exactly what will happen. It does a trial run that it then

@@ -113,8 +113,9 @@ class StorageMixin:
         temporary = self._backup_dir_is_temporary(path)
         note = tr("Saved as {name} ({size}) in {where}.", name=os.path.basename(path),
                   size=_size(result["size"]), where=self._backup_where(os.path.dirname(path)))
-        note += "\n\n" + tr("Included: {items} downloads and history entries, {spaces} Spaces, playback "
-                            "positions, subtitle choices and your settings.",
+        note += "\n\n" + tr("Included: {items} downloads and history entries, {spaces} Spaces, your Plan "
+                            "(Continue, Up next, Done), playback positions, subtitle choices and your "
+                            "settings.",
                             items=counts["items"], spaces=counts["spaces"])
         note += "\n" + tr("Not included: the downloaded files themselves (videos, music and other files) "
                           "and Library pictures.")
@@ -219,7 +220,7 @@ class StorageMixin:
                     "{spaces} Spaces.", when=when, version=manifest.get("app_version") or "?",
                     items=counts.get("items", 0), spaces=counts.get("spaces", 0))]
         adds = plan["added"] or plan["spaces_added"] or plan["memberships_added"] or plan["playback_added"] \
-            or plan["subtitles_added"]
+            or plan["subtitles_added"] or plan.get("plan_added")
         if not adds:
             self._forget_picked(path, picked)
             self._sheet(tr("Nothing to restore"), [(tr("OK"), lambda: None, "primary")],
@@ -239,6 +240,8 @@ class StorageMixin:
         if plan["spaces_added"]:
             lines.append(tr("{n} new Spaces are added; Spaces with the same name are combined.",
                             n=plan["spaces_added"]))
+        if plan.get("plan_added"):
+            lines.append(tr("{n} go back into your Plan (Continue, Up next, Done).", n=plan["plan_added"]))
         lines.append(tr("Nothing in your Library is removed or changed, and your settings stay as they are. "
                         "VDL saves a copy of your current Library first."))
         chosen = []

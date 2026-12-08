@@ -75,7 +75,10 @@ class Collector:
         return added, existing
 
     def items(self):
-        return self.store.pending()
+        """Links waiting in Collect: pending, and not kept for later in the Plan
+        (v3.0 Phase 2: "Later" moves a link to Plan > Up next - one link, one place)."""
+        planned = self.store.planned_ids()
+        return [i for i in self.store.pending() if i["id"] not in planned]
 
     def set_quality(self, item_id, quality):
         if quality in core.QUALITIES:
@@ -90,7 +93,7 @@ class Collector:
 
     def ready(self, item_ids=None):
         """Pending items to hand to the engine (all when item_ids is None)."""
-        items = self.store.pending()
+        items = self.items()
         if item_ids is not None:
             wanted = set(item_ids)
             items = [i for i in items if i["id"] in wanted]

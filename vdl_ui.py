@@ -121,6 +121,14 @@ class LineIcon(Widget):
                 Line(points=P(12, 19) + P(12, 6), width=w)
                 Line(points=P(7.5, 10.5) + P(12, 6) + P(16.5, 10.5), width=w)
                 Line(points=P(4, 15) + P(4, 4) + P(20, 4) + P(20, 15), width=w)
+            elif k == "plan":              # v3.0 Phase 2: a play mark and a list (what's next)
+                Line(points=P(4, 19.5) + P(4, 12.5) + P(9.5, 16) + P(4, 19.5), width=w)
+                Line(points=P(12.5, 16) + P(20, 16), width=w)
+                Line(points=P(4, 9) + P(20, 9), width=w)
+                Line(points=P(4, 4) + P(20, 4), width=w)
+            elif k == "more":              # v3.0 Phase 2: three dots (a row's menu)
+                for y in (5, 12, 19):
+                    Ellipse(pos=(cx - 1.6 * u, cy + (y - 12) * u - 1.6 * u), size=(3.2 * u, 3.2 * u))
             elif k == "library":           # four tiles
                 for x, y in ((4, 13), (13, 13), (4, 4), (13, 4)):
                     Line(rounded_rectangle=(*P(x, y), 7 * u, 7 * u, 1.5 * u), width=w)
@@ -238,6 +246,46 @@ class PendingRow(_Row):
             else:
                 root.collect_chip(self.key, self)
 
+    def do_later(self):                        # v3.0 Phase 2: keep it for later (Plan > Up next)
+        root = app_root()
+        if root:
+            root.collect_later(self.key)
+
+    # v3.0 Phase 2: on a narrow row (a phone) the quality chip is shortened ("...") so that the
+    # Later chip always fits beside it instead of disappearing under Get / Remove.
+    def on_kv_post(self, base_widget):
+        super().on_kv_post(base_widget)
+        later = self.ids.get("later")
+        if later is None:
+            return
+        self._fit_later = Clock.create_trigger(self._fit_chips)
+        later.parent.bind(width=self._fit_later)
+        later.bind(width=self._fit_later)
+        self.bind(chip=self._fit_later, chip2=self._fit_later)
+
+    def _fit_chips(self, *_):
+        later = self.ids.later
+        box = later.parent
+        chip1, chip2 = box.children[-1], box.children[-2]        # (Kivy keeps children last-first)
+        pad = dp(20)                                               # (a chip is its text + dp(20))
+        room = box.width - later.width - 3 * box.spacing           # what the two chips may use
+        chips = [c for c, shown in ((chip1, self.chip), (chip2, self.chip2)) if shown]
+        natural = {c: c._label.get_extents(c.text)[0] + pad for c in chips}
+        if sum(natural.values()) <= room:
+            fits = natural
+        else:                                    # share the room: a short chip keeps its size
+            fits, left = {}, room
+            for n, c in enumerate(sorted(chips, key=natural.get)):
+                share = left / (len(chips) - n)
+                fits[c] = min(natural[c], share)
+                left -= fits[c]
+        for c in (chip1, chip2):
+            if c in fits and fits[c] < natural[c]:
+                c.shorten, c.shorten_from = True, "right"
+                c.text_size = (max(fits[c] - pad, dp(8)), None)
+            else:
+                c.shorten, c.text_size = False, (None, None)
+
 
 class LibraryRow(_Row):
     """One finished download in the Library (data comes from Root.library_data)."""
@@ -261,6 +309,33 @@ class ContinueCard(ButtonBehavior, BoxLayout):
         root = app_root()
         if root:
             root.continue_play(self.key)
+
+
+class PlanRow(ButtonBehavior, BoxLayout):
+    """v3.0 Phase 2: one entry of the Plan. Tap: its menu; the button: the main thing
+    (Continue / Play / Get / Retry / Play again); a second button where needed (Done)."""
+    key = StringProperty("")
+    title = StringProperty("")
+    sub = StringProperty("")
+    thumb = StringProperty("")
+    icon = StringProperty("library")
+    progress = NumericProperty(0)
+    missing = BooleanProperty(False)
+    action = StringProperty("")              # identifier (play, get, retry, again, done)
+    action_label = StringProperty("")        # what the button says (translated)
+    action2 = StringProperty("")
+    action2_label = StringProperty("")
+    section = StringProperty("")
+
+    def on_release(self):
+        root = app_root()
+        if root:
+            root.plan_menu(self.key)
+
+    def do_action(self, which=1):
+        root = app_root()
+        if root:
+            root.plan_action(self.key, self.action if which == 1 else self.action2)
 
 
 class SpaceChip(FlatButton):
@@ -582,6 +657,16 @@ KV = """
                 opacity: 1 if root.chip2 else 0
                 disabled: not root.chip2
                 on_release: root.do_chip(2)
+            # v3.0 Phase 2 (plan) - begin
+            FlatButton:
+                id: later
+                text: tr('Later')
+                font_size: '12sp'
+                size_hint: None, None
+                height: dp(26)
+                width: self.texture_size[0] + dp(20)
+                on_release: root.do_later()
+            # v3.0 Phase 2 (plan) - end
             Widget:
     BoxLayout:
         orientation: 'vertical'
@@ -767,6 +852,111 @@ KV = """
             disabled: not root.action2
             on_release: root.do_action(2)
 
+# v3.0 Phase 2 (plan) - begin
+<PlanRow>:
+    orientation: 'horizontal'
+    size_hint_y: None
+    height: dp(88)
+    padding: dp(10), dp(10), dp(10), dp(10)
+    spacing: dp(10)
+    canvas.before:
+        Color:
+            rgba: hexc(ui.SURFACE2) if self.state == 'down' else hexc(ui.SURFACE)
+        RoundedRectangle:
+            pos: self.x, self.y + dp(4)
+            size: self.width, self.height - dp(8)
+            radius: [dp(14)]
+    FloatLayout:
+        size_hint: None, None
+        size: dp(92), dp(52)
+        pos_hint: {'center_y': 0.5}
+        canvas.before:
+            Color:
+                rgba: hexc(ui.LINE)
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(8)]
+        LineIcon:
+            kind: root.icon
+            tint: hexc(ui.SILVER_DIM)
+            size_hint: None, None
+            size: dp(22), dp(22)
+            pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+            opacity: 0 if root.thumb else 1
+        Image:
+            source: root.thumb
+            fit_mode: 'cover'
+            size_hint: 1, 1
+            pos_hint: {'x': 0, 'y': 0}
+            opacity: (0.45 if root.missing else 1) if root.thumb else 0
+        Widget:
+            size_hint: None, None
+            pos_hint: {'x': 0, 'y': 0}
+            size: self.parent.width * root.progress, dp(3)
+            opacity: 1 if root.progress > 0 else 0
+            canvas:
+                Color:
+                    rgba: hexc(ui.SILVER)
+                Rectangle:
+                    pos: self.pos
+                    size: self.size
+    BoxLayout:
+        orientation: 'vertical'
+        padding: 0, dp(6)
+        TitleLabel:
+            full_text: root.title
+            lines: 2
+            bold: True
+            font_size: '14sp'
+            color: hexc(ui.MUTED) if root.missing else hexc(ui.WHITE)
+            text_size: self.width, None
+            halign: 'left'
+            size_hint_y: None
+            height: self.texture_size[1]
+        Label:
+            text: root.sub
+            font_size: '12sp'
+            color: hexc(ui.RED) if root.missing else hexc(ui.MUTED)
+            text_size: self.width, None
+            shorten: True
+            shorten_from: 'right'
+            halign: 'left'
+            valign: 'top'
+    BoxLayout:
+        orientation: 'vertical'
+        spacing: dp(6)
+        size_hint: None, None
+        width: dp(92)
+        height: dp(70) if root.action2 else dp(32)
+        pos_hint: {'center_y': 0.5}
+        FlatButton:
+            text: root.action_label
+            style: 'primary' if root.section != 'done' else 'ghost'
+            font_size: '12sp'
+            size_hint_y: None
+            height: dp(32)
+            opacity: 1 if root.action else 0
+            disabled: not root.action
+            on_release: root.do_action(1)
+        FlatButton:
+            text: root.action2_label
+            font_size: '12sp'
+            size_hint_y: None
+            height: dp(32) if root.action2 else 0
+            opacity: 1 if root.action2 else 0
+            disabled: not root.action2
+            on_release: root.do_action(2)
+    IconButton:
+        kind: 'more'
+        tint: hexc(ui.SILVER)
+        size_hint: None, None
+        size: dp(32), dp(48)
+        icon_size: dp(20)
+        pos_hint: {'center_y': 0.5}
+        on_release: root.on_release()
+
+# v3.0 Phase 2 (plan) - end
 <ListView@RecycleView>:
     bar_width: dp(3)
     bar_color: hexc(ui.SILVER_DIM)
@@ -1032,6 +1222,13 @@ KV = """
         kind: 'collect'
         active: root.tab == 'collect'
         on_release: root.owner.show_tab('collect')
+    # v3.0 Phase 2 (plan) - begin
+    NavItem:
+        text: tr('Plan')
+        kind: 'plan'
+        active: root.tab == 'plan'
+        on_release: root.owner.show_tab('plan')
+    # v3.0 Phase 2 (plan) - end
     NavItem:
         text: tr('Activity')
         kind: 'activity'
@@ -1220,6 +1417,43 @@ KV = """
                             opacity: 0 if root.collect_data else 1
 
             # ---------------- ACTIVITY
+            # v3.0 Phase 2 (plan) - begin
+            Screen:
+                name: 'plan'
+                BoxLayout:
+                    orientation: 'vertical'
+                    padding: (max(dp(12), (self.width - dp(820)) / 2) if root.wide else dp(12)), dp(0), (max(dp(12), (self.width - dp(820)) / 2) if root.wide else dp(12)), dp(4)
+                    spacing: dp(6)
+                    TextInput:
+                        id: plan_search
+                        hint_text: tr('Find in Plan')
+                        multiline: False
+                        size_hint_y: None
+                        height: 0
+                        opacity: 0
+                        disabled: True
+                        font_size: '15sp'
+                        padding: dp(14), dp(10)
+                        background_normal: ''
+                        background_active: ''
+                        background_color: hexc(ui.SURFACE)
+                        foreground_color: hexc(ui.WHITE)
+                        hint_text_color: hexc(ui.SILVER_DIM)
+                        cursor_color: hexc(ui.SILVER)
+                        on_text: root.plan_search(self.text)
+                    ScrollView:
+                        do_scroll_x: False
+                        bar_width: dp(3)
+                        bar_color: hexc(ui.SILVER_DIM)
+                        scroll_type: ['bars', 'content']
+                        BoxLayout:
+                            id: plan_box
+                            orientation: 'vertical'
+                            size_hint_y: None
+                            height: self.minimum_height
+                            spacing: dp(2)
+                            padding: 0, dp(4), 0, dp(16)
+            # v3.0 Phase 2 (plan) - end
             Screen:
                 name: 'activity'
                 BoxLayout:
@@ -1563,7 +1797,7 @@ KV = """
                             disabled: not root.has_history
                             on_release: root.restore_library()
                         Muted:
-                            text: tr("A backup is one file with your Library list, Spaces, playback positions and settings - not the downloaded files themselves. VDL never uploads it.") if root.has_history else ""
+                            text: tr("A backup is one file with your Library list, Spaces, Plan, playback positions and settings - not the downloaded files themselves. VDL never uploads it.") if root.has_history else ""
                         # v3.0 Phase 1 (data safety) - end
                         SectionLabel:
                             text: tr('ABOUT')
@@ -1616,6 +1850,13 @@ KV = """
                 kind: 'collect'
                 active: root.tab == 'collect'
                 on_release: root.show_tab('collect')
+            # v3.0 Phase 2 (plan) - begin
+            TabButton:
+                text: tr('Plan')
+                kind: 'plan'
+                active: root.tab == 'plan'
+                on_release: root.show_tab('plan')
+            # v3.0 Phase 2 (plan) - end
             TabButton:
                 text: tr('Activity')
                 kind: 'activity'

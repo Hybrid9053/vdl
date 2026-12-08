@@ -2,11 +2,23 @@
 v2.9.0 WP1: upgrade and rollback safety of the history database.
 
 - A history written by the RELEASED 2.8.0 code (tests/legacy) is opened by the
-  current code: every row of every table stays identical, the schema stays at
-  version 3 and no backup/migration happens (2.9.0 changes no schema).
+  current code: every row of every table stays identical.
 - ROLLBACK: a history the current code has used (new downloads, Spaces,
   playback, subtitles, removals) is opened again by the released 2.8.0 code
   without any error and with everything visible.
+
+v3.0 Phase 2 (the Plan, approved milestone) is the first schema change since
+2.7.0: schema 3 -> 4 adds ONE table, plan_items, and nothing else. So:
+- opening a 2.8.0 / 2.9.0 history now migrates it, but only by adding
+  plan_items (seeded with the part-watched video, today's Continue
+  Watching): every row of every v2.8.0 table is still identical, and the
+  copy vdl.db.bak-v3 is exactly the history as it was;
+- rolling back to 2.8.0/2.9.0 code after the upgrade is refused by their
+  "newer schema" guard (the file is left untouched) - on Android a lower
+  version can't be installed over a newer one anyway. The released code still
+  reads the history the current code used, through the bak-v3 copy (what a
+  person restoring by hand would use), which is what the rollback test
+  checks now.
 (v2.7.0's store is byte-identical to 2.8.0's, so this covers 2.7.0 too; older
 schemas are covered by test_migration_safety.py and test_v27_store.py.)
 Offline.
@@ -27,6 +39,14 @@ import v28_fixture  # noqa: E402
 import vdl_store as current  # noqa: E402
 
 FROZEN_SHA256 = "3f4be7ae3d9dd1f492766cd503cffb258978aa8881eb8cb3b1fce2dfbc87c36c"
+PLAN_TABLE = "plan_items"                      # v3.0 Phase 2: the only addition to schema 3
+
+
+def without_plan(dump):
+    """A dump of a schema-4 history as schema 3 would have it: no plan_items table/index."""
+    return {"user_version": 3 if dump["user_version"] == 4 else dump["user_version"],
+            "tables": {k: v for k, v in dump["tables"].items() if k != PLAN_TABLE},
+            "schema": [sql for sql in dump["schema"] if PLAN_TABLE not in sql]}
 
 
 class FrozenCopy(unittest.TestCase):
@@ -64,16 +84,23 @@ class UpgradeFrom28(unittest.TestCase):
         self.assertEqual(counts["subtitles"], 2)
         self.assertEqual(counts["removed_files"], 1)
 
-    def test_current_code_changes_nothing_when_opening(self):
-        self.assertEqual(current.SCHEMA_VERSION, 3, "v2.9.0 must not change the schema")
+    def test_current_code_only_adds_the_plan_table(self):
+        self.assertEqual(current.SCHEMA_VERSION, 4, "v3.0 Phase 2: schema 4 (plan_items) only")
         files_before = set(os.listdir(os.path.dirname(self.db)))
         s = current.Store(self.db)
-        self.assertEqual(s.schema_version, 3)
+        self.assertEqual(s.schema_version, 4)
         s.close()
-        self.assertEqual(v28_fixture.dump(self.db), self.before)
+        after = v28_fixture.dump(self.db)
+        self.assertEqual(after["user_version"], 4)
+        self.assertEqual(without_plan(after), self.before)              # every v2.8.0 row identical
+        self.assertEqual(set(after["tables"]) - set(self.before["tables"]), {PLAN_TABLE})
+        (seeded,) = after["tables"][PLAN_TABLE]                           # the part-watched video only
+        self.assertEqual(seeded[0], self.ids["video"])
+        self.assertIsNotNone(seeded[2])                                    # started (Continue)
+        self.assertIsNone(seeded[3])                                       # not done
         new_files = set(os.listdir(os.path.dirname(self.db))) - files_before
-        self.assertFalse([f for f in new_files if "backup" in f or f.endswith(".bak")],
-                         f"no migration backup expected, got {new_files}")
+        self.assertIn("vdl.db.bak-v3", new_files)
+        self.assertEqual(v28_fixture.dump(self.db + ".bak-v3"), self.before)    # the copy is the old history
 
     def test_app_start_sequence_keeps_everything(self):
         """What VDL does at start-up: open, recover(), check_files()."""
@@ -97,8 +124,18 @@ class UpgradeFrom28(unittest.TestCase):
         self.assertEqual(len(s.hidden_subtitle_paths()), 1)
         self.assertEqual(len(s.removed_paths()), 1)
         self.assertEqual(s.get_setting("fixture"), {"made_by": "v2.8.0 store", "version": 1})
+        self.assertEqual([c["id"] for c in s.plan_continue()], [self.ids["video"]])   # (same list)
         s.close()
-        self.assertEqual(v28_fixture.dump(self.db), self.before)
+        self.assertEqual(without_plan(v28_fixture.dump(self.db)), self.before)
+
+    def test_released_v280_refuses_the_newer_schema_and_leaves_it_alone(self):
+        current.Store(self.db).close()
+        upgraded = v28_fixture.dump(self.db)
+        old = v28_fixture.legacy_store()
+        with self.assertRaises(Exception) as cm:
+            old.Store(self.db)
+        self.assertIn("newer", str(cm.exception))
+        self.assertEqual(v28_fixture.dump(self.db), upgraded)
 
     def test_rollback_released_v280_reads_history_used_by_current_code(self):
         s = current.Store(self.db)
@@ -117,9 +154,20 @@ class UpgradeFrom28(unittest.TestCase):
         s.remove_from_library(self.ids["audio"])
         s.set_setting("after", 29)
         s.close()
+        # (v3.0 Phase 2) what the current code wrote, as schema 3, is what 2.8.0 reads:
+        # the history minus plan_items - written here into a schema-3 copy
+        rollback = os.path.join(self.tmp, "rollback", "vdl.db")
+        os.makedirs(os.path.dirname(rollback))
+        shutil.copy2(self.db, rollback)
+        import sqlite3
+        conn = sqlite3.connect(rollback)
+        conn.execute("DROP TABLE plan_items")
+        conn.execute("PRAGMA user_version = 3")
+        conn.commit()
+        conn.close()
 
         old = v28_fixture.legacy_store()
-        r = old.Store(self.db)                         # must not raise
+        r = old.Store(rollback)                        # must not raise
         try:
             self.assertEqual(r.schema_version, 3)
             r.recover()

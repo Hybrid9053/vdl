@@ -22,6 +22,17 @@ exists - on the desktop exactly the entries that offer "Show in folder").
 expected() inserts it there and nowhere else; the golden file is unchanged.
 The new Settings lines (storage figures, backup buttons) are KV texts, not
 Root properties, so the snapshot does not record them.
+
+v3.0 Phase 2 (the Plan, approved milestone) adds one action to the menu of a
+finished download whose file exists, right after "Spaces": "Add to Up next",
+or "Remove from Plan" when it is in the Plan already. In the v2.8.0 history
+the only entry in the Plan is the part-watched video (the upgrade puts
+today's Continue Watching into Plan > Continue) - the one entry that offers
+"Play from the beginning". with_plan_action() inserts exactly that; the
+golden file is unchanged. The Plan screen itself, its tab and the "Later"
+button in Collect are KV, not Root properties (the snapshot doesn't record
+them); they are checked by tests/test_plan_ui.py. Collect stays the screen VDL
+opens on (1_collect, 8_back are unchanged).
 """
 
 import copy
@@ -55,7 +66,7 @@ def expected(golden, version):
     if out[screen][row][col] != ABOUT_V280:
         raise AssertionError(f"golden About line changed: {out[screen][row][col]!r}")
     out[screen][row][col] = ABOUT_V280[:-len("2.8.0")] + version
-    return with_delete_file(out)
+    return with_plan_action(with_delete_file(out))
 
 
 DELETE_FILE = "Delete file"
@@ -74,6 +85,26 @@ def with_delete_file(snapshot):
     for pane in out.get("4_detail", []):
         pane["actions"] = _add_delete_file(pane["actions"])
     out["7_sheet"] = [[_add_delete_file(texts) for texts in sheet] for sheet in out.get("7_sheet", [])]
+    return out
+
+
+ADD_TO_PLAN, REMOVE_FROM_PLAN = "Add to Up next", "Remove from Plan"
+
+
+def _add_plan_action(actions):
+    if "Show in folder" not in actions or ADD_TO_PLAN in actions or REMOVE_FROM_PLAN in actions:
+        return actions
+    at = actions.index("Spaces") + 1
+    label = REMOVE_FROM_PLAN if "Play from the beginning" in actions else ADD_TO_PLAN
+    return actions[:at] + [label] + actions[at:]
+
+
+def with_plan_action(snapshot):
+    """v3.0 Phase 2: the Plan action after "Spaces" where the file exists."""
+    out = copy.deepcopy(snapshot)
+    for pane in out.get("4_detail", []):
+        pane["actions"] = _add_plan_action(pane["actions"])
+    out["7_sheet"] = [[_add_plan_action(texts) for texts in sheet] for sheet in out.get("7_sheet", [])]
     return out
 
 
@@ -131,7 +162,7 @@ class VersionInAbout(unittest.TestCase):
             self.golden = json.load(f)
 
     def screens(self, about_line, version="2.9.0", change=None):
-        now = with_delete_file(self.golden)              # (v3.0 Phase 1 action, see the docstring)
+        now = with_plan_action(with_delete_file(self.golden))   # (v3.0 Phase 1/2 actions, see the docstring)
         now["6_about"][0][1] = about_line
         if change:
             change(now)
@@ -171,6 +202,20 @@ class VersionInAbout(unittest.TestCase):
             added = [t for t in after[0] if t not in before[0]]
             self.assertEqual(added, [DELETE_FILE] if "Show in folder" in before[0] else [])
         self.assertEqual(got["4_detail"][0], self.golden["4_detail"][0])      # "Gone video": no file
+        self.assertEqual({k: v for k, v in got.items() if k not in ("4_detail", "7_sheet")},
+                         {k: v for k, v in self.golden.items() if k not in ("4_detail", "7_sheet")})
+
+    def test_plan_action_only_where_the_file_exists(self):
+        got = with_plan_action(self.golden)
+        added = {d["title"]: [a for a in g["actions"] if a not in d["actions"]]
+                 for d, g in zip(self.golden["4_detail"], got["4_detail"])}
+        self.assertEqual(added, {"Gone video": [], "Ubuntu ISO": [ADD_TO_PLAN], "Taarab live": [ADD_TO_PLAN],
+                                 "Serengeti migration": [REMOVE_FROM_PLAN]})
+        for sheet in got["7_sheet"]:
+            texts = sheet[0]
+            if ADD_TO_PLAN in texts or REMOVE_FROM_PLAN in texts:
+                self.assertEqual(texts.index("Spaces") + 1, texts.index(
+                    ADD_TO_PLAN if ADD_TO_PLAN in texts else REMOVE_FROM_PLAN))
         self.assertEqual({k: v for k, v in got.items() if k not in ("4_detail", "7_sheet")},
                          {k: v for k, v in self.golden.items() if k not in ("4_detail", "7_sheet")})
 

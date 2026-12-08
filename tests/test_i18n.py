@@ -167,48 +167,81 @@ class FakeRoot:
         return "" if name in self._falsy else f"<{name}>"
 
 
-# v3.0 Phase 1 (data safety, approved milestone): new KV lines are added only
-# inside marked blocks; everything outside them must still be v2.8.0's.
+# v3.0 milestones (each approved): new KV lines are added only inside marked
+# blocks; everything outside them must still be v2.8.0's.
 V30_BEGIN = "# v3.0 Phase 1 (data safety) - begin"
 V30_END = "# v3.0 Phase 1 (data safety) - end"
+V30_PLAN_BEGIN = "# v3.0 Phase 2 (plan) - begin"
+V30_PLAN_END = "# v3.0 Phase 2 (plan) - end"
+V30_MARKS = {V30_BEGIN: V30_END, V30_PLAN_BEGIN: V30_PLAN_END}
 
 
-def without_v30_blocks(kv):
+def without_v30_blocks(kv, only=None):
+    """kv without the v3.0 blocks (all of them, or only the one starting with `only`)."""
+    out, inside = [], None
+    for line in kv.splitlines():
+        mark = line.strip()
+        if mark in V30_MARKS and (only is None or mark == only):
+            assert inside is None, "nested v3.0 block"
+            inside = mark
+        elif inside is not None and mark == V30_MARKS[inside]:
+            inside = None
+        elif mark in V30_MARKS.values() and inside is None and (only is None or mark == V30_MARKS[only]):
+            raise AssertionError("v3.0 block end without begin")
+        elif inside is None:
+            out.append(line)
+    assert inside is None, "v3.0 block not closed"
+    return "\n".join(out)
+
+
+def block_texts(kv, begin):
+    """The visible-text lines (text: ...) inside one milestone's blocks, in order."""
     out, inside = [], False
     for line in kv.splitlines():
         mark = line.strip()
-        if mark == V30_BEGIN:
-            assert not inside, "nested v3.0 block"
+        if mark == begin:
             inside = True
-        elif mark == V30_END:
-            assert inside, "v3.0 block end without begin"
+        elif mark == V30_MARKS[begin]:
             inside = False
-        elif not inside:
-            out.append(line)
-    assert not inside, "v3.0 block not closed"
-    return "\n".join(out)
+        elif inside and mark.startswith("text:"):
+            out.append(mark)
+    return out
 
 
 class V30Blocks(unittest.TestCase):
     def test_blocks_are_removed_exactly(self):
         kv = "a:\n    " + V30_BEGIN + "\n    b: 1\n    " + V30_END + "\n    c: 2"
         self.assertEqual(without_v30_blocks(kv), "a:\n    c: 2")
+        kv2 = "a:\n    " + V30_PLAN_BEGIN + "\n    b: 1\n    " + V30_PLAN_END + "\n    c: 2"
+        self.assertEqual(without_v30_blocks(kv2), "a:\n    c: 2")
+        both = kv + "\n" + kv2
+        self.assertEqual(without_v30_blocks(both, only=V30_PLAN_BEGIN), kv + "\na:\n    c: 2")
 
     def test_an_unclosed_block_is_refused(self):
         with self.assertRaises(AssertionError):
             without_v30_blocks("a:\n    " + V30_BEGIN + "\n    b: 1")
+        with self.assertRaises(AssertionError):
+            without_v30_blocks("a:\n    " + V30_PLAN_BEGIN + "\n    b: 1")
+        with self.assertRaises(AssertionError):
+            without_v30_blocks("a:\n    " + V30_BEGIN + "\n    b: 1\n    " + V30_PLAN_END)
 
     def test_the_blocks_hold_only_the_data_safety_additions(self):
-        kv = extract_strings.kv_source()
-        added = [line.strip() for line in kv.splitlines()
-                 if line.strip() and line not in without_v30_blocks(kv).splitlines()]
-        visible = [line for line in added if line.startswith("text:")]
-        self.assertEqual(visible, [
+        self.assertEqual(block_texts(extract_strings.kv_source(), V30_BEGIN), [
             "text: ''",
             "text: tr('Back up Library')",
             "text: tr('Restore from a backup')",
-            'text: tr("A backup is one file with your Library list, Spaces, playback positions and '
+            # (v3.0 Phase 2 adds "Plan" to this sentence: the Plan is in the backup too)
+            'text: tr("A backup is one file with your Library list, Spaces, Plan, playback positions and '
             'settings - not the downloaded files themselves. VDL never uploads it.") if root.has_history else ""'])
+
+    def test_the_plan_blocks_hold_only_the_plan_additions(self):
+        self.assertEqual(block_texts(extract_strings.kv_source(), V30_PLAN_BEGIN), [
+            "text: tr('Later')",
+            "text: root.sub",
+            "text: root.action_label",
+            "text: root.action2_label",
+            "text: tr('Plan')",
+            "text: tr('Plan')"])
 
 
 class KvSameAsV280(unittest.TestCase):

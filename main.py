@@ -55,6 +55,7 @@ from vdl_ctl_collect import QUALITY_LABELS, CollectMixin  # noqa: E402
 from vdl_ctl_downloads import ACTIVE, FINISHED, WAITING, DownloadsMixin  # noqa: E402
 from vdl_ctl_library import PLAYER_KEYS, PLAYER_LABELS, LibraryMixin  # noqa: E402
 from vdl_ctl_storage import StorageMixin  # noqa: E402
+from vdl_ctl_plan import PlanMixin  # noqa: E402
 from vdl_i18n import tr  # noqa: E402
 
 HISTORY_ON_SCREEN = 100      # most recent downloads shown again when VDL opens
@@ -136,7 +137,7 @@ class AboutView(ModalView):
 ORDER = {core.WORKING: 0, core.MERGING: 0, core.QUEUED: 1, core.RETRY_WAIT: 2,
          core.WAITING_NETWORK: 2, core.PAUSED: 3, core.FAILED: 4, core.CANCELLED: 5}
 TITLES = {"collect": tr("Collect"), "activity": tr("Activity"), "library": tr("Library"),
-          "settings": tr("Settings")}
+          "settings": tr("Settings"), "plan": tr("Plan")}
 
 
 class RestoredBatch:
@@ -158,7 +159,7 @@ class RestoredBatch:
 
 
 class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMixin,
-           LibraryMixin, StorageMixin, BoxLayout):
+           LibraryMixin, StorageMixin, PlanMixin, BoxLayout):
     author = StringProperty(core.AUTHOR)
     version = StringProperty(core.__version__)
     tab = StringProperty("collect")
@@ -312,6 +313,8 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
         if name == "library":
             self._library_dirty = True
             self._refresh_library()
+        if name == "plan":                         # (v3.0 Phase 2)
+            self.refresh_plan()
 
     def go_back(self):
         """Android back key / the back arrow. True when it was handled."""
@@ -366,6 +369,8 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
     def _forget(self, job):
         """Remove a download from history (Remove / Clear)."""
         if self.history is None or job.item_id is None or job.status in ACTIVE:
+            return
+        if self._in_plan(job.item_id):             # (v3.0 Phase 2) kept for the Plan: only hidden
             return
         try:
             self.history.delete(job.item_id)
@@ -526,6 +531,8 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
         self.activity_badge = str(busy) if busy else ""
         if self._library_dirty and self.tab == "library":
             self._refresh_library()
+        if self.tab == "plan":                     # (v3.0 Phase 2)
+            self._plan_tick()
         self._refresh_collect()
 
 

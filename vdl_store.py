@@ -23,6 +23,8 @@ import threading
 import time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+import vdl_plan
+
 try:
     import fcntl
 except ImportError:          # Windows: no lock file (single-instance is not enforced)
@@ -250,7 +252,29 @@ def _migration_3(conn):
                         removed_at REAL NOT NULL)""")
 
 
-MIGRATIONS = [_migration_1, _migration_2, _migration_3]   # MIGRATIONS[n] upgrades user_version n -> n+1
+def _migration_4(conn):
+    """
+    v3.0 Phase 2: the Plan (Continue / Up next / Done; see vdl_plan.py).
+    Only adds one table and an index; no existing row is changed. Downloads
+    that are part-watched now (today's Continue Watching) join the Plan, so
+    they stay in Continue after the update.
+    """
+    if not conn.in_transaction:
+        conn.execute("BEGIN")
+    conn.execute("""CREATE TABLE plan_items (
+                        item_id    INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+                        added_at   REAL NOT NULL,
+                        started_at REAL,
+                        done_at    REAL)""")
+    conn.execute("CREATE INDEX plan_items_done ON plan_items(done_at)")
+    conn.execute("INSERT INTO plan_items(item_id, added_at, started_at)"
+                 " SELECT p.item_id, p.last_played_at, p.last_played_at FROM playback p"
+                 " JOIN items i ON i.id = p.item_id"
+                 " WHERE p.finished = 0 AND p.position_ms > 0 AND i.state = ?", (DONE,))
+
+
+PLAN_SCHEMA = 4                # the Plan (plan_items) exists from this schema on
+MIGRATIONS = [_migration_1, _migration_2, _migration_3, _migration_4]   # MIGRATIONS[n]: user_version n -> n+1
 SCHEMA_VERSION = len(MIGRATIONS)
 
 # The active-states list in the unique index must match ACTIVE_STATES
@@ -657,7 +681,23 @@ class Store:
                 " subtitle = COALESCE(excluded.subtitle, subtitle),"
                 " audio_track = COALESCE(excluded.audio_track, audio_track)",
                 (item_id, position_ms, duration_ms, int(finished), time.time(), subtitle, audio_track))
+            self._plan_after_playback(item_id, position_ms, finished)
         return {"position_ms": position_ms, "finished": finished}
+
+    def _plan_after_playback(self, item_id, position_ms, finished):
+        """(v3.0 Phase 2, inside save_playback's transaction) VDL's player decides:
+        reached the end -> Done (when it is in the Plan); stopped part-way ->
+        Continue (an entry not in the Plan joins it, as in Continue Watching)."""
+        if SCHEMA_VERSION < PLAN_SCHEMA:          # (tests that run older schemas)
+            return
+        now = time.time()
+        if finished:
+            self._conn.execute("UPDATE plan_items SET done_at = ? WHERE item_id = ?", (now, item_id))
+        elif position_ms > 0:
+            self._conn.execute(
+                "INSERT INTO plan_items(item_id, added_at, started_at) VALUES (?, ?, ?)"
+                " ON CONFLICT(item_id) DO UPDATE SET started_at = excluded.started_at, done_at = NULL",
+                (item_id, now, now))
 
     def get_playback(self, item_id):
         with self._lock:
@@ -677,6 +717,89 @@ class Store:
                 " JOIN items i ON i.id = p.item_id WHERE p.finished = 0 AND p.position_ms > 0"
                 " AND i.state = ? ORDER BY p.last_played_at DESC LIMIT ?", (DONE, int(limit))).fetchall()
         return [self._row(r) for r in rows]
+
+    # ----- the Plan: Continue / Up next / Done (v3.0 Phase 2; rules in vdl_plan.py)
+    def plan_entries(self):
+        """Every Plan entry: the items columns plus plan_added_at, plan_started_at,
+        plan_done_at and the playback columns (None when never played)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT i.*, pi.added_at AS plan_added_at, pi.started_at AS plan_started_at,"
+                " pi.done_at AS plan_done_at, p.position_ms, p.duration_ms, p.finished, p.last_played_at"
+                " FROM plan_items pi JOIN items i ON i.id = pi.item_id"
+                " LEFT JOIN playback p ON p.item_id = pi.item_id").fetchall()
+        return [self._row(r) for r in rows]
+
+    def plan_continue(self, limit=10):
+        """Plan > Continue for finished downloads, most recent first - also the
+        Library's Continue Watching strip (one list, two places)."""
+        rows = [e for e in vdl_plan.split(self.plan_entries())[vdl_plan.CONTINUE] if e["state"] == DONE]
+        for e in rows:
+            if not vdl_plan.has_position(e):    # opened in another player: how far is not known
+                e["position_ms"], e["duration_ms"] = 0, None
+        return rows[:int(limit)]
+
+    def plan_get(self, item_id):
+        """The plan_items row of one entry, or None when it is not in the Plan."""
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM plan_items WHERE item_id = ?", (item_id,)).fetchone()
+        return dict(row) if row else None
+
+    def plan_section(self, item_id):
+        """vdl_plan.CONTINUE / UP_NEXT / DONE, or None when it is not in the Plan."""
+        for e in self.plan_entries():
+            if e["id"] == item_id:
+                return vdl_plan.section(e)
+        return None
+
+    def planned_ids(self):
+        with self._lock:
+            return {r[0] for r in self._conn.execute("SELECT item_id FROM plan_items")}
+
+    def plan_add(self, item_id):
+        """Up next. -> True when added, False when it was already in the Plan."""
+        with self._lock, self._conn:
+            if self._conn.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone() is None:
+                raise StoreError(f"no download {item_id}")
+            cur = self._conn.execute("INSERT OR IGNORE INTO plan_items(item_id, added_at) VALUES (?, ?)",
+                                     (item_id, time.time()))
+            return cur.rowcount == 1
+
+    def plan_remove(self, item_id):
+        """Out of the Plan. The Library entry, its file and its saved position stay."""
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM plan_items WHERE item_id = ?", (item_id,))
+
+    def plan_mark_done(self, item_id):
+        """Done (joining the Plan if it was not in it)."""
+        now = time.time()
+        with self._lock, self._conn:
+            if self._conn.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone() is None:
+                raise StoreError(f"no download {item_id}")
+            self._conn.execute(
+                "INSERT INTO plan_items(item_id, added_at, done_at) VALUES (?, ?, ?)"
+                " ON CONFLICT(item_id) DO UPDATE SET done_at = excluded.done_at", (item_id, now, now))
+
+    def plan_play_again(self, item_id):
+        """Play again (from Done): from the beginning, and no longer done."""
+        with self._lock, self._conn:
+            self._conn.execute("UPDATE plan_items SET done_at = NULL, started_at = ? WHERE item_id = ?",
+                               (time.time(), item_id))
+            self._conn.execute("UPDATE playback SET position_ms = 0 WHERE item_id = ?", (item_id,))
+
+    def plan_to_up_next(self, item_id):
+        """Back to Up next, not started: the saved position is cleared too."""
+        with self._lock, self._conn:
+            self._conn.execute("UPDATE plan_items SET done_at = NULL, started_at = NULL WHERE item_id = ?",
+                               (item_id,))
+            self._conn.execute("UPDATE playback SET position_ms = 0 WHERE item_id = ?", (item_id,))
+
+    def plan_opened(self, item_id):
+        """Opened from the Plan in a player VDL can't follow (desktop, another app):
+        it is in Continue, with no position. Entries not in the Plan are not added."""
+        with self._lock, self._conn:
+            self._conn.execute("UPDATE plan_items SET started_at = ? WHERE item_id = ? AND done_at IS NULL",
+                               (time.time(), item_id))
 
     # ----- subtitles (files next to the video; see vdl_subtitles.py)
     def add_subtitle(self, item_id, path, kind, language=None, fmt=None, match="exact"):
@@ -855,7 +978,7 @@ class Store:
 
     # ----- backup, restore and storage figures (v3.0 Phase 1; see vdl_backup.py)
     BACKUP_TABLES = ("items", "events", "spaces", "space_items", "playback", "subtitles",
-                     "removed_files", "settings")
+                     "removed_files", "settings", "plan_items")
 
     def snapshot(self):
         """Every row of every table, read in one transaction (a consistent copy).

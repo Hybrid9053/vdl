@@ -1,0 +1,437 @@
+"""
+v3.0 Phase 2: the Plan screen's behaviour (vdl_ctl_plan.PlanMixin), driven
+through a stand-in Root with a real history database and real files. The
+widgets are stand-ins too (they record what the screen would show), so no
+window is needed; tests/plan_app_check.py drives the real app with a window.
+Needs Kivy (imports kivy.factory / kivy.metrics).
+"""
+
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+os.environ.setdefault("KIVY_NO_ARGS", "1")
+
+import vdl_collect  # noqa: E402
+import vdl_plan  # noqa: E402
+import vdl_store  # noqa: E402
+
+vdl_ctl_plan = None
+
+
+def kivy_mixin():
+    """Imported when the tests run (see test_storage_ui.kivy_mixin)."""
+    try:
+        import vdl_ctl_plan
+    except ImportError:                 # (no Kivy: the CI unit-test job without the GUI extras)
+        return None
+    return vdl_ctl_plan
+
+
+class W:
+    """A stand-in widget: keeps its arguments, records bindings."""
+
+    def __init__(self, *args, **kw):
+        self.__dict__.update(kw)
+        self.kind = type(self).__name__
+        self.style = getattr(self, "style", "ghost")
+
+    def bind(self, **kw):
+        self.bound = kw
+
+    def press(self):
+        self.bound["on_release"](self)
+
+
+class EmptyNote(W):
+    pass
+
+
+class SectionLabel(W):
+    pass
+
+
+class FlatButton(W):
+    pass
+
+
+class PlanRow(W):
+    pass
+
+
+class Box:
+    def __init__(self):
+        self.children = []
+
+    def add_widget(self, w):
+        self.children.append(w)
+
+    def clear_widgets(self):
+        self.children = []
+
+
+class Search:
+    height, opacity, disabled = 0, 0, True
+
+
+class Ui(unittest.TestCase):
+    def setUp(self):
+        global vdl_ctl_plan
+        vdl_ctl_plan = kivy_mixin()
+        if vdl_ctl_plan is None:
+            self.skipTest("needs Kivy")
+        self.tmp = tempfile.TemporaryDirectory()
+        self.media = os.path.join(self.tmp.name, "media")
+        os.makedirs(self.media)
+        history = vdl_store.Store(os.path.join(self.tmp.name, "data", "vdl.db"))
+        test = self
+
+        class Root(vdl_ctl_plan.PlanMixin):
+            def __init__(self):
+                self.history, self.rows, self.library_items, self.collect_items = history, {}, {}, {}
+                self.said, self.sheets, self.played, self.submitted, self.tabs = [], [], [], [], []
+                self.ids = {"plan_box": Box(), "plan_search": Search()}
+                self.player_label, self.wide, self.detail_key = "In VDL", False, ""
+                self._library_dirty = False
+                self.collector = vdl_collect.Collector(history, os.path.join(test.tmp.name, "thumbs"),
+                                                       probe=mock.Mock())
+
+            def say(self, text, seconds=4):
+                self.said.append(text)
+
+            def _sheet(self, title, buttons, note="", on_dismiss=None):
+                self.sheets.append({"title": title, "buttons": buttons, "note": note})
+
+            def show_tab(self, name):
+                self.tabs.append(name)
+
+            def _play_safely(self, entry, from_start, choice):
+                self.played.append((entry["id"], from_start))
+
+            def _submit(self, items):
+                self.submitted.append([i["id"] for i in items])
+
+            def _mark_collect_dirty(self):
+                pass
+
+            def show_detail(self, key):
+                pass
+
+        self.root = Root()
+        fakes = mock.patch.multiple(vdl_ctl_plan, Factory=mock.Mock(EmptyNote=EmptyNote,
+                                                                    SectionLabel=SectionLabel))
+        widgets = mock.patch.multiple(vdl_ctl_plan.ui, PlanRow=PlanRow, FlatButton=FlatButton)
+        desktop = mock.patch.object(vdl_ctl_plan.core, "IS_ANDROID", False)
+        for p in (fakes, widgets, desktop):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tearDown(self):
+        self.root.history.close()
+        self.tmp.cleanup()
+
+    # ----- helpers
+    def done(self, name, category="Video"):
+        path = os.path.join(self.media, name)
+        with open(path, "wb") as f:
+            f.write(b"x")
+        return self.root.history.create_item("https://example.com/" + name, state=vdl_store.DONE, title=name,
+                                             file_path=path, category=category, site="example.com")
+
+    def screen(self):
+        self.root.refresh_plan()
+        return self.root.ids["plan_box"].children
+
+    def rows(self):
+        return {w.title: w for w in self.screen() if isinstance(w, PlanRow)}
+
+    def headings(self):
+        return [w.text for w in self.screen() if isinstance(w, (SectionLabel, FlatButton)) and
+                getattr(w, "text", "").split("  ")[0] in ("CONTINUE", "UP NEXT", "DONE")]
+
+    # ----- empty states
+    def test_an_empty_plan_explains_itself_and_offers_the_library(self):
+        widgets = self.screen()
+        note = next(w for w in widgets if isinstance(w, EmptyNote))
+        self.assertIn("Your Plan is empty", note.text)
+        self.assertIn("Add to Up next", note.text)
+        self.assertIn("Later", note.text)
+        go = next(w for w in widgets if isinstance(w, FlatButton))
+        self.assertEqual(go.text, "Go to Library")
+        go.press()
+        self.assertEqual(self.root.tabs, ["library"])
+        self.assertEqual(self.root.ids["plan_search"].height, 0)            # no search box when empty
+
+    def test_only_done_items_say_what_to_do_next(self):
+        a = self.done("a.mp4")
+        self.root.history.plan_mark_done(a)
+        widgets = self.screen()
+        self.assertEqual(self.headings(), ["DONE  (1)  -  Show"])
+        self.assertTrue(any(isinstance(w, EmptyNote) and "nothing up next" in w.text for w in widgets))
+
+    # ----- the three sections
+    def test_sections_counts_and_order(self):
+        a, b, c, d = self.done("A.mp4"), self.done("B.mp4"), self.done("C.mp3", "Audio"), self.done("D.mp4")
+        h = self.root.history
+        h.save_playback(a, 150_000, 600_000)          # Continue (VDL's player)
+        h.plan_add(b)
+        h.plan_add(c)                                 # Up next: B then C (order added)
+        h.plan_mark_done(d)
+        self.assertEqual(self.headings(), ["CONTINUE  (1)", "UP NEXT  (2)", "DONE  (1)  -  Show"])
+        rows = self.rows()
+        self.assertEqual(list(rows), ["A.mp4", "B.mp4", "C.mp3"])           # Done folded away
+        self.assertEqual((rows["A.mp4"].action, rows["A.mp4"].action_label), ("play", "Continue"))
+        self.assertEqual(rows["A.mp4"].sub, "7 min left")
+        self.assertAlmostEqual(rows["A.mp4"].progress, 0.25)
+        self.assertEqual((rows["B.mp4"].action_label, rows["B.mp4"].section), ("Play", vdl_plan.UP_NEXT))
+        self.assertIn("added today", rows["B.mp4"].sub)
+        self.root.plan_toggle_done()
+        rows = self.rows()
+        self.assertEqual(rows["D.mp4"].action_label, "Play again")
+        self.assertIn("Finished today", rows["D.mp4"].sub)
+
+    def test_a_planned_link_that_is_downloading_shows_its_progress(self):
+        # (found on the Android emulator: Get from Up next, then the Plan refreshed with a REAL Job)
+        import vdl_core
+        h = self.root.history
+        item = h.create_item("https://example.com/ocean.mp4", state=vdl_store.DOWNLOADING, title="Ocean")
+        h.plan_add(item)
+        job = vdl_core.Job(1, "https://example.com/ocean.mp4")
+        job.item_id = item
+        self.root.rows = {"job:1": (job, None)}
+        self.assertEqual(self.rows()["Ocean"].sub, "Downloading...")
+        job.percent = 42.6
+        self.assertEqual(self.rows()["Ocean"].sub, "Downloading 42 %")
+        self.root.rows = {}                                 # (no live job yet: still no crash)
+        self.assertEqual(self.rows()["Ocean"].sub, "Downloading...")
+
+    def test_done_shows_fifty_then_more(self):
+        for n in range(vdl_plan.DONE_PAGE + 3):
+            self.root.history.plan_mark_done(self.done(f"{n}.mp4"))
+        self.root.plan_toggle_done()
+        self.assertEqual(len(self.rows()), vdl_plan.DONE_PAGE)
+        more = next(w for w in self.screen() if isinstance(w, FlatButton) and w.text == "Show more")
+        more.press()
+        self.assertEqual(len(self.rows()), vdl_plan.DONE_PAGE + 3)
+
+    def test_search_appears_with_many_items_and_filters(self):
+        for n in range(vdl_plan.SEARCH_FROM):
+            self.root.history.plan_add(self.done(f"Lecture {n}.mp4"))
+        self.root.history.plan_add(self.done("Serengeti.mp4"))
+        self.screen()
+        self.assertGreater(self.root.ids["plan_search"].height, 0)
+        self.root.plan_search("serengeti")
+        self.assertEqual(list(self.rows()), ["Serengeti.mp4"])
+        self.root.plan_search("lions")
+        self.assertTrue(any(isinstance(w, EmptyNote) and "matches" in w.text for w in self.screen()))
+
+    # ----- actions
+    def act(self, title, action):
+        key = self.rows()[title].key
+        self.root.plan_action(key, action)
+
+    def test_continue_plays_from_the_saved_position(self):
+        a = self.done("A.mp4")
+        self.root.history.save_playback(a, 150_000, 600_000)
+        self.rows()["A.mp4"].do_action = None                # (the button calls plan_action)
+        self.act("A.mp4", "play")
+        self.assertEqual(self.root.played, [(a, False)])
+
+    def test_desktop_open_is_opened_not_progress(self):
+        b = self.done("B.mp4")
+        self.root.history.plan_add(b)
+        self.act("B.mp4", "play")                            # desktop: the default player
+        self.assertEqual(self.root.played, [(b, False)])
+        row = self.rows()["B.mp4"]
+        self.assertEqual(row.section, vdl_plan.CONTINUE)
+        self.assertEqual(row.sub, "Opened today")
+        self.assertEqual(row.progress, 0)                    # never a made-up progress bar
+        self.assertEqual((row.action2, row.action2_label), ("done", "Done"))   # one tap to finish
+        self.act("B.mp4", "done")
+        self.assertEqual(self.root.history.plan_section(b), vdl_plan.DONE)
+
+    def test_android_with_vdls_player_waits_for_the_player(self):
+        b = self.done("B.mp4")
+        self.root.history.plan_add(b)
+        with mock.patch.object(vdl_ctl_plan.core, "IS_ANDROID", True):
+            self.act("B.mp4", "play")
+        self.assertEqual(self.root.history.plan_section(b), vdl_plan.UP_NEXT)   # the hand-back decides
+        self.assertEqual(self.root.played, [(b, False)])
+
+    def test_play_again_and_move_back(self):
+        d = self.done("D.mp4")
+        h = self.root.history
+        h.save_playback(d, 100_000, 600_000)
+        h.save_playback(d, 600_000, 600_000)                 # finished in VDL's player: Done
+        self.root.plan_toggle_done()
+        self.act("D.mp4", "again")
+        self.assertEqual(self.root.played, [(d, True)])      # from the beginning
+        self.assertNotEqual(h.plan_section(d), vdl_plan.DONE)
+        h.plan_mark_done(d)
+        self.act("D.mp4", "up_next")
+        self.assertEqual(h.plan_section(d), vdl_plan.UP_NEXT)
+        self.assertEqual(h.get_playback(d)["position_ms"], 0)
+
+    def test_menus_offer_what_fits_each_section(self):
+        a, b, d = self.done("A.mp4"), self.done("B.mp4"), self.done("D.mp4")
+        h = self.root.history
+        h.save_playback(a, 150_000, 600_000)
+        h.plan_add(b)
+        h.plan_mark_done(d)
+        self.root.plan_toggle_done()
+        labels = {}
+        for title, row in self.rows().items():
+            self.root.plan_menu(row.key)
+            labels[title] = [text for text, _, _ in self.root.sheets[-1]["buttons"]]
+        self.assertEqual(labels["A.mp4"], ["Continue", "Play from the beginning", "Mark as done",
+                                           "Move to Up next", "Remove from Plan"])
+        self.assertEqual(labels["B.mp4"], ["Play", "Mark as done", "Remove from Plan"])
+        self.assertEqual(labels["D.mp4"], ["Play again", "Move to Up next", "Remove from Plan"])
+
+    def test_remove_asks_nothing_and_keeps_the_library_entry(self):
+        b = self.done("B.mp4")
+        self.root.history.plan_add(b)
+        self.root.plan_menu(self.rows()["B.mp4"].key)
+        dict((t, cb) for t, cb, _ in self.root.sheets[-1]["buttons"])["Remove from Plan"]()
+        self.assertIsNone(self.root.history.plan_section(b))
+        self.assertIsNotNone(self.root.history.get(b))
+        self.assertIn("still in your Library", self.root.said[-1])
+
+    def test_missing_file(self):
+        a = self.done("A.mp4")
+        self.root.history.plan_add(a)
+        os.remove(self.root.history.get(a)["file_path"])
+        row = self.rows()["A.mp4"]
+        self.assertTrue(row.missing)
+        self.assertEqual(row.action, "")                     # nothing to play
+        self.assertIn("File not found", row.sub)
+        self.root.plan_menu(row.key)
+        sheet = self.root.sheets[-1]
+        self.assertIn("deleted or moved", sheet["note"])
+        self.assertIn("Remove from Plan", [t for t, _, _ in sheet["buttons"]])
+
+    # ----- links kept for later
+    def test_later_from_collect_moves_the_link_to_up_next(self):
+        self.root.collector.add(["https://example.com/later.mp4"])
+        (item,) = self.root.collector.items()
+        self.root.collect_items["col:1"] = item
+        self.root.collect_later("col:1")
+        self.assertEqual(self.root.collector.items(), [])                  # left Collect
+        row = self.rows()["https://example.com/later.mp4"]
+        self.assertEqual((row.section, row.action, row.action_label), (vdl_plan.UP_NEXT, "get", "Get"))
+        self.assertEqual(row.sub, "Not downloaded yet")
+        self.act("https://example.com/later.mp4", "get")
+        self.assertEqual(self.root.submitted, [[item["id"]]])
+        self.assertIn("stays in your Plan", self.root.said[-1])
+        self.root.collect_later("col:1")                                   # again: nothing new
+        self.assertEqual(len(self.root.history.planned_ids()), 1)
+
+    def test_later_on_something_already_downloaded_plans_the_download(self):
+        a = self.done("A.mp4")
+        self.root.collector.add(["https://example.com/again.mp4"])
+        (item,) = self.root.collector.items()
+        item = dict(item, meta={"probed": True, "duplicate": {"id": a, "file_path": "x"}})
+        self.root.collect_items["col:9"] = item
+        self.root.collect_later("col:9")
+        self.assertEqual(self.root.history.planned_ids(), {a})
+        self.assertIsNone(self.root.history.get(item["id"]))               # the second link is gone
+        self.assertEqual(self.root.said[-1], "Already downloaded - added to Up next")
+
+    def test_failed_planned_download_offers_retry(self):
+        item = self.root.history.create_item("https://example.com/x.mp4", state=vdl_store.QUEUED, title="X")
+        self.root.history.transition(item, vdl_store.FAILED)
+        self.root.history.plan_add(item)
+        row = self.rows()["X"]
+        self.assertEqual((row.action, row.action_label, row.sub), ("retry", "Retry", "Download stopped"))
+
+    # ----- the Library's way in
+    def test_library_menu_button(self):
+        a = self.done("A.mp4")
+        key = f"lib:{a}"
+        self.root.library_items[key] = self.root.history.get(a)
+        text, callback, _ = self.root._plan_button(key, self.root.library_items[key])
+        self.assertEqual(text, "Add to Up next")
+        callback()
+        self.assertEqual(self.root.history.plan_section(a), vdl_plan.UP_NEXT)
+        self.assertIn("Added to Up next", self.root.said[-1])
+        text, callback, _ = self.root._plan_button(key, self.root.library_items[key])
+        self.assertEqual(text, "Remove from Plan")
+        callback()
+        self.assertIsNone(self.root.history.plan_section(a))
+
+    def test_clear_finished_keeps_planned_items(self):
+        item = self.root.history.create_item("https://example.com/x.mp4", state=vdl_store.QUEUED, title="X")
+        self.root.history.transition(item, vdl_store.FAILED)
+        self.assertFalse(self.root._in_plan(item))
+        self.root.history.plan_add(item)
+        self.assertTrue(self.root._in_plan(item))           # main.Root._forget checks this first
+        self.assertFalse(self.root._in_plan(None))
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"),
+                     "needs a display (Kivy window)")
+class RealApp(unittest.TestCase):
+    """The real desktop app, buttons pressed as a person would (tests/plan_app_check.py)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import json
+        import subprocess
+        with tempfile.TemporaryDirectory() as home:
+            out = os.path.join(home, "plan.json")
+            env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=os.path.join(home, ".config"),
+                       KIVY_HOME=os.path.join(home, ".kivy"), TZ="UTC", KIVY_NO_ARGS="1")
+            run = subprocess.run([sys.executable, os.path.join(HERE, "plan_app_check.py"), out],
+                                 env=env, capture_output=True, text=True, timeout=180)
+            cls.log = run.stdout + run.stderr
+            cls.code = run.returncode
+            cls.out = json.load(open(out)) if os.path.exists(out) else {}
+        cls.steps = {s["name"]: s for s in cls.out.get("steps", [])}
+
+    def plan(self, step):
+        return [(r["row"], r["section"], r["button"]) for r in self.steps[step]["plan"] if "row" in r]
+
+    def test_the_app_ran_cleanly(self):
+        self.assertEqual(self.code, 0, self.log[-4000:])
+        self.assertNotIn("Traceback", self.log, self.log[-4000:])
+        self.assertFalse(self.out.get("errors"))
+
+    def test_collect_is_still_the_start_and_plan_is_beside_it(self):
+        start = self.steps["start"]
+        self.assertEqual((start["tab"], start["title"], start["schema"]), ("collect", "Collect", 4))
+        self.assertEqual(start["tab_buttons"], ["Collect", "Plan", "Activity", "Library"])
+        self.assertEqual(start["side_nav"], ["Collect", "Plan", "Activity", "Library", "Settings"])
+        self.assertEqual(self.out["back"], [True, "collect", False])         # Back still goes to Collect
+
+    def test_journeys(self):
+        self.assertEqual(self.steps["later"]["collect_after"], [])           # Later: left Collect
+        self.assertEqual(self.plan("plan"), [("Serengeti migration", "continue", "Continue"),
+                                             ("Watch later clip", "up_next", "Get")])
+        lib = self.steps["add_from_library"]
+        self.assertIn("Add to Up next", lib["actions"])
+        self.assertIn("Remove from Plan", lib["actions_after"])
+        self.assertEqual(lib["continue_strip"], 1)                           # Library strip = Plan Continue
+        self.assertEqual(self.plan("plan_again")[-1], ("Taarab live", "up_next", "Play"))
+        opened = self.steps["open_and_done"]
+        self.assertEqual(opened["opened"], {"sub": "Opened today", "section": "continue", "button2": "Done"})
+        self.assertEqual(opened["files_opened"], ["Taarab live.mp3"])
+        done = self.steps["done_section"]
+        self.assertEqual(self.plan("done_section")[-1], ("Taarab live", "done", "Play again"))
+        self.assertEqual(done["menu"], [["Taarab live", "Play again", "Move to Up next", "Remove from Plan"]])
+
+    def test_phone_layout(self):
+        narrow = self.steps["narrow_plan"]
+        self.assertFalse(narrow["wide"])
+        self.assertEqual((narrow["tab"], narrow["title"]), ("plan", "Plan"))
+        self.assertEqual(len(self.plan("narrow_plan")), 3)
+        # (found on the Android emulator: the Later chip was hidden under Get / Remove on a phone)
+        self.assertEqual(self.out["narrow_row"], {"later_inside": True, "chip_shortened": True,
+                                                  "chip_inside": True})
+
+
+if __name__ == "__main__":
+    unittest.main()

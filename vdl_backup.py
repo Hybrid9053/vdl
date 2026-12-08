@@ -7,7 +7,8 @@ A backup is one ZIP file the user keeps (VDL never uploads it anywhere):
                     and what is NOT included
     library.json    every row of VDL's history database (downloads, their
                     events, Spaces and memberships, playback positions,
-                    subtitle records, removed-file records, stored settings)
+                    subtitle records, removed-file records, stored settings,
+                    the Plan: Continue / Up next / Done)
                     plus a copy of the app settings (settings.json)
     README.txt      the same in plain words, for a person opening the ZIP
 
@@ -27,8 +28,8 @@ what is there:
   removed; interrupted downloads come back as failed ("tap Retry") so
   nothing starts downloading by itself; entries whose file is not on this
   device are marked "file was deleted or moved";
-* Spaces are merged by name; a saved playback position never replaces one
-  that exists; the current app settings are not changed.
+* Spaces are merged by name; a saved playback position or Plan entry never
+  replaces one that exists; the current app settings are not changed.
 """
 
 import hashlib
@@ -87,9 +88,19 @@ COLUMNS = {
                   "format": _STR + _N, "match": _STR + _N, "added_at": _NUM},
     "removed_files": {"path": _STR, "removed_at": _NUM},
     "settings": {"key": _STR, "value": _STR},
+    "plan_items": {"item_id": _ID, "added_at": _NUM, "started_at": _NUM + _N, "done_at": _NUM + _N},
 }
 TABLES = tuple(COLUMNS)
 assert TABLES == vdl_store.Store.BACKUP_TABLES
+# The schema each table first appears in. A backup holds exactly the tables
+# of its own schema: a schema-3 backup (made before the Plan, v3.0 Phase 1)
+# has no plan_items and is still restored - as an empty Plan.
+SINCE_SCHEMA = {"plan_items": 4}
+
+
+def tables_for(schema):
+    """The tables a backup of this database schema holds."""
+    return tuple(t for t in TABLES if SINCE_SCHEMA.get(t, 1) <= schema)
 
 
 class BackupError(Exception):
@@ -141,6 +152,7 @@ def _readme(manifest):
         f"  - {counts['items']} entries of the download history and Library",
         f"  - {counts['spaces']} Spaces and which downloads are in them",
         f"  - {counts['playback']} saved playback positions",
+        f"  - {counts.get('plan_items', 0)} entries of your Plan (Continue, Up next, Done)",
         f"  - {counts['subtitles']} subtitle records, {counts['removed_files']} removed-file records",
         f"  - app settings: {manifest['settings']}",
         "",
@@ -312,17 +324,21 @@ def read_backup(path):
     if schema > SCHEMA_VERSION:
         raise BackupError("newer", f"database schema {schema}")
     tables = library["tables"]
-    _check_tables(tables)
+    expected_tables = tables_for(schema)
+    _check_tables(tables, expected_tables)
     counts = manifest.get("counts")
-    if counts != {t: len(tables[t]) for t in TABLES}:
+    if counts != {t: len(tables[t]) for t in expected_tables}:
         raise BackupError("damaged", "row counts do not match the manifest")
+    for table in TABLES:                       # (an older schema's backup: the newer tables are empty)
+        tables.setdefault(table, [])
     return {"manifest": manifest, "tables": tables, "settings_json": library.get("settings_json")}
 
 
-def _check_tables(tables):
-    if set(tables) != set(TABLES):
+def _check_tables(tables, expected_tables=TABLES):
+    if set(tables) != set(expected_tables):
         raise BackupError("damaged", f"tables {sorted(tables)}")
-    for table, columns in COLUMNS.items():
+    for table in expected_tables:
+        columns = COLUMNS[table]
         rows = tables[table]
         if not isinstance(rows, list):
             raise BackupError("damaged", f"{table} is not a list")
@@ -346,8 +362,8 @@ def _check_tables(tables):
     space_ids = {r["id"] for r in tables["spaces"]}
     if len(space_ids) != len(tables["spaces"]) or any(not r["name"].strip() for r in tables["spaces"]):
         raise BackupError("damaged", "Spaces")
-    for table in ("events", "space_items", "playback", "subtitles"):
-        for r in tables[table]:
+    for table in ("events", "space_items", "playback", "subtitles", "plan_items"):
+        for r in tables.get(table, ()):
             if r["item_id"] not in ids:
                 raise BackupError("damaged", f"{table}: refers to a missing download {r['item_id']}")
     for r in tables["events"]:
@@ -371,7 +387,7 @@ def _merge(conn, backup, now, exists=os.path.exists):
     tables = backup["tables"]
     stats = {"items": len(tables["items"]), "added": 0, "already": 0, "removed_since": 0,
              "missing_files": 0, "interrupted": 0, "spaces_added": 0, "spaces_merged": 0,
-             "memberships_added": 0, "playback_added": 0, "subtitles_added": 0}
+             "memberships_added": 0, "playback_added": 0, "subtitles_added": 0, "plan_added": 0}
     made_at = backup["manifest"].get("created_at_ts") or 0
     by_path, by_identity, active, pending = {}, {}, set(), set()
     for item_id, url_key, created_at, path, state in conn.execute(
@@ -470,6 +486,12 @@ def _merge(conn, backup, now, exists=os.path.exists):
                 (id_map[s["item_id"]], s["language"], s["kind"], s["path"], s["format"], s["match"],
                  s["added_at"]))
             stats["subtitles_added"] += cur.rowcount
+    for p in tables.get("plan_items", ()):                 # (a Plan entry that exists is never changed)
+        if p["item_id"] in id_map:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO plan_items(item_id, added_at, started_at, done_at) VALUES (?, ?, ?, ?)",
+                (id_map[p["item_id"]], p["added_at"], p["started_at"], p["done_at"]))
+            stats["plan_added"] += cur.rowcount
     conn.executemany("INSERT OR IGNORE INTO removed_files(path, removed_at) VALUES (?, ?)",
                      [(r["path"], r["removed_at"]) for r in tables["removed_files"]])
     conn.executemany("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",

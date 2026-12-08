@@ -42,7 +42,7 @@ class Migration(unittest.TestCase):
         a, b, c = make_v1_database(self.path)
         store = st.Store(self.path)
         try:
-            self.assertEqual(store.schema_version, 3)
+            self.assertEqual(store.schema_version, st.SCHEMA_VERSION)
             self.assertEqual((store.get(a)["title"], store.get(a)["state"]), ("Old video", st.DONE))
             self.assertEqual((store.get(b)["state"], store.get(b)["bytes_done"]), (st.PAUSED, 10))
             self.assertEqual(store.get(c)["state"], st.PENDING)
@@ -75,13 +75,13 @@ class Migration(unittest.TestCase):
         self.assertNotIn("spaces", tables)                                 # nothing half-made
         conn.close()
         store = st.Store(self.path)                                        # next start: upgrades
-        self.assertEqual(store.schema_version, 3)
+        self.assertEqual(store.schema_version, st.SCHEMA_VERSION)
         self.assertEqual(store.count(), 3)
         store.close()
 
     def test_fresh_install_gets_the_latest_schema(self):
         store = st.Store(self.path)
-        self.assertEqual(store.schema_version, 3)
+        self.assertEqual(store.schema_version, st.SCHEMA_VERSION)
         self.assertEqual(len(store.spaces()), 4)
         store.close()
 

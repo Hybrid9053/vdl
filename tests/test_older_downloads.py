@@ -168,7 +168,7 @@ class RcUpgrade(unittest.TestCase):
                 st.SCHEMA_VERSION = len(saved)
             s = st.Store(path)
             try:
-                self.assertEqual(s.schema_version, 3)
+                self.assertEqual(s.schema_version, st.SCHEMA_VERSION)
                 self.assertEqual(s.item_spaces(item), {space})
                 self.assertEqual(s.get_playback(item)["position_ms"], 90000)
                 self.assertEqual(len(s.item_subtitles(item)), 1)

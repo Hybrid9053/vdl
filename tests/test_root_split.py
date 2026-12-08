@@ -138,6 +138,12 @@ ADDED_IN_V30 = {
         "_backup_done", "_open_backup", "restore_library", "_pick_backup", "_forget_picked",
         "_check_backup", "_restore_problem", "_confirm_restore", "_do_restore", "confirm_delete_file",
         "_delete_file", "refresh_storage_info")},
+    # v3.0 Phase 2 (the Plan, approved milestone): Continue / Up next / Done
+    **{name: "vdl_ctl_plan" for name in (
+        "_in_plan", "_plan_entries", "_plan_job", "_plan_row", "refresh_plan", "_plan_empty",
+        "_plan_widget", "_plan_tick", "plan_search", "plan_toggle_done", "plan_show_more", "_plan_entry",
+        "plan_action", "_plan_play", "_plan_download", "plan_menu", "_plan_button", "plan_from_library",
+        "collect_later")},
 }
 # The one v2.8.0 method that changes: the Library item menu gains "Delete file"
 # and says more plainly that "Remove from Library" keeps the file. Undoing
@@ -159,7 +165,33 @@ class _UndoV30(ast.NodeTransformer):
         return node
 
 
-CHANGED_IN_V30 = {"_item_actions": _UndoV30}
+# v3.0 Phase 2 (the Plan): five v2.8.0 methods gain exactly one statement each,
+# and the Library's Continue Watching strip reads the Plan's list
+# (Store.plan_continue) instead of Store.continue_watching. Removing those
+# statements and naming continue_watching again must give v2.8.0's methods back.
+V30_PLAN_IFS = {
+    "name == 'plan'",                                                    # show_tab: build the Plan
+    "self.tab == 'plan'",                                                # _refresh: keep it current
+    "self._in_plan(job.item_id)",                                        # _forget: keep planned items
+    "self.history is not None and entry.get('state') == vdl_store.DONE",  # _item_actions: Add to Up next
+}
+
+
+class _UndoV30Plan(_UndoV30):
+    def visit_If(self, node):
+        if ast.unparse(node.test) in V30_PLAN_IFS:
+            return None
+        return super().visit_If(node)
+
+    def visit_Attribute(self, node):
+        self.generic_visit(node)
+        if node.attr == "plan_continue":
+            node.attr = "continue_watching"
+        return node
+
+
+CHANGED_IN_V30 = {name: _UndoV30Plan for name in
+                  ("_item_actions", "show_tab", "_refresh", "_forget", "_refresh_continue")}
 
 
 class SameMethodsAsV280(unittest.TestCase):
@@ -263,6 +295,18 @@ class ImportsResolve(unittest.TestCase):
         self.assertEqual(sorted(gone), ["shutil"], "no longer available as main.<name>")
 
 
+def _without_plan_title(node):
+    """v3.0 Phase 2 (the Plan): TITLES gains exactly one entry, "plan": "Plan" (the
+    screen title); without it TITLES must be v2.8.0's."""
+    if node.targets[0].id != "TITLES" or not isinstance(node.value, ast.Dict):
+        return node
+    pairs = [(k, v) for k, v in zip(node.value.keys, node.value.values)
+             if not (isinstance(k, ast.Constant) and k.value == "plan"
+                     and isinstance(v, ast.Constant) and v.value == "Plan")]
+    node.value.keys, node.value.values = [k for k, _ in pairs], [v for _, v in pairs]
+    return node
+
+
 class ConstantsUnchanged(unittest.TestCase):
     def test_module_constants_are_v280s_wherever_they_live(self):
         # WP4 moves a few constants (e.g. SUB_MODE_KEYS) to the mixin module that
@@ -275,7 +319,8 @@ class ConstantsUnchanged(unittest.TestCase):
         for module in homes:
             for n in ast.parse(read(module + ".py")).body:
                 if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
-                    defined.setdefault(n.targets[0].id, []).append((module, ast.dump(untranslate(n))))
+                    n = _without_plan_title(untranslate(n))
+                    defined.setdefault(n.targets[0].id, []).append((module, ast.dump(n)))
         for n in ast.parse(released).body:
             if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
                 name = n.targets[0].id

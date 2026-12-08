@@ -298,7 +298,7 @@ class LibraryMixin:
             and self.library_space < 0
         if self.history is not None and unfiltered:
             try:
-                rows = [r for r in self.history.continue_watching(10)
+                rows = [r for r in self.history.plan_continue(10)
                         if r.get("file_path") and os.path.exists(vdl_files.main_file(r["file_path"]) or "")]
             except Exception as e:
                 print("VDL: could not read Continue Watching:", e)
@@ -460,6 +460,8 @@ class LibraryMixin:
         if playable and entry.get("category") != "Audio":
             buttons.append((tr("Subtitles"), lambda: self.subtitles_menu(key), "ghost"))
         buttons.append((tr("Spaces"), lambda: self.item_spaces_menu(key), "ghost"))
+        if self.history is not None and entry.get("state") == vdl_store.DONE:    # (v3.0 Phase 2) the Plan
+            buttons.append(self._plan_button(key, entry))
         if not with_play:
             buttons.append((tr("Details"), lambda: self.row_details(key), "ghost"))
         if exists and self.history is not None:     # (v3.0) deleting the file is separate from removing
