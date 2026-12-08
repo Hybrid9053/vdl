@@ -157,6 +157,8 @@ class PlanMixin:
         elif state == vdl_store.MISSING or not target or not os.path.exists(target):
             row["sub"] = tr("File not found - it was deleted or moved")
             row["missing"] = True
+            if vdl_plan.can_download_again(entry):                       # (v3.0 Phase 3)
+                row.update(action="again_download", action_label=tr("Get again"))
         else:
             playable = vdl_player.can_play_in_vdl(target)
             if where == vdl_plan.CONTINUE:
@@ -306,6 +308,8 @@ class PlanMixin:
                 self._plan_download(entry)
             elif action == "retry":
                 self._plan_download(entry)
+            elif action == "again_download":
+                self.download_again(entry)
             elif action == "done":
                 self.history.plan_mark_done(item_id)
                 self.say(tr("Marked as done"))
@@ -338,7 +342,40 @@ class PlanMixin:
         if item is not None:
             self._play_safely(item, from_start, None)
 
-    def _plan_download(self, entry):
+    def _plan_has_subtitles(self, entry, row):
+        """Subtitles in the row menu: downloaded videos VDL can play (as in Library > More)."""
+        if entry["state"] != vdl_store.DONE or row["missing"] or entry.get("category") == "Audio":
+            return False
+        target = vdl_files.main_file(entry.get("file_path") or "")
+        return bool(target) and vdl_player.can_play_in_vdl(target)
+
+    def _plan_subtitles(self, entry):
+        """The Library's Subtitles sheet, unchanged: it finds the entry under its Library key."""
+        item = self.history.get(entry["id"])
+        if item is not None:
+            key = f"lib:{item['id']}"
+            self.library_items[key] = item         # (the Library list may be filtered or not built yet)
+            self.subtitles_menu(key)
+
+    def download_again(self, entry, from_plan=True):
+        """
+        (v3.0 Phase 3) A download whose file was deleted or moved: get the same
+        link again into the same entry, so its Plan place, Spaces, position and
+        subtitle choice are kept (the engine re-queues a 'missing' entry).
+        """
+        item = self.history.get(entry["id"]) if self.history is not None else None
+        if item is None or not vdl_plan.can_download_again(item):
+            return
+        if item["state"] == vdl_store.DONE:
+            path = item.get("file_path")
+            target = vdl_files.main_file(path) if path else None
+            if target and os.path.exists(target):
+                return                                     # (the file is there after all)
+            self.history.transition(item["id"], vdl_store.MISSING, detail="file not found")
+        self._plan_download(item, tr("Downloading again - it stays in your Plan") if from_plan
+                            else tr("Downloading again - see Activity"))
+
+    def _plan_download(self, entry, message=None):
         item = self.history.get(entry["id"])
         if item is None:
             return
@@ -351,7 +388,8 @@ class PlanMixin:
             item = self.history.get(item["id"])
         self._submit([item])
         self._mark_collect_dirty()
-        self.say(tr("Downloading: {title} - it stays in your Plan", title=item.get("title") or item["url"]))
+        self.say(message or tr("Downloading: {title} - it stays in your Plan",
+                               title=item.get("title") or item["url"]))
 
     def plan_menu(self, key):
         """A row's menu (tap on the row): what can be done with it in its section."""
@@ -362,16 +400,22 @@ class PlanMixin:
         row = self._plan_row(entry, where)
         buttons = []
         if row["action"]:
-            buttons.append((row["action_label"], lambda: self.plan_action(key, row["action"]), "primary"))
+            label = tr("Download again") if row["action"] == "again_download" else row["action_label"]
+            buttons.append((label, lambda: self.plan_action(key, row["action"]), "primary"))
         if where == vdl_plan.CONTINUE and vdl_plan.has_position(entry) and not row["missing"]:
             buttons.append((tr("Play from the beginning"), lambda: self.plan_action(key, "restart"), "ghost"))
+        if self._plan_has_subtitles(entry, row):                         # (v3.0 Phase 3)
+            buttons.append((tr("Subtitles"), lambda: self._plan_subtitles(entry), "ghost"))
         if where != vdl_plan.DONE and entry["state"] in (vdl_store.DONE, vdl_store.MISSING):
             buttons.append((tr("Mark as done"), lambda: self.plan_action(key, "done"), "ghost"))
         if where != vdl_plan.UP_NEXT and entry["state"] in (vdl_store.DONE, vdl_store.MISSING):
             buttons.append((tr("Move to Up next"), lambda: self.plan_action(key, "up_next"), "ghost"))
         buttons.append((tr("Remove from Plan"), lambda: self.plan_action(key, "remove"), "ghost"))
-        note = tr("The file was deleted or moved. Remove it from your Plan, or download it again "
-                  "from its link.") if row["missing"] else ""
+        note = ""
+        if row["missing"]:
+            note = (tr("The file was deleted or moved. Download it again, or remove it from your Plan.")
+                    if row["action"] == "again_download"
+                    else tr("The file was deleted or moved. You can remove it from your Plan."))
         self._sheet(row["title"] or tr("Plan"), buttons, note=note)
 
     # ----- the ways in: Library "Add to Up next", Collect "Later"

@@ -36,6 +36,7 @@ import vdl_store  # noqa: E402
 import vdl_subtitles as subs  # noqa: E402
 import vdl_collect  # noqa: E402
 import vdl_files  # noqa: E402
+import vdl_plan  # noqa: E402
 import vdl_player  # noqa: E402
 import vdl_thumbs  # noqa: E402
 import vdl_legacy  # noqa: E402
@@ -315,6 +316,8 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
             self._refresh_library()
         if name == "plan":                         # (v3.0 Phase 2)
             self.refresh_plan()
+        if name in ("library", "plan"):            # (v3.0 Phase 3) files changed meanwhile?
+            self.recheck_files()
 
     def go_back(self):
         """Android back key / the back arrow. True when it was handled."""
@@ -658,6 +661,12 @@ class VDLApp(App):
             Clock.schedule_once(redraw, delay)
         if self.root_widget:
             self.root_widget.apply_player_results()
+            # (v3.0 Phase 3) the player can save its position a few seconds after
+            # VDL came back (seen on the emulator): look again shortly after
+            for delay in vdl_plan.HAND_BACK_RECHECKS:
+                Clock.schedule_once(lambda dt: self.root_widget and self.root_widget.apply_player_results(),
+                                    delay)
+            self.root_widget.recheck_files()              # (v3.0 Phase 3)
             try:
                 self.root_widget.resume_update()
             except Exception as e:

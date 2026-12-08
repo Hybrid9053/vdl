@@ -19,11 +19,16 @@ duration_ms, finished, last_played_at (playback; None when never played).
 """
 
 import time
+from urllib.parse import urlparse
 
 CONTINUE, UP_NEXT, DONE = "continue", "up_next", "done"
 SECTIONS = (CONTINUE, UP_NEXT, DONE)
 DONE_PAGE = 50                 # Done shows this many, newest first ("Show more" for the rest)
 SEARCH_FROM = 8                # the "Find in Plan" box appears from this many entries
+# (v3.0 Phase 3) Seconds after VDL comes back at which it looks again for the
+# position the player screen hands back: the player can save it several seconds
+# after VDL resumed (6.2 s seen on the API 34 emulator). Each look lists one small folder.
+HAND_BACK_RECHECKS = (1.5, 4.0, 8.0, 15.0)
 
 
 def section(entry):
@@ -113,3 +118,17 @@ def time_left(entry):
     if not has_position(entry) or dur <= 0:
         return None
     return max(0, (dur - pos) // 1000)
+
+
+def can_download_again(item):
+    """
+    (v3.0 Phase 3) True for a finished download from a web link: when its file
+    was deleted or moved, the same entry can be downloaded again. Not torrents
+    (they are added again from Collect) and not files that came from the device.
+    (Store states, spelled here to keep this module free of the database.)
+    """
+    url = (item.get("url") or "").strip()
+    if item.get("state") not in ("done", "missing") or item.get("kind") == "torrent":
+        return False
+    return (url.lower().startswith(("http://", "https://"))
+            and not urlparse(url).path.lower().endswith(".torrent"))

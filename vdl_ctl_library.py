@@ -25,6 +25,7 @@ import vdl_core as core
 import vdl_files
 import vdl_legacy
 import vdl_net
+import vdl_plan
 import vdl_player
 import vdl_store
 import vdl_subtitles as subs
@@ -32,11 +33,17 @@ import vdl_thumbs
 import vdl_ui as ui
 from vdl_android import android_public_dir
 from vdl_ctl_downloads import FINISHED
+from vdl_ctl_storage import _in_background
 from vdl_i18n import tr
 
 PLAYER_LABELS = {"vdl": "In VDL", "ask": "Ask every time", "external": "In another app"}
 PLAYER_KEYS = {v: k for k, v in PLAYER_LABELS.items()}
 
+
+
+
+# (v3.0 Phase 3) a missing download from a web link: "Get again" instead of "Remove"
+GET_AGAIN_ACTIONS = ("Get again", "primary", "More", "ghost")
 
 class LibraryMixin:
     """Root's Library, player hand-off, Spaces, details and older downloads (moved unchanged from main.py)."""
@@ -73,6 +80,9 @@ class LibraryMixin:
                 vdl_files.show_in_folder(path)
             elif action == "Remove":
                 self._remove_from_library(entry)
+            elif action == "Get again":                       # (v3.0 Phase 3) the file is gone
+                self.download_again(entry, from_plan=False)
+                self._search_now()
             elif action == "More":
                 self.item_menu(key)
         except vdl_files.FileProblem as e:
@@ -154,6 +164,7 @@ class LibraryMixin:
             folder = vdl_player.hand_back_dir(App.get_running_app().user_data_dir)
             if vdl_player.apply_hand_backs(self.history, folder):
                 self._library_dirty = True
+                self._redraw_open_screen()          # (v3.0 Phase 3) it can arrive after VDL came back
         except Exception as e:
             print("VDL: could not save playback positions:", e)
 
@@ -174,6 +185,31 @@ class LibraryMixin:
             entry.hidden = True
         self.say(tr("Removed from the Library (the file is kept)"))
         self._search_now()
+
+    def recheck_files(self):
+        """
+        (v3.0 Phase 3) Notice files deleted or put back while VDL runs: the start-up
+        check, again when the Library or Plan is opened or VDL comes back (at most
+        once a minute; on a thread, so a slow memory card never holds up the screen).
+        """
+        history = self.history
+        if history is None:
+            return
+
+        def done(changed, error):
+            if error is not None:
+                print("VDL: file check failed:", repr(error))
+            if changed:
+                self._library_dirty = True
+                self._redraw_open_screen()
+        _in_background(history.check_files_if_due, done)
+
+    def _redraw_open_screen(self):
+        """(v3.0 Phase 3) Show new positions / file states on the Library or Plan if open."""
+        if self.tab == "library":
+            self._refresh_library()
+        elif self.tab == "plan":
+            self.refresh_plan()
 
     def _mark_missing(self, entry):
         if isinstance(entry, dict) and entry.get("state") == vdl_store.DONE:
@@ -252,6 +288,8 @@ class LibraryMixin:
                 path = entry.get("file_path") if isinstance(entry, dict) else entry.filepath
                 first = "Play" if vdl_player.can_play_in_vdl(path) else "Open"
                 actions = (first, "primary", more, "ghost")
+            if missing and isinstance(entry, dict) and vdl_plan.can_download_again(entry):
+                actions = GET_AGAIN_ACTIONS
             data.append({"key": key, "title": title, "sub": "  -  ".join(parts), "missing": missing,
                          "thumb": thumb, "progress": progress, "icon": "library",
                          "selected": self.wide and key == self.detail_key,
@@ -442,6 +480,8 @@ class LibraryMixin:
         exists = bool(target and os.path.exists(target))
         playable = exists and vdl_player.can_play_in_vdl(target)
         buttons = []
+        if not exists and isinstance(entry, dict) and vdl_plan.can_download_again(entry):
+            buttons.append((tr("Download again"), lambda: self._act(key, "Get again"), "primary"))
         if with_play and exists:
             buttons.append((tr("Play") if playable else tr("Open"),
                             lambda: self._act(key, "Play" if playable else "Open"), "primary"))

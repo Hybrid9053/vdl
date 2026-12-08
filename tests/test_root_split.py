@@ -144,6 +144,10 @@ ADDED_IN_V30 = {
         "_plan_widget", "_plan_tick", "plan_search", "plan_toggle_done", "plan_show_more", "_plan_entry",
         "plan_action", "_plan_play", "_plan_download", "plan_menu", "_plan_button", "plan_from_library",
         "collect_later")},
+    # v3.0 Phase 3 (media experience, approved): Download again, file re-check,
+    # positions shown when they arrive, Subtitles from the Plan
+    **{name: "vdl_ctl_plan" for name in ("download_again", "_plan_has_subtitles", "_plan_subtitles")},
+    **{name: "vdl_ctl_library" for name in ("recheck_files", "_redraw_open_screen")},
 }
 # The one v2.8.0 method that changes: the Library item menu gains "Delete file"
 # and says more plainly that "Remove from Library" keeps the file. Undoing
@@ -192,9 +196,35 @@ class _UndoV30Plan(_UndoV30):
         return node
 
 
-CHANGED_IN_V30 = {name: _UndoV30Plan for name in
+# v3.0 Phase 3 (media experience): five v2.8.0 methods gain exactly one
+# statement each. Removing them (an added "elif" keeps the rest of its chain)
+# must give v2.8.0's methods back.
+V30_PHASE3_IFS = {
+    "action == 'Get again'",                                                          # library_action
+    "not exists and isinstance(entry, dict) and vdl_plan.can_download_again(entry)",  # _item_actions
+    "missing and isinstance(entry, dict) and vdl_plan.can_download_again(entry)",     # _refresh_library
+    "name in ('library', 'plan')",                                                    # show_tab: re-check files
+}
+V30_PHASE3_CALLS = {"self._redraw_open_screen()"}                                     # apply_player_results
+
+
+class _UndoV30Phase3(_UndoV30Plan):
+    def visit_If(self, node):
+        if ast.unparse(node.test) in V30_PHASE3_IFS:
+            self.generic_visit(node)
+            return node.orelse
+        return super().visit_If(node)
+
+    def visit_Expr(self, node):
+        if ast.unparse(node) in V30_PHASE3_CALLS:
+            return None
+        return self.generic_visit(node)
+
+
+CHANGED_IN_V30 = {name: _UndoV30Phase3 for name in
                   ("_item_actions", "show_tab", "_refresh", "_forget", "_refresh_continue",
-                   "_restore_history", "collect_links")}
+                   "_restore_history", "collect_links", "library_action", "_refresh_library",
+                   "apply_player_results")}
 
 
 class SameMethodsAsV280(unittest.TestCase):

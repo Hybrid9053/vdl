@@ -816,24 +816,30 @@ class DownloadManager:
                 return self._record(job)
             job.attempts = current.get("attempts") or 0
             if current["state"] != vdl_store.QUEUED:
-                manual = current["state"] in (vdl_store.FAILED, vdl_store.CANCELLED, vdl_store.PAUSED)
+                again = current["state"] == vdl_store.MISSING       # (v3.0) the file was deleted or moved
+                manual = again or current["state"] in (vdl_store.FAILED, vdl_store.CANCELLED,
+                                                       vdl_store.PAUSED)
                 detail = {vdl_store.RETRY_WAIT: "automatic retry",
                           vdl_store.WAITING_NETWORK: "connection is back",
-                          vdl_store.PENDING: "started from Collect"}.get(current["state"], "resumed by user")
+                          vdl_store.PENDING: "started from Collect",
+                          vdl_store.MISSING: "download again"}.get(current["state"], "resumed by user")
                 if manual:
                     job.attempts = 0
                 self.store.transition(job.item_id, vdl_store.QUEUED, detail=detail,
                                       **({"attempts": 0} if manual else {}))
-                if current["state"] == vdl_store.PENDING:
-                    job.force = True              # chosen after a preview: no "already downloaded" skip
+                if current["state"] in (vdl_store.PENDING, vdl_store.MISSING):
+                    job.force = True              # chosen by the user: no "already downloaded" skip
                 if current["state"] == vdl_store.RETRY_WAIT:
                     job.note = "Trying again..."
                 elif current["state"] == vdl_store.WAITING_NETWORK:
                     job.note = "Connection is back - continuing..."
             else:
                 job.note = "Continuing after restart..."
-            job.downloaded = current.get("bytes_done") or 0
-            job.total = current.get("bytes_total") or 0
+            if current["state"] == vdl_store.MISSING:
+                job.downloaded = job.total = 0    # (the old file's sizes: starts from nothing)
+            else:
+                job.downloaded = current.get("bytes_done") or 0
+                job.total = current.get("bytes_total") or 0
             job.percent = job.downloaded * 100 / job.total if job.total else 0
         except vdl_store.DuplicateActive:
             return False
@@ -1369,14 +1375,17 @@ class DownloadManager:
             except RuntimeError as e:
                 if "File exists" in str(e):
                     continue                 # name taken (e.g. left by an earlier install)
-                # Anything else: let the normal downloader try instead of failing
+                # Anything else: let the normal downloader try instead of failing.
+                # aria2 writes under the final name: remove its partial file first, or
+                # the normal downloader takes it as "already downloaded" (2.9.0 issue B3).
+                if _discard_aria2_partial(os.path.join(folder, out)):
+                    self._log(f"[{job.idx}] removed the unfinished 16-connection part; starting again")
                 self._log(f"[{job.idx}] 16-connection download failed ({e}); using the normal downloader")
                 job.downloaded = job.total = 0
                 job.note = "Retrying with the normal downloader..."
                 self.on_update(job)
                 return None
-            files = status.get("files") or []
-            return (files[0].get("path") if files else None) or os.path.join(folder, out)
+            return _aria2_result_path(status, folder, out)
         return None
 
     def _aria2_wait(self, job, aria2, gid, torrent=False):
@@ -1505,13 +1514,18 @@ def _checked_result(result, verify=True):
     error (so it is downloaded again) - never saved as finished.
     """
     downloads = result.get("requested_downloads") or [result]
+    for d in downloads:
+        # aria2's control file next to it: an unfinished 16-connection part (2.9.0 issue B3)
+        path = d.get("filepath")
+        if path and _discard_aria2_partial(path):
+            raise RuntimeError("incomplete download - downloading it again")
     # (only files saved exactly as downloaded: ffmpeg conversions change the size)
     for d in downloads if verify else ():
         expected = d.get("filesize")
         path = d.get("filepath")
         if expected and path and os.path.exists(path) and not d.get("requested_formats"):
             actual = os.path.getsize(path)
-            if actual < expected * 0.99:
+            if _too_short(actual, expected):
                 _remove_quietly(path)
                 raise RuntimeError(f"incomplete download ({human_size(actual)} of "
                                    f"{human_size(expected)}) - downloading it again")
@@ -1533,6 +1547,41 @@ def classify_file(path, torrent=False):
     if ext in AUDIO_EXTS:
         return "audio", "Audio"
     return "file", "Files"
+
+
+def _too_short(actual, expected):
+    """True when a file is clearly shorter than its known size (1 % tolerance)."""
+    return bool(expected) and actual < expected * 0.99
+
+
+def _discard_aria2_partial(path):
+    """
+    Remove an unfinished aria2 download (the file plus its .aria2 control file).
+    Only files that have aria2's control file are touched. True if removed.
+    """
+    if not path or not os.path.exists(path + ".aria2"):
+        return False
+    _remove_quietly(path)
+    _remove_quietly(path + ".aria2")
+    return True
+
+
+def _aria2_result_path(status, folder, out):
+    """
+    The file of a finished aria2 download, after checking it is complete: a file
+    shorter than the size the server announced is removed and reported as a
+    temporary error (so it is downloaded again) - never saved as finished.
+    """
+    files = status.get("files") or []
+    path = (files[0].get("path") if files else None) or os.path.join(folder, out)
+    expected = int(status.get("totalLength") or 0)
+    actual = os.path.getsize(path) if os.path.exists(path) else 0
+    if _too_short(actual, expected):
+        _remove_quietly(path)
+        _remove_quietly(path + ".aria2")
+        raise RuntimeError(f"incomplete download ({human_size(actual)} of "
+                           f"{human_size(expected)}) - downloading it again")
+    return path
 
 
 def _remove_quietly(path):

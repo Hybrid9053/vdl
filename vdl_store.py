@@ -69,7 +69,7 @@ ALLOWED = {
     CANCELLED: {QUEUED},
     SKIPPED: {QUEUED},
     DONE: {MISSING},
-    MISSING: {DONE},
+    MISSING: {DONE, QUEUED},          # (v3.0 Phase 3) "Download again" when the file is gone
 }
 
 INTERRUPTED_MESSAGE = "Stopped because VDL was closed - tap Retry to download it again"
@@ -961,8 +961,24 @@ class Store:
                                "WHERE id=?", (QUEUED, attempts + 1, now, item_id))
             self._event(item_id, state, QUEUED, "continuing after restart", now)
 
-    def check_files(self, limit=500):
+    FILES_CHECK_INTERVAL = 60.0      # (v3.0 Phase 3) seconds between automatic file checks
+
+    def check_files_if_due(self, now=None):
+        """
+        check_files(), unless the files were checked less than a minute ago (the
+        Library and Plan ask for it each time they are opened). The changed ids.
+        """
+        now = time.time() if now is None else now
+        with self._lock:
+            last = getattr(self, "_files_checked_at", None)
+            if last is not None and now - last < self.FILES_CHECK_INTERVAL:
+                return []
+            self._files_checked_at = now
+        return self.check_files(_now=now)
+
+    def check_files(self, limit=500, _now=None):
         """Mark finished items whose file is gone as missing (and back again)."""
+        self._files_checked_at = time.time() if _now is None else _now
         changed = []
         for item in self.list_items(states=(DONE, MISSING), limit=limit):
             path = item.get("file_path")

@@ -94,6 +94,7 @@ class Ui(unittest.TestCase):
             def __init__(self):
                 self.history, self.rows, self.library_items, self.collect_items = history, {}, {}, {}
                 self.said, self.sheets, self.played, self.submitted, self.tabs = [], [], [], [], []
+                self.subtitle_sheets = []
                 self.ids = {"plan_box": Box(), "plan_search": Search()}
                 self.player_label, self.wide, self.detail_key = "In VDL", False, ""
                 self._library_dirty = False
@@ -120,6 +121,9 @@ class Ui(unittest.TestCase):
 
             def show_detail(self, key):
                 pass
+
+            def subtitles_menu(self, key):
+                self.subtitle_sheets.append((key, self.library_items[key]["id"]))
 
         self.root = Root()
         fakes = mock.patch.multiple(vdl_ctl_plan, Factory=mock.Mock(EmptyNote=EmptyNote,
@@ -287,10 +291,11 @@ class Ui(unittest.TestCase):
         for title, row in self.rows().items():
             self.root.plan_menu(row.key)
             labels[title] = [text for text, _, _ in self.root.sheets[-1]["buttons"]]
-        self.assertEqual(labels["A.mp4"], ["Continue", "Play from the beginning", "Mark as done",
+        # (v3.0 Phase 3: Subtitles for downloaded videos, as in Library > More)
+        self.assertEqual(labels["A.mp4"], ["Continue", "Play from the beginning", "Subtitles", "Mark as done",
                                            "Move to Up next", "Remove from Plan"])
-        self.assertEqual(labels["B.mp4"], ["Play", "Mark as done", "Remove from Plan"])
-        self.assertEqual(labels["D.mp4"], ["Play again", "Move to Up next", "Remove from Plan"])
+        self.assertEqual(labels["B.mp4"], ["Play", "Subtitles", "Mark as done", "Remove from Plan"])
+        self.assertEqual(labels["D.mp4"], ["Play again", "Subtitles", "Move to Up next", "Remove from Plan"])
 
     def test_remove_asks_nothing_and_keeps_the_library_entry(self):
         b = self.done("B.mp4")
@@ -307,12 +312,72 @@ class Ui(unittest.TestCase):
         os.remove(self.root.history.get(a)["file_path"])
         row = self.rows()["A.mp4"]
         self.assertTrue(row.missing)
-        self.assertEqual(row.action, "")                     # nothing to play
+        self.assertEqual((row.action, row.action_label), ("again_download", "Get again"))  # (v3.0 Phase 3)
         self.assertIn("File not found", row.sub)
         self.root.plan_menu(row.key)
         sheet = self.root.sheets[-1]
-        self.assertIn("deleted or moved", sheet["note"])
-        self.assertIn("Remove from Plan", [t for t, _, _ in sheet["buttons"]])
+        self.assertEqual(sheet["note"], "The file was deleted or moved. Download it again, "
+                                        "or remove it from your Plan.")
+        labels = [t for t, _, _ in sheet["buttons"]]
+        self.assertEqual(labels[0], "Download again")
+        self.assertIn("Remove from Plan", labels)
+
+    def test_download_again_keeps_the_plan_entry(self):
+        # (v3.0 Phase 3 WP2) the file is gone but VDL had not noticed yet (still "done")
+        h = self.root.history
+        a = self.done("A.mp4")
+        h.save_playback(a, 150_000, 600_000)                 # in Continue
+        os.remove(h.get(a)["file_path"])
+        self.act("A.mp4", "again_download")
+        self.assertEqual(self.root.submitted, [[a]])
+        self.assertEqual(self.root.said[-1], "Downloading again - it stays in your Plan")
+        self.assertEqual(h.get(a)["state"], vdl_store.MISSING)   # recorded; the engine queues it
+        self.assertEqual(h.plan_section(a), vdl_plan.CONTINUE)
+        self.assertEqual(h.get_playback(a)["position_ms"], 150_000)
+
+    def test_download_again_from_the_menu(self):
+        h = self.root.history
+        a = self.done("A.mp4")
+        h.plan_add(a)
+        os.remove(h.get(a)["file_path"])
+        h.transition(a, vdl_store.MISSING, detail="file not found")
+        self.root.plan_menu(self.rows()["A.mp4"].key)
+        self.root.sheets[-1]["buttons"][0][1]()
+        self.assertEqual(self.root.submitted, [[a]])
+
+    def test_subtitles_in_the_menu_for_downloaded_videos_only(self):
+        # (v3.0 Phase 3 WP6) the same Subtitles sheet as Library > More
+        h = self.root.history
+        video, audio, gone = self.done("V.mp4"), self.done("T.mp3", "Audio"), self.done("G.mp4")
+        for i in (video, audio, gone):
+            h.plan_add(i)
+        os.remove(h.get(gone)["file_path"])
+        pending = h.create_item("https://example.com/p.mp4", state=vdl_store.PENDING, title="P")
+        h.plan_add(pending)
+
+        def labels(title):
+            self.root.plan_menu(self.rows()[title].key)
+            return [t for t, _, _ in self.root.sheets[-1]["buttons"]]
+        self.assertIn("Subtitles", labels("V.mp4"))
+        for title in ("T.mp3", "G.mp4", "P"):
+            self.assertNotIn("Subtitles", labels(title), title)
+        self.root.plan_menu(self.rows()["V.mp4"].key)
+        dict((t, f) for t, f, _ in self.root.sheets[-1]["buttons"])["Subtitles"]()
+        self.assertEqual(self.root.subtitle_sheets, [(f"lib:{video}", video)])
+
+    def test_a_missing_torrent_cannot_be_downloaded_again_here(self):
+        h = self.root.history
+        path = os.path.join(self.media, "linux.iso")
+        t = h.create_item("magnet:?xt=urn:btih:abc", state=vdl_store.DONE, title="Linux",
+                          file_path=path, category="Torrents", kind="torrent")
+        h.plan_add(t)
+        row = self.rows()["Linux"]
+        self.assertTrue(row.missing)
+        self.assertEqual(row.action, "")
+        self.root.plan_menu(row.key)
+        sheet = self.root.sheets[-1]
+        self.assertNotIn("Download again", [x for x, _, _ in sheet["buttons"]])
+        self.assertEqual(sheet["note"], "The file was deleted or moved. You can remove it from your Plan.")
 
     # ----- links kept for later
     def test_later_from_collect_moves_the_link_to_up_next(self):

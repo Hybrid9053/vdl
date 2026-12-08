@@ -33,6 +33,13 @@ golden file is unchanged. The Plan screen itself, its tab and the "Later"
 button in Collect are KV, not Root properties (the snapshot doesn't record
 them); they are checked by tests/test_plan_ui.py. Collect stays the screen VDL
 opens on (1_collect, 8_back are unchanged).
+
+v3.0 Phase 3 (media experience, approved): a download whose file was deleted
+or moved and that came from a web link can be downloaded again. In the v2.8.0
+history that is exactly "Gone video" (https://example.com/gone.mp4): its row
+button reads "Get again" (primary) instead of "Remove", and its menu lists
+"Download again" first. with_get_again() inserts exactly that; the golden
+file is unchanged.
 """
 
 import copy
@@ -66,7 +73,7 @@ def expected(golden, version):
     if out[screen][row][col] != ABOUT_V280:
         raise AssertionError(f"golden About line changed: {out[screen][row][col]!r}")
     out[screen][row][col] = ABOUT_V280[:-len("2.8.0")] + version
-    return with_plan_action(with_delete_file(out))
+    return with_get_again(with_plan_action(with_delete_file(out)))
 
 
 DELETE_FILE = "Delete file"
@@ -105,6 +112,25 @@ def with_plan_action(snapshot):
     for pane in out.get("4_detail", []):
         pane["actions"] = _add_plan_action(pane["actions"])
     out["7_sheet"] = [[_add_plan_action(texts) for texts in sheet] for sheet in out.get("7_sheet", [])]
+    return out
+
+
+GET_AGAIN_TITLE, DOWNLOAD_AGAIN = "Gone video", "Download again"
+
+
+def with_get_again(snapshot):
+    """v3.0 Phase 3: "Get again" / "Download again" for the missing web download."""
+    out = copy.deepcopy(snapshot)
+    for screen in out.values():
+        for row in (screen.get("library_data", []) if isinstance(screen, dict) else []):
+            if row.get("title") == GET_AGAIN_TITLE and row.get("action") == "Remove":
+                row["action"], row["action_style"] = "Get again", "primary"
+    for pane in out.get("4_detail", []):
+        if pane.get("title") == GET_AGAIN_TITLE and DOWNLOAD_AGAIN not in pane["actions"]:
+            pane["actions"] = [DOWNLOAD_AGAIN] + pane["actions"]
+    out["7_sheet"] = [[texts[:1] + [DOWNLOAD_AGAIN] + texts[1:]
+                       if texts and texts[0] == GET_AGAIN_TITLE and DOWNLOAD_AGAIN not in texts else texts
+                       for texts in sheet] for sheet in out.get("7_sheet", [])]
     return out
 
 
@@ -162,7 +188,7 @@ class VersionInAbout(unittest.TestCase):
             self.golden = json.load(f)
 
     def screens(self, about_line, version="2.9.0", change=None):
-        now = with_plan_action(with_delete_file(self.golden))   # (v3.0 Phase 1/2 actions, see the docstring)
+        now = with_get_again(with_plan_action(with_delete_file(self.golden)))   # (v3.0 Phase 1-3, see the docstring)
         now["6_about"][0][1] = about_line
         if change:
             change(now)
@@ -218,6 +244,23 @@ class VersionInAbout(unittest.TestCase):
                     ADD_TO_PLAN if ADD_TO_PLAN in texts else REMOVE_FROM_PLAN))
         self.assertEqual({k: v for k, v in got.items() if k not in ("4_detail", "7_sheet")},
                          {k: v for k, v in self.golden.items() if k not in ("4_detail", "7_sheet")})
+
+    def test_get_again_only_for_the_missing_web_download(self):
+        got = with_get_again(self.golden)
+        for screen in ("3_library", "5_settings"):
+            changed = [(g["title"], g["action"], g["action_style"])
+                       for d, g in zip(self.golden[screen]["library_data"], got[screen]["library_data"]) if d != g]
+            self.assertEqual(changed, [(GET_AGAIN_TITLE, "Get again", "primary")])
+        added = {d["title"]: [a for a in g["actions"] if a not in d["actions"]]
+                 for d, g in zip(self.golden["4_detail"], got["4_detail"])}
+        self.assertEqual(added, {"Gone video": [DOWNLOAD_AGAIN], "Ubuntu ISO": [], "Taarab live": [],
+                                 "Serengeti migration": []})
+        sheets = {s[0][0]: s[0] for s in got["7_sheet"]}
+        self.assertEqual(sheets["Gone video"][1], DOWNLOAD_AGAIN)
+        self.assertEqual(sum(DOWNLOAD_AGAIN in s for s in sheets.values()), 1)
+        same = ("3_library", "5_settings", "4_detail", "7_sheet")
+        self.assertEqual({k: v for k, v in got.items() if k not in same},
+                         {k: v for k, v in self.golden.items() if k not in same})
 
     def test_a_changed_golden_file_is_refused(self):
         golden = copy.deepcopy(self.golden)
