@@ -29,6 +29,8 @@ from vdl_ctl_library import PLAYER_KEYS
 from vdl_i18n import tr
 
 PLAN_TICK = 2.0                        # seconds between checks while the Plan is on screen
+MAIN_FILE_KEEP = 30.0                  # seconds a torrent folder's main file is remembered
+ACTIVITY_HIDDEN = "plan_hidden_from_activity"   # item meta: cleared from Activity, kept in the Plan
 WAITING_STATES = (vdl_store.QUEUED, vdl_store.STARTING, vdl_store.PAUSED,
                   vdl_store.RETRY_WAIT, vdl_store.WAITING_NETWORK)
 
@@ -66,6 +68,40 @@ class PlanMixin:
             print("VDL: could not read the Plan:", e)
             return False
 
+    # ----- Activity (v3.0 Phase 2): a failed / cancelled download that is in the Plan is kept when
+    # it is cleared from Activity (the Plan still offers Retry); it is marked so that it does not
+    # come back to Activity at the next start. Retry from the Plan removes the mark.
+    def _plan_keeps(self, item_id):
+        """main.Root._forget: True when the download stays for the Plan (and is only hidden)."""
+        if not self._in_plan(item_id):
+            return False
+        try:
+            item = self.history.get(item_id)
+            if item and item["state"] in (vdl_store.FAILED, vdl_store.CANCELLED):
+                self.history.update(item_id, meta=dict(item.get("meta") or {}, **{ACTIVITY_HIDDEN: True}))
+        except Exception as e:
+            print("VDL: could not hide the download from Activity:", e)
+        return True
+
+    def _plan_activity_items(self, items):
+        """main.Root._restore_history: leave out what was cleared from Activity and kept in the Plan."""
+        try:
+            planned = self.history.planned_ids()
+        except Exception as e:
+            print("VDL: could not read the Plan:", e)
+            return items
+        return [i for i in items
+                if not (i["id"] in planned and (i.get("meta") or {}).get(ACTIVITY_HIDDEN))]
+
+    def _plan_has_links(self, urls):
+        """vdl_ctl_collect.collect_links: is one of these links waiting in the Plan (Collect "Later")?"""
+        try:
+            planned = self.history.planned_ids() if self.history is not None else set()
+            return any((self.history.find_pending(u) or {}).get("id") in planned for u in urls)
+        except Exception as e:
+            print("VDL: could not read the Plan:", e)
+            return False
+
     def _plan_entries(self):
         if self.history is None:
             return []
@@ -74,6 +110,22 @@ class PlanMixin:
         except Exception as e:
             print("VDL: could not read the Plan:", e)
             return []
+
+    def _plan_main_file(self, path):
+        """vdl_files.main_file for a row, remembered for a while: for a torrent folder it searches
+        the whole folder, too slow to repeat every PLAN_TICK for every row."""
+        if not os.path.isdir(path):
+            return path
+        cache = getattr(self, "_plan_main_files", None)
+        if cache is None:
+            cache = self._plan_main_files = {}
+        now = time.time()
+        hit = cache.get(path)
+        if hit is None or now - hit[0] > MAIN_FILE_KEEP:
+            if len(cache) > 500:
+                cache.clear()
+            hit = cache[path] = (now, vdl_files.main_file(path))
+        return hit[1]
 
     def _plan_job(self, item_id):
         """The live download of an item (Activity), or None."""
@@ -89,7 +141,7 @@ class PlanMixin:
         row = {"title": entry.get("title") or entry.get("url") or "", "sub": "", "action": "",
                "action_label": "", "action2": "", "action2_label": "", "progress": 0.0, "missing": False}
         path = entry.get("file_path")
-        target = vdl_files.main_file(path) if path else None
+        target = self._plan_main_file(path) if path else None
         if state == vdl_store.PENDING:
             row["sub"] = tr("Not downloaded yet")
             row.update(action="get", action_label=tr("Get"))
@@ -138,8 +190,11 @@ class PlanMixin:
         sections = vdl_plan.split(shown)
         done_open = getattr(self, "_plan_done_open", False)
         done_limit = getattr(self, "_plan_done_limit", vdl_plan.DONE_PAGE)
-        rows = {where: [(e, self._plan_row(e, where)) for e in sections[where]] for where in vdl_plan.SECTIONS}
-        signature = (len(entries), query, done_open, done_limit, self.wide,
+        n_done = len(sections[vdl_plan.DONE])
+        # (rows are worked out only for what is on screen: Done is folded, then shown 50 at a time)
+        visible = dict(sections, **{vdl_plan.DONE: sections[vdl_plan.DONE][:done_limit] if done_open else []})
+        rows = {where: [(e, self._plan_row(e, where)) for e in visible[where]] for where in vdl_plan.SECTIONS}
+        signature = (len(entries), n_done, query, done_open, done_limit, self.wide,
                      tuple((where, e["id"], tuple(sorted(r.items())))
                            for where in vdl_plan.SECTIONS for e, r in rows[where]))
         if not force and signature == getattr(self, "_plan_signature", None):
@@ -163,15 +218,15 @@ class PlanMixin:
                 box.add_widget(Factory.SectionLabel(text=f"{heading}  ({len(rows[where])})", height=dp(30)))
                 for e, r in rows[where]:
                     box.add_widget(self._plan_widget(e, r, where))
-        if rows[vdl_plan.DONE]:
-            n = len(rows[vdl_plan.DONE])
+        if n_done:
+            n = n_done
             header = ui.FlatButton(text=tr("DONE  ({n})", n=n) + "  -  " + (tr("Hide") if done_open else tr("Show")),
                                    size_hint_y=None, height=dp(44), font_size="13sp", bold=True)
             header.style = "ghost"
             header.bind(on_release=lambda b: self.plan_toggle_done())
             box.add_widget(header)
             if done_open:
-                for e, r in rows[vdl_plan.DONE][:done_limit]:
+                for e, r in rows[vdl_plan.DONE]:
                     box.add_widget(self._plan_widget(e, r, vdl_plan.DONE))
                 if n > done_limit:
                     more = ui.FlatButton(text=tr("Show more"), size_hint_y=None, height=dp(44), font_size="13sp")
@@ -290,6 +345,10 @@ class PlanMixin:
         if core.is_downloading(item["url"]):
             self.say(tr("Already downloading"))
             return
+        if (item.get("meta") or {}).get(ACTIVITY_HIDDEN):         # shown in Activity again from now on
+            meta = {k: v for k, v in item["meta"].items() if k != ACTIVITY_HIDDEN}
+            self.history.update(item["id"], meta=meta)
+            item = self.history.get(item["id"])
         self._submit([item])
         self._mark_collect_dirty()
         self.say(tr("Downloading: {title} - it stays in your Plan", title=item.get("title") or item["url"]))
@@ -329,7 +388,12 @@ class PlanMixin:
         try:
             if add:
                 added = self.history.plan_add(entry["id"])
-                self.say(tr("Added to Up next - see Plan") if added else tr("Already in your Plan"))
+                if not added:
+                    self.say(tr("Already in your Plan"))
+                elif self.history.plan_section(entry["id"]) == vdl_plan.CONTINUE:   # (it was started)
+                    self.say(tr("Added to your Plan - in Continue, where you stopped"))
+                else:
+                    self.say(tr("Added to Up next - see Plan"))
             else:
                 self.history.plan_remove(entry["id"])
                 self.say(tr("Removed from your Plan. It is still in your Library."))

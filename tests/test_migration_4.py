@@ -5,7 +5,9 @@ and nothing else. No Kivy.
 * every row of every schema-3 table is unchanged, and vdl.db.bak-v3 is the
   history exactly as it was;
 * the part-watched downloads (today's Continue Watching) are put into the
-  Plan, so they stay in Continue; nothing else is;
+  Plan, so they stay in Continue - also one whose file is missing at the
+  time (an SD card not mounted): it shows again when the file is back;
+  nothing else is;
 * a failure halfway rolls back to schema 3 with nothing half-made, and the
   next start upgrades again;
 * code that knows only schema 3 refuses the upgraded history ("newer") and
@@ -105,7 +107,7 @@ class Migration4(unittest.TestCase):
         ids = self.make_schema3()
         st.Store(self.db).close()
         rows = plan_rows(self.db)
-        self.assertEqual([r[0] for r in rows], sorted([ids["partial"], ids["other_partial"]]))
+        self.assertEqual([r[0] for r in rows], sorted([ids["partial"], ids["other_partial"], ids["missing_partial"]]))
         for item_id, added, started, done in rows:
             self.assertIsNotNone(added)
             self.assertEqual(started, added)          # (both: when it was last played)
@@ -114,8 +116,12 @@ class Migration4(unittest.TestCase):
         try:
             self.assertEqual({e["id"] for e in s.plan_continue()}, {ids["partial"], ids["other_partial"]})
             self.assertEqual(s.plan_section(ids["finished"]), None)       # finished: not seeded
-            self.assertEqual(s.plan_section(ids["missing_partial"]), None)  # file gone: not seeded
             self.assertEqual(s.plan_section(ids["pending"]), None)
+            # file missing at the upgrade: kept, but Continue (and the Library strip) shows only what
+            # can be played - until the file is found again, as before Phase 2
+            s.transition(ids["missing_partial"], st.DONE)
+            self.assertEqual({e["id"] for e in s.plan_continue()},
+                             {ids["partial"], ids["other_partial"], ids["missing_partial"]})
         finally:
             s.close()
 
@@ -145,7 +151,7 @@ class Migration4(unittest.TestCase):
         s = st.Store(self.db)
         self.assertEqual(s.schema_version, 4)
         s.close()
-        self.assertEqual(len(plan_rows(self.db)), 2)
+        self.assertEqual(len(plan_rows(self.db)), 3)
 
     def test_schema_3_code_refuses_the_upgraded_history_and_leaves_it(self):
         self.make_schema3()

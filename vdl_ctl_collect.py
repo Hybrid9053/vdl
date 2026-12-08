@@ -43,6 +43,10 @@ class CollectMixin:
             self.say(tr("Preview isn't available in this window - downloading instead"))
             return self.add_links(text)
         added, existing = self.collector.add(urls, quality=QUALITY_LABELS.get(self.quality_label, "best"))
+        if not added and self._plan_has_links(urls):     # (v3.0 Phase 2) kept for later, not in Collect
+            self.say(tr("Already in your Plan (Up next)"))
+            self.show_tab("plan")
+            return True
         self.say(tr("Reading {added} link{s}...", added=added, s='s' if added != 1 else '') if added
                  else tr("Already in Collect")
                  + (tr(" ({existing} already in Collect)", existing=existing) if added and existing else ""))

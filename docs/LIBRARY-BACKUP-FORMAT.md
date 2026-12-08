@@ -87,7 +87,9 @@ A backup holds exactly the tables of the database schema it was made from:
 `plan_items` rows are `{"item_id", "added_at", "started_at", "done_at"}`: the entry
 (`items.id`), when it entered the Plan, when it was last opened from the Plan (or `null`),
 and when it was finished (or `null`). Which section an entry is in is not stored; VDL works
-it out from this row and the entry's playback position (`vdl_plan.py`).
+it out from this row and the entry's playback position (`vdl_plan.py`). The three times
+are seconds since 1970: each one that is not `null` must be a finite number from 0 to
+4 000 000 000 (the year 2096), or the backup is damaged and refused.
 
 A schema-3 backup is restored as an empty Plan. A schema-3 backup that has `plan_items`,
 or a schema-4 backup without it, is damaged and refused. The format version stays 1: the

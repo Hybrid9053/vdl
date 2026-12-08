@@ -34,6 +34,7 @@ what is there:
 
 import hashlib
 import json
+import math
 import os
 import time
 import zipfile
@@ -68,6 +69,7 @@ NOT_INCLUDED = [
 _ID, _STR = (int,), (str,)
 _INT = _NUM = (int, float)
 _N = (type(None),)
+PLAN_TIME_MAX = 4e9            # (year 2096) a Plan time beyond this is damage, not a date
 COLUMNS = {
     "items": {
         "id": _ID, "url": _STR, "url_key": _STR, "source_key": _STR + _N, "kind": _STR,
@@ -366,6 +368,11 @@ def _check_tables(tables, expected_tables=TABLES):
         for r in tables.get(table, ()):
             if r["item_id"] not in ids:
                 raise BackupError("damaged", f"{table}: refers to a missing download {r['item_id']}")
+    for r in tables.get("plan_items", ()):         # (v3.0 Phase 2) the Plan shows these times as dates
+        for col in ("added_at", "started_at", "done_at"):
+            value = r[col]
+            if value is not None and not (math.isfinite(value) and 0 <= value <= PLAN_TIME_MAX):
+                raise BackupError("damaged", f"plan_items: {col}={value!r} for download {r['item_id']}")
     for r in tables["events"]:
         if r["to_state"] not in STATES or (r["from_state"] is not None and r["from_state"] not in STATES):
             raise BackupError("damaged", f"event {r['id']}: state")

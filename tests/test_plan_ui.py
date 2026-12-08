@@ -367,9 +367,98 @@ class Ui(unittest.TestCase):
         item = self.root.history.create_item("https://example.com/x.mp4", state=vdl_store.QUEUED, title="X")
         self.root.history.transition(item, vdl_store.FAILED)
         self.assertFalse(self.root._in_plan(item))
+        self.assertFalse(self.root._plan_keeps(item))      # not planned: Clear deletes it, as in 2.9.0
         self.root.history.plan_add(item)
-        self.assertTrue(self.root._in_plan(item))           # main.Root._forget checks this first
+        self.assertTrue(self.root._in_plan(item))
         self.assertFalse(self.root._in_plan(None))
+        self.assertFalse(self.root._plan_keeps(None))
+
+    def test_a_cleared_planned_failure_stays_out_of_activity_until_retried(self):
+        # (audit finding: Clear in Activity did not stick - it came back at every start)
+        h = self.root.history
+        kept = h.create_item("https://example.com/x.mp4", state=vdl_store.QUEUED, title="X")
+        h.transition(kept, vdl_store.FAILED)
+        h.plan_add(kept)
+        other = h.create_item("https://example.com/y.mp4", state=vdl_store.QUEUED, title="Y")
+        h.transition(other, vdl_store.CANCELLED)
+        h.plan_add(other)                                  # planned, but never cleared from Activity
+        unplanned = h.create_item("https://example.com/z.mp4", state=vdl_store.QUEUED, title="Z")
+        h.transition(unplanned, vdl_store.FAILED)
+        self.assertTrue(self.root._plan_keeps(kept))       # main.Root._forget: Clear / Remove
+        at_start = h.list_items(states=(vdl_store.FAILED, vdl_store.CANCELLED))
+        self.assertEqual({i["id"] for i in self.root._plan_activity_items(at_start)}, {other, unplanned})
+        self.assertEqual(self.rows()["X"].action, "retry")               # still in the Plan, with Retry
+        h.plan_remove(kept)                                # out of the Plan: back in Activity, to clear there
+        at_start = h.list_items(states=(vdl_store.FAILED, vdl_store.CANCELLED))
+        self.assertEqual(len(self.root._plan_activity_items(at_start)), 3)
+        h.plan_add(kept)
+        with mock.patch.object(vdl_ctl_plan.core, "is_downloading", return_value=False):
+            self.root.plan_action(f"plan:{kept}", "retry")
+        self.assertEqual(self.root.submitted, [[kept]])
+        self.assertNotIn(vdl_ctl_plan.ACTIVITY_HIDDEN, h.get(kept)["meta"] or {})   # shown again if it fails
+
+    def test_add_to_up_next_says_continue_when_it_was_started(self):
+        # (audit finding: a download with a saved position lands in Continue - the message says so)
+        a = self.done("A.mp4")
+        self.root.history.save_playback(a, 120_000, 600_000)
+        self.root.history.plan_remove(a)                   # (played earlier, then taken out of the Plan)
+        key = f"lib:{a}"
+        self.root.library_items[key] = self.root.history.get(a)
+        self.root.plan_from_library(key, True)
+        self.assertEqual(self.root.history.plan_section(a), vdl_plan.CONTINUE)
+        self.assertEqual(self.root.said[-1], "Added to your Plan - in Continue, where you stopped")
+
+    def test_pasting_a_link_saved_for_later_points_to_the_plan(self):
+        self.root.collector.add(["https://example.com/later.mp4"])
+        (item,) = self.root.collector.items()
+        self.root.collect_items["col:1"] = item
+        self.root.collect_later("col:1")
+        self.assertTrue(self.root._plan_has_links(["https://example.com/later.mp4"]))
+        self.assertFalse(self.root._plan_has_links(["https://example.com/other.mp4"]))
+
+    def test_later_on_a_playlist_keeps_its_videos_in_the_plan(self):
+        # (audit finding: the playlist link was replaced by its videos and the Plan entry was lost)
+        self.root.collector.add(["https://example.com/list"])
+        (item,) = self.root.collector.items()
+        self.root.collect_items["col:1"] = item
+        self.root.collect_later("col:1")
+        added_at = self.root.history.plan_get(item["id"])["added_at"]
+        self.root.collector.add(["https://example.com/v2"])        # one of its videos is already in Collect
+        result = {"title": "List", "site": "example.com",
+                  "entries": [{"url": "https://example.com/v1", "title": "v1"},
+                              {"url": "https://example.com/v2", "title": "v2"}]}
+        with mock.patch.object(vdl_collect.vdl_sense, "download_thumbnail", return_value=None):
+            self.root.collector._expand(self.root.history.get(item["id"]), result)
+        self.assertIsNone(self.root.history.get(item["id"]))
+        plan = {e["url"]: e for e in self.root.history.plan_entries()}
+        self.assertEqual(set(plan), {"https://example.com/v1", "https://example.com/v2"})
+        self.assertEqual({e["plan_added_at"] for e in plan.values()}, {added_at})   # keeps its place
+        self.assertEqual(self.root.collector.items(), [])                         # nothing back in Collect
+
+    def test_folded_done_entries_are_not_worked_out(self):
+        # (audit finding: every 2 s each Done row was built - with file checks - though folded away)
+        for n in range(5):
+            self.root.history.plan_mark_done(self.done(f"{n}.mp4"))
+        self.root.history.plan_add(self.done("next.mp4"))
+        with mock.patch.object(self.root, "_plan_row", wraps=self.root._plan_row) as row:
+            self.screen()
+        self.assertEqual(row.call_count, 1)                # Up next only; Done is folded
+        self.assertEqual(self.headings(), ["UP NEXT  (1)", "DONE  (5)  -  Show"])
+
+    def test_a_torrent_folder_is_searched_once_in_a_while(self):
+        folder = os.path.join(self.media, "Big torrent")
+        os.makedirs(folder)
+        for name, size in (("small.txt", 1), ("movie.mkv", 100)):
+            with open(os.path.join(folder, name), "wb") as f:
+                f.write(b"x" * size)
+        with mock.patch.object(vdl_ctl_plan.vdl_files, "main_file", wraps=vdl_ctl_plan.vdl_files.main_file) as mf:
+            first = self.root._plan_main_file(folder)
+            again = self.root._plan_main_file(folder)
+            plain = self.root._plan_main_file(os.path.join(folder, "movie.mkv"))
+        self.assertEqual(first, again)
+        self.assertTrue(first.endswith("movie.mkv"))
+        self.assertTrue(plain.endswith("movie.mkv"))
+        self.assertEqual(mf.call_count, 1)                 # (a plain file needs no search)
 
 
 @unittest.skipUnless(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"),

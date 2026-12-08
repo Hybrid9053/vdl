@@ -173,8 +173,12 @@ class Collector:
 
     def _expand(self, item, result):
         """A playlist: one pending item per video (titles and lengths from the list)."""
+        planned = self._planned(item["id"])      # (v3.0 Phase 2) saved for later: its videos stay in the Plan
         for entry in result["entries"]:
-            if self.store.find_pending(entry["url"]):
+            known = self.store.find_pending(entry["url"])
+            if known:
+                if planned:
+                    self.store.plan_add(known["id"], added_at=planned["added_at"])
                 continue
             new_id = self.store.create_item(
                 entry["url"], state=st.PENDING, quality=item.get("quality") or "best",
@@ -182,6 +186,8 @@ class Collector:
                 site=result.get("site"), kind="video",
                 meta={"probed": True, "kind": "video", "qualities": [],
                       "playlist": result.get("title")})
+            if planned:
+                self.store.plan_add(new_id, added_at=planned["added_at"])
             thumb = vdl_sense.download_thumbnail(entry.get("thumbnail"), self.thumb_path(new_id))
             if thumb:
                 item_meta = dict(self.store.get(new_id)["meta"], thumb=thumb)
@@ -189,6 +195,12 @@ class Collector:
             self.on_change()
         self._remove_thumb(item["id"])
         self.store.delete(item["id"])
+
+    def _planned(self, item_id):
+        try:
+            return self.store.plan_get(item_id)
+        except Exception:                          # (a history without the Plan: nothing planned)
+            return None
 
     def _remove_thumb(self, item_id):
         try:

@@ -83,7 +83,10 @@ def ago(when, now=None):
     if not when:
         return ""
     now = now or time.time()
-    days = int((_day(now) - _day(when)) // 86400)
+    try:
+        days = int((_day(now) - _day(when)) // 86400)
+    except (OverflowError, OSError, ValueError):   # (a damaged time: show no date rather than fail)
+        return ""
     if days <= 0:
         return "today"
     if days == 1:
@@ -93,7 +96,10 @@ def ago(when, now=None):
     if days < 60:
         weeks = days // 7
         return f"{weeks} week{'s' if weeks != 1 else ''} ago"
-    return time.strftime("%Y-%m-%d", time.localtime(when))
+    try:
+        return time.strftime("%Y-%m-%d", time.localtime(when))
+    except (OverflowError, OSError, ValueError):
+        return ""
 
 
 def _day(ts):

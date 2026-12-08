@@ -270,7 +270,7 @@ def _migration_4(conn):
     conn.execute("INSERT INTO plan_items(item_id, added_at, started_at)"
                  " SELECT p.item_id, p.last_played_at, p.last_played_at FROM playback p"
                  " JOIN items i ON i.id = p.item_id"
-                 " WHERE p.finished = 0 AND p.position_ms > 0 AND i.state = ?", (DONE,))
+                 " WHERE p.finished = 0 AND p.position_ms > 0 AND i.state IN (?, ?)", (DONE, MISSING))
 
 
 PLAN_SCHEMA = 4                # the Plan (plan_items) exists from this schema on
@@ -756,13 +756,14 @@ class Store:
         with self._lock:
             return {r[0] for r in self._conn.execute("SELECT item_id FROM plan_items")}
 
-    def plan_add(self, item_id):
-        """Up next. -> True when added, False when it was already in the Plan."""
+    def plan_add(self, item_id, added_at=None):
+        """Up next. -> True when added, False when it was already in the Plan.
+        added_at: keep an earlier time (a playlist saved for later keeps its place)."""
         with self._lock, self._conn:
             if self._conn.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone() is None:
                 raise StoreError(f"no download {item_id}")
             cur = self._conn.execute("INSERT OR IGNORE INTO plan_items(item_id, added_at) VALUES (?, ?)",
-                                     (item_id, time.time()))
+                                     (item_id, time.time() if added_at is None else added_at))
             return cur.rowcount == 1
 
     def plan_remove(self, item_id):

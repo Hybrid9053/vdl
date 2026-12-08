@@ -81,6 +81,8 @@ class Rules(unittest.TestCase):
         self.assertEqual(vdl_plan.ago(now - 20 * 86400, now), "2 weeks ago")
         self.assertRegex(vdl_plan.ago(now - 90 * 86400, now), r"^\d{4}-\d\d-\d\d$")
         self.assertEqual(vdl_plan.ago(None, now), "")
+        for damaged in (1e20, -1e20, float("inf"), float("nan")):      # (never a failure on screen)
+            self.assertEqual(vdl_plan.ago(damaged, now), "", damaged)
 
 
 class StoreCase(unittest.TestCase):

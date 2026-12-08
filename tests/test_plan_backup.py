@@ -199,6 +199,21 @@ class RefusedPlanRows(test_backup.Base):
         manifest["counts"]["plan_items"] = 1
         self.refused(self.write(manifest=manifest, library=lib), "damaged")
 
+    def test_times_that_are_not_dates(self):
+        # (audit finding: a done_at of 1e20 was restored and the Plan screen then failed on every visit)
+        item_id = self.library["tables"]["items"][0]["id"]
+        for col, value in (("done_at", 1e20), ("added_at", -5.0), ("started_at", float("inf")),
+                           ("added_at", float("nan"))):
+            with self.subTest(col=col, value=value):
+                row = {"item_id": item_id, "added_at": 1.0, "started_at": None, "done_at": None}
+                row[col] = value
+                lib = copy.deepcopy(self.library)
+                lib["tables"]["plan_items"] = [row]
+                manifest = copy.deepcopy(self.manifest)
+                manifest["counts"]["plan_items"] = 1
+                e = self.refused(self.write(manifest=manifest, library=lib), "damaged")
+                self.assertIn(col, e.detail)
+
     def test_a_plan_row_for_a_missing_download(self):
         lib = copy.deepcopy(self.library)
         lib["tables"]["plan_items"] = [{"item_id": 987654, "added_at": 1.0, "started_at": None, "done_at": None}]

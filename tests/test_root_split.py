@@ -140,7 +140,7 @@ ADDED_IN_V30 = {
         "_delete_file", "refresh_storage_info")},
     # v3.0 Phase 2 (the Plan, approved milestone): Continue / Up next / Done
     **{name: "vdl_ctl_plan" for name in (
-        "_in_plan", "_plan_entries", "_plan_job", "_plan_row", "refresh_plan", "_plan_empty",
+        "_in_plan", "_plan_keeps", "_plan_activity_items", "_plan_has_links", "_plan_main_file", "_plan_entries", "_plan_job", "_plan_row", "refresh_plan", "_plan_empty",
         "_plan_widget", "_plan_tick", "plan_search", "plan_toggle_done", "plan_show_more", "_plan_entry",
         "plan_action", "_plan_play", "_plan_download", "plan_menu", "_plan_button", "plan_from_library",
         "collect_later")},
@@ -165,14 +165,16 @@ class _UndoV30(ast.NodeTransformer):
         return node
 
 
-# v3.0 Phase 2 (the Plan): five v2.8.0 methods gain exactly one statement each,
+# v3.0 Phase 2 (the Plan): seven v2.8.0 methods gain exactly one statement each,
 # and the Library's Continue Watching strip reads the Plan's list
 # (Store.plan_continue) instead of Store.continue_watching. Removing those
 # statements and naming continue_watching again must give v2.8.0's methods back.
 V30_PLAN_IFS = {
     "name == 'plan'",                                                    # show_tab: build the Plan
     "self.tab == 'plan'",                                                # _refresh: keep it current
-    "self._in_plan(job.item_id)",                                        # _forget: keep planned items
+    "self._plan_keeps(job.item_id)",                                     # _forget: keep planned items
+    "items and self.history.schema_version >= vdl_store.PLAN_SCHEMA",    # _restore_history: not cleared ones
+    "not added and self._plan_has_links(urls)",                          # collect_links: say it is in the Plan
     "self.history is not None and entry.get('state') == vdl_store.DONE",  # _item_actions: Add to Up next
 }
 
@@ -191,7 +193,8 @@ class _UndoV30Plan(_UndoV30):
 
 
 CHANGED_IN_V30 = {name: _UndoV30Plan for name in
-                  ("_item_actions", "show_tab", "_refresh", "_forget", "_refresh_continue")}
+                  ("_item_actions", "show_tab", "_refresh", "_forget", "_refresh_continue",
+                   "_restore_history", "collect_links")}
 
 
 class SameMethodsAsV280(unittest.TestCase):

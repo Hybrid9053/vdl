@@ -344,6 +344,8 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
             shown = (vdl_store.PAUSED, vdl_store.RETRY_WAIT, vdl_store.WAITING_NETWORK,
                      vdl_store.FAILED, vdl_store.CANCELLED)
             items = self.history.list_items(states=shown, limit=HISTORY_ON_SCREEN)
+            if items and self.history.schema_version >= vdl_store.PLAN_SCHEMA:   # (v3.0 Phase 2)
+                items = self._plan_activity_items(items)   # cleared from Activity, kept in the Plan
             resume = [self.history.get(i) for i in getattr(self.history, "recovered", ())]
         except Exception as e:
             print("VDL: could not read history:", e)
@@ -370,7 +372,7 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
         """Remove a download from history (Remove / Clear)."""
         if self.history is None or job.item_id is None or job.status in ACTIVE:
             return
-        if self._in_plan(job.item_id):             # (v3.0 Phase 2) kept for the Plan: only hidden
+        if self._plan_keeps(job.item_id):          # (v3.0 Phase 2) kept for the Plan: only hidden
             return
         try:
             self.history.delete(job.item_id)
