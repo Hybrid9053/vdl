@@ -220,11 +220,15 @@ class _UndoV30Phase3(_UndoV30Plan):
             return None
         return self.generic_visit(node)
 
+    def visit_keyword(self, node):
+        # group B (WP4): _play_in_vdl also sends the Library picture to the player
+        return None if node.arg == "artwork" else self.generic_visit(node)
+
 
 CHANGED_IN_V30 = {name: _UndoV30Phase3 for name in
                   ("_item_actions", "show_tab", "_refresh", "_forget", "_refresh_continue",
                    "_restore_history", "collect_links", "library_action", "_refresh_library",
-                   "apply_player_results")}
+                   "apply_player_results", "_play_in_vdl")}
 
 
 class SameMethodsAsV280(unittest.TestCase):

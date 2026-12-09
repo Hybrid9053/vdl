@@ -8,16 +8,23 @@ import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
@@ -28,6 +35,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.PlayerView;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,10 +53,17 @@ import java.util.List;
  *   subs / sub_langs / sub_labels   newline-separated subtitle files, languages, labels
  *   lang       preferred subtitle language ("" = none)
  *   subtitle   last choice for this video: "off", a language, or ""
+ *   artwork    (v3.0) picture shown for audio, when the file has none of its own ("" = none)
  *
- * The player never touches VDL's database. When it closes it writes
- * files/playback/<key>.json, which VDL reads when it comes back:
+ * The player never touches VDL's database. It writes files/playback/<key>.json,
+ * which VDL reads when it comes back:
  *   {"key","position_ms","duration_ms","subtitle","error"}
+ * (v3.0) The file is written when the screen pauses or stops, when playback pauses
+ * or ends, and every 30 s while playing (a crash or a flat battery loses at most
+ * 30 s); an unchanged file is not written again.
+ *
+ * (v3.0) Audio (no video track) gets a simple screen: the title, the picture (the
+ * file's own or VDL's) or a note sign, and the controls always visible.
  */
 @androidx.annotation.OptIn(markerClass = UnstableApi.class)
 public class VdlPlayerActivity extends Activity {
@@ -60,6 +75,20 @@ public class VdlPlayerActivity extends Activity {
     private String shareUri;
     private String error;
     private boolean fullscreen;
+    private static final long SAVE_EVERY_MS = 30_000;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private static final long SAME_POSITION_MS = 1000;
+    private String lastSaved;          // the hand-back last written, without its position...
+    private long lastPosition = -1;    // ...and its position: nearly the same one is not written again
+    private boolean audio;
+    private TextView audioNote;        // "♪" when an audio file has no picture
+    private final Runnable periodicSave = new Runnable() {
+        @Override
+        public void run() {
+            saveHandBack();
+            handler.postDelayed(this, SAVE_EVERY_MS);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle state) {
@@ -98,6 +127,13 @@ public class VdlPlayerActivity extends Activity {
         }
         item.setSubtitleConfigurations(configs);
 
+        // Title and picture: shown by the player for audio (video looks the same as before)
+        MediaMetadata.Builder meta = new MediaMetadata.Builder();
+        if (title != null && !title.isEmpty()) meta.setTitle(title);
+        byte[] artwork = readPicture(text(intent, "artwork"));
+        if (artwork != null) meta.setArtworkData(artwork, MediaMetadata.PICTURE_TYPE_FRONT_COVER);
+        item.setMediaMetadata(meta.build());
+
         player = new ExoPlayer.Builder(this)
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
@@ -129,11 +165,24 @@ public class VdlPlayerActivity extends Activity {
 
             @Override
             public void onIsPlayingChanged(boolean playing) {
+                handler.removeCallbacks(periodicSave);
                 if (playing) {
                     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    handler.postDelayed(periodicSave, SAVE_EVERY_MS);
                 } else {
                     getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    saveHandBack();                        // paused, buffering or ended
                 }
+            }
+
+            @Override
+            public void onTracksChanged(Tracks tracks) {
+                if (!audio && !tracks.isEmpty() && !tracks.containsType(C.TRACK_TYPE_VIDEO)) showAsAudio();
+            }
+
+            @Override
+            public void onMediaMetadataChanged(MediaMetadata metadata) {
+                updateAudioNote();                         // the file's own picture can arrive later
             }
         });
 
@@ -188,6 +237,85 @@ public class VdlPlayerActivity extends Activity {
     public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
         applyFullscreen();
+    }
+
+    // ----- audio: title, picture and controls that stay
+    private void showAsAudio() {
+        audio = true;
+        player.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true);
+        view.setFullscreenButtonClickListener(null);      // nothing to make bigger:
+        for (String id : new String[] {"exo_fullscreen", "exo_minimal_fullscreen"}) {   // hide its button
+            View button = view.findViewById(getResources().getIdentifier(id, "id", getPackageName()));
+            if (button != null) button.setVisibility(View.GONE);
+        }
+        // the controls stay, so their dark layer stays: lighter, to keep the picture visible
+        View shade = view.findViewById(getResources().getIdentifier("exo_controls_background", "id",
+                getPackageName()));
+        if (shade != null) shade.setBackgroundColor(0x40000000);
+        if (fullscreen) setFullscreen(false);
+        view.setControllerShowTimeoutMs(0);
+        view.setControllerHideOnTouch(false);
+        view.showController();
+
+        FrameLayout overlay = view.getOverlayFrameLayout();
+        if (overlay == null) return;
+        int pad = dp(24);
+        TextView name = new TextView(this);
+        name.setText(title != null && !title.isEmpty() ? title : "");
+        name.setTextColor(0xFFFFFFFF);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        name.setGravity(Gravity.CENTER_HORIZONTAL);
+        name.setMaxLines(3);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setPadding(pad, pad, pad, pad);
+        name.setOnApplyWindowInsetsListener((v, insets) -> {   // below the status bar
+            v.setPadding(pad, pad + insets.getSystemWindowInsetTop(), pad, pad);
+            return insets;
+        });
+        view.addView(name, new FrameLayout.LayoutParams(               // above the controls' shade
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+        name.requestApplyInsets();
+
+        audioNote = new TextView(this);
+        audioNote.setText("\u266A");
+        audioNote.setTextColor(0x66FFFFFF);
+        audioNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 96);
+        FrameLayout.LayoutParams noteAt = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        noteAt.bottomMargin = dp(240);                   // above the play button
+        overlay.addView(audioNote, noteAt);
+        updateAudioNote();
+    }
+
+    private void updateAudioNote() {
+        if (audioNote == null || player == null) return;
+        audioNote.setVisibility(player.getMediaMetadata().artworkData == null ? View.VISIBLE : View.GONE);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    /** A small picture file's bytes, or null (missing, unreadable or too big). */
+    static byte[] readPicture(String path) {
+        if (path == null || path.isEmpty()) return null;
+        File f = new File(path);
+        long size = f.length();
+        if (!f.isFile() || size <= 0 || size > 4 * 1024 * 1024) return null;
+        byte[] data = new byte[(int) size];
+        try (FileInputStream in = new FileInputStream(f)) {
+            int read = 0;
+            while (read < data.length) {
+                int n = in.read(data, read, data.length - read);
+                if (n < 0) return null;
+                read += n;
+            }
+            return data;
+        } catch (Exception e) {
+            Log.w(TAG, "could not read the picture", e);
+            return null;
+        }
     }
 
     // ----- errors: say it plainly and offer another app
@@ -252,14 +380,16 @@ public class VdlPlayerActivity extends Activity {
     }
 
     private void saveHandBack() {
-        if (key == null || key.isEmpty()) return;
-        long position = player != null ? player.getCurrentPosition() : 0;
-        long duration = player != null ? player.getDuration() : C.TIME_UNSET;
-        String json = "{\"key\":" + quote(key)
-                + ",\"position_ms\":" + position
-                + ",\"duration_ms\":" + (duration == C.TIME_UNSET ? -1 : duration)
+        if (key == null || key.isEmpty() || player == null) return;
+        long position = player.getCurrentPosition();
+        long duration = player.getDuration();
+        String rest = ",\"duration_ms\":" + (duration == C.TIME_UNSET ? -1 : duration)
                 + ",\"subtitle\":" + quote(selectedSubtitle())
                 + ",\"error\":" + quote(error == null ? "" : error) + "}";
+        if (rest.equals(lastSaved) && Math.abs(position - lastPosition) < SAME_POSITION_MS) {
+            return;                                        // nothing new (pause then stop): no write
+        }
+        String json = "{\"key\":" + quote(key) + ",\"position_ms\":" + position + rest;
         File dir = new File(getFilesDir(), "playback");
         dir.mkdirs();
         File tmp = new File(dir, safe(key) + ".json.tmp");
@@ -269,7 +399,12 @@ public class VdlPlayerActivity extends Activity {
             Log.w(TAG, "could not save the position", e);
             return;
         }
-        if (!tmp.renameTo(new File(dir, safe(key) + ".json"))) tmp.delete();
+        if (tmp.renameTo(new File(dir, safe(key) + ".json"))) {
+            lastSaved = rest;
+            lastPosition = position;
+        } else {
+            tmp.delete();
+        }
     }
 
     @Override
@@ -277,6 +412,18 @@ public class VdlPlayerActivity extends Activity {
         super.onSaveInstanceState(out);
         if (player != null) out.putLong("position_ms", player.getCurrentPosition());
         out.putBoolean("fullscreen", fullscreen);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // saved before VDL comes back (its on_resume reads the folder). Leaving (Back):
+        // pause first, so this is the last position and onStop has nothing new to write.
+        // Otherwise (multi-window) playback goes on; onStop pauses and saves later.
+        if (player != null) {
+            if (isFinishing()) player.pause();
+            saveHandBack();
+        }
     }
 
     @Override
@@ -290,6 +437,7 @@ public class VdlPlayerActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        handler.removeCallbacks(periodicSave);
         if (player != null) {
             player.release();
             player = null;

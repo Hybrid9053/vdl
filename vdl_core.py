@@ -827,8 +827,12 @@ class DownloadManager:
                     job.attempts = 0
                 self.store.transition(job.item_id, vdl_store.QUEUED, detail=detail,
                                       **({"attempts": 0} if manual else {}))
-                if current["state"] in (vdl_store.PENDING, vdl_store.MISSING):
-                    job.force = True              # chosen by the user: no "already downloaded" skip
+                if current["state"] in (vdl_store.PENDING, vdl_store.MISSING) or current.get("file_path"):
+                    # chosen by the user: no "already downloaded" skip. (v3.0 Phase 3) An
+                    # entry with a file_path was downloaded before (the path is saved only
+                    # when a download finished): a download again stays one after an
+                    # interruption, or the archive would skip it and the entry be deleted
+                    job.force = True
                 if current["state"] == vdl_store.RETRY_WAIT:
                     job.note = "Trying again..."
                 elif current["state"] == vdl_store.WAITING_NETWORK:

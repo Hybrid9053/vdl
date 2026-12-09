@@ -127,7 +127,8 @@ class LibraryMixin:
             print("VDL: could not read the playback position:", e)
         vdl_player.play_in_vdl(item["id"], target, title=item.get("title"), start_ms=start,
                                subtitles=self._subtitles_for(item, target),
-                               lang=self._preferred_subtitle_language(), subtitle_choice=choice)
+                               lang=self._preferred_subtitle_language(), subtitle_choice=choice,
+                               artwork=vdl_thumbs.usable(item.get("library_thumb")))
 
     def _subtitles_for(self, item, target):
         """Subtitle files to offer in the player, labelled by where they came from."""

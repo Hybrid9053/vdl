@@ -50,6 +50,30 @@ from vdl_i18n import tr  # noqa: E402
 NOT_IN_SCOPE_UNCHANGED = ["vdl_update.py", "vdl_player.py"]
 NOT_IN_SCOPE = NOT_IN_SCOPE_UNCHANGED + ["vdl_core.py", "vdl_android.py", "vdl.py"]
 
+# The one deliberate change to the player since v2.8.0 (v3.0 Phase 3 group B, WP4,
+# approved by the owner on 9 Dec 2026): the player screen gets the Library picture
+# to show for audio, as one more plain-string extra. Nothing else in vdl_player.py may
+# change, and it stays English-only (it has no texts of its own).
+V30_PLAYER_CHANGES = (
+    ('                  share_uri=None):\n',
+     '                  share_uri=None, artwork=""):\n'),
+    ('    subtitles: [{"path", "language", "label"}]\n    """\n',
+     '    subtitles: [{"path", "language", "label"}]\n'
+     '    artwork: the Library picture, shown for audio (v3.0; "" when there is none)\n    """\n'),
+    ('        "share_uri": share_uri or "",\n    }\n',
+     '        "share_uri": share_uri or "",\n'
+     '        "artwork": artwork if artwork and "\\n" not in artwork and os.path.isfile(artwork) else "",\n'
+     '    }\n'),
+)
+
+
+def approved_player_change(v280):
+    for old, new in V30_PLAYER_CHANGES:
+        assert v280.count(old) == 1, old
+        v280 = v280.replace(old, new)
+    return v280
+
+
 # KV properties whose value the user reads
 KV_VISIBLE = ("text", "hint_text", "title", "sub")
 # names, not words: the same in every language
@@ -428,7 +452,7 @@ class OutOfScope(unittest.TestCase):
             except (OSError, subprocess.CalledProcessError):
                 self.skipTest("git or tag v2.8.0 not available (shallow CI checkout)")
             with self.subTest(file=name):
-                self.assertEqual(read(name), old)
+                self.assertEqual(read(name), approved_player_change(old) if name == "vdl_player.py" else old)
 
     def test_no_catalogue_in_the_apk(self):
         # 2.9 is English only: locale/ stays in the repository (owner's decision, WP5)

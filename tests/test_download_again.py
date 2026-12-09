@@ -70,6 +70,38 @@ class StoreAndEngine(unittest.TestCase):
         self.assertIn(space, s.item_spaces(self.item))
         self.assertEqual(s.events(self.item)[-1]["detail"], "download again")
 
+    def test_a_download_again_that_was_interrupted_is_still_not_skipped(self):
+        # Found on the emulator (group B): Download again, the site is down -> automatic
+        # retry; "Try now" requeued it without force, the archive said "already
+        # downloaded" and the entry (Plan place, position) was deleted as skipped.
+        s = self.store
+        s.save_playback(self.item, 120_000, 600_000)
+        s.plan_add(self.item)
+        s.transition(self.item, vdl_store.MISSING, detail="file not found")
+        m = core.DownloadManager(self.tmp.name, store=s, on_log=lambda m: None)
+        self.assertTrue(m._requeue(core.Job(1, "https://example.com/a.mp4"), s.get(self.item)))
+        s.transition(self.item, vdl_store.STARTING)
+        for interrupted in (vdl_store.RETRY_WAIT, vdl_store.WAITING_NETWORK, vdl_store.FAILED,
+                            vdl_store.PAUSED, vdl_store.CANCELLED):
+            with self.subTest(state=interrupted):
+                s.transition(self.item, interrupted)
+                job = core.Job(2, "https://example.com/a.mp4")
+                self.assertTrue(m._requeue(job, s.get(self.item)))
+                self.assertTrue(job.force)
+                s.transition(self.item, vdl_store.STARTING)
+        self.assertEqual(s.get_playback(self.item)["position_ms"], 120_000)
+        self.assertIsNotNone(s.plan_section(self.item))
+
+    def test_a_first_download_keeps_the_already_downloaded_check(self):
+        s = self.store
+        item = s.create_item("https://example.com/b.mp4", state=vdl_store.QUEUED, title="B")
+        s.transition(item, vdl_store.STARTING)
+        s.transition(item, vdl_store.RETRY_WAIT)
+        m = core.DownloadManager(self.tmp.name, store=s, on_log=lambda m: None)
+        job = core.Job(1, "https://example.com/b.mp4")
+        self.assertTrue(m._requeue(job, s.get(item)))
+        self.assertFalse(job.force)
+
 
 class Library(unittest.TestCase):
     """The Library row, its More menu and the action (needs Kivy, like test_plan_ui)."""

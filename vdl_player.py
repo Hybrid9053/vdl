@@ -33,10 +33,11 @@ def can_play_in_vdl(path):
 
 
 def player_extras(item_id, path, title=None, start_ms=0, subtitles=(), lang="", subtitle_choice="",
-                  share_uri=None):
+                  share_uri=None, artwork=""):
     """
     Everything the player screen needs, as plain strings (also what tests check).
     subtitles: [{"path", "language", "label"}]
+    artwork: the Library picture, shown for audio (v3.0; "" when there is none)
     """
     subtitles = [s for s in subtitles if s.get("path") and "\n" not in s["path"]]
     return {
@@ -50,6 +51,7 @@ def player_extras(item_id, path, title=None, start_ms=0, subtitles=(), lang="", 
         "lang": lang or "",
         "subtitle": subtitle_choice or "",
         "share_uri": share_uri or "",
+        "artwork": artwork if artwork and "\n" not in artwork and os.path.isfile(artwork) else "",
     }
 
 
