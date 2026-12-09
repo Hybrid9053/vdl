@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import vdl_core as core  # noqa: E402
@@ -92,6 +93,50 @@ class StoreAndEngine(unittest.TestCase):
         self.assertEqual(s.get_playback(self.item)["position_ms"], 120_000)
         self.assertIsNotNone(s.plan_section(self.item))
 
+    def test_download_again_keeps_the_subtitle_choice(self):
+        # Audit L5(a): the docstring promises the subtitle choice is kept. Run the real
+        # engine path (requeue, then the job's saves up to done) and check every part
+        # of the choice: the track picked in the player, the subtitle files VDL got
+        # for it, and a file of the user's own that they hid.
+        import vdl_subtitles
+        s = self.store
+        video = s.get(self.item)["file_path"]
+        got = os.path.join(self.tmp.name, "a.fr.srt")          # fetched by VDL earlier
+        own = os.path.join(self.tmp.name, "a.de.srt")          # the user's own file, hidden
+        for path in (got, own):
+            with open(path, "w") as f:
+                f.write("1\n00:00:01,000 --> 00:00:02,000\nhi\n")
+        s.save_playback(self.item, 120_000, 600_000, subtitle="fr")
+        sub_id = s.add_subtitle(self.item, got, "uploader", language="fr", fmt="srt")
+        s.hide_subtitle(self.item, own)
+        before_rows = s.item_subtitles(self.item)
+
+        os.remove(video)                                       # the video was deleted
+        s.transition(self.item, vdl_store.MISSING, detail="file not found")
+        m = core.DownloadManager(self.tmp.name, store=s, on_log=lambda m: None)
+        job = core.Job(1, "https://example.com/a.mp4")
+        self.assertTrue(m._requeue(job, s.get(self.item)))
+        self.assertEqual(job.item_id, self.item)               # the same entry, not a new one
+        for status in (core.WORKING, core.DONE):
+            if status == core.DONE:
+                with open(video, "wb") as f:
+                    f.write(b"y")
+                job.filepath, job.downloaded, job.total = video, 1, 1
+            job.status = status
+            m._persist(job, force=True)
+
+        self.assertEqual(s.get(self.item)["state"], vdl_store.DONE)
+        self.assertEqual(s.get_playback(self.item)["subtitle"], "fr")
+        self.assertEqual(s.item_subtitles(self.item), before_rows)
+        self.assertEqual(s.item_subtitles(self.item)[0]["id"], sub_id)
+        self.assertIn(own, s.hidden_subtitle_paths())
+        offered = vdl_subtitles.subtitles_for_player(s.item_subtitles(self.item), video)
+        self.assertEqual([o["path"] for o in offered], [got])  # VDL's file yes, the hidden one no
+        # the next play still sends the choice to the player (a later play saves no
+        # subtitle -> the old choice stays)
+        s.save_playback(self.item, 0, 600_000, subtitle=None)
+        self.assertEqual(s.get_playback(self.item)["subtitle"], "fr")
+
     def test_a_first_download_keeps_the_already_downloaded_check(self):
         s = self.store
         item = s.create_item("https://example.com/b.mp4", state=vdl_store.QUEUED, title="B")
@@ -172,6 +217,26 @@ class Library(unittest.TestCase):
         self.assertEqual(self.root.submitted, [[self.web]])
         self.assertEqual(self.root.said[-1], "Downloading again - see Activity")
         self.assertEqual(self.root.searched, 1)                      # the row leaves the Library
+
+    def test_after_download_again_the_player_gets_the_old_subtitle_choice(self):
+        # Audit L5(a), the Library side: playing the downloaded-again file hands the
+        # player the subtitle choice saved before the file went missing.
+        h = self.root.history
+        h.save_playback(self.web, 0, 60_000, subtitle="off")
+        key, _ = self.entry(self.web)
+        self.root.library_action(key, "Get again")
+        self.assertEqual(self.root.submitted, [[self.web]])
+        h.transition(self.web, vdl_store.QUEUED, detail="download again")    # (what the engine does)
+        h.transition(self.web, vdl_store.STARTING)
+        with open(self.path, "wb") as f:
+            f.write(b"x")
+        h.transition(self.web, vdl_store.DONE, detail=self.path, file_path=self.path)
+        calls = []
+        self.root.subtitle_languages = ["en"]
+        with mock.patch.object(self.lib.vdl_player, "play_in_vdl",
+                               lambda *a, **k: calls.append(k)):
+            self.root._play_in_vdl(h.get(self.web), self.path)
+        self.assertEqual(calls[0]["subtitle_choice"], "off")
 
     def test_a_file_that_is_back_is_not_downloaded_again(self):
         h = self.root.history

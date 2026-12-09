@@ -37,6 +37,7 @@ import androidx.media3.ui.PlayerView;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -395,6 +396,11 @@ public class VdlPlayerActivity extends Activity {
         File tmp = new File(dir, safe(key) + ".json.tmp");
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(json.getBytes("UTF-8"));
+            try {
+                out.getFD().sync();                        // on disk before the rename (power loss)
+            } catch (IOException e) {
+                Log.w(TAG, "could not sync the position file", e);   // still renamed, as before
+            }
         } catch (Exception e) {
             Log.w(TAG, "could not save the position", e);
             return;

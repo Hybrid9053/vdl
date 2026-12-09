@@ -16,6 +16,7 @@ v3.0 Phase 1: Library backup (export) and restore (import) - vdl_backup.py.
 """
 
 import copy
+import errno
 import hashlib
 import io
 import json
@@ -164,6 +165,45 @@ class Export(Base):
             with self.assertRaises(BackupError) as e:
                 self.export(folder=folder)
         self.assertEqual(e.exception.code, "no-space")
+        self.assertEqual(os.listdir(folder), [])
+
+    def test_the_backup_is_on_disk_before_and_after_the_rename(self):
+        # Audit L2 / Phase 1 note: a hard kill or power loss right after "backed up"
+        # must not leave an empty or missing backup.
+        if not os.path.isdir("/proc/self/fd"):
+            self.skipTest("needs /proc to name the synced files")
+        steps, real_fsync, real_replace = [], os.fsync, os.replace
+
+        def fsync(fd):
+            steps.append(("fsync", os.readlink(f"/proc/self/fd/{fd}")))
+            return real_fsync(fd)
+
+        def replace(a, b):
+            steps.append(("replace", a))
+            return real_replace(a, b)
+
+        with mock.patch("os.fsync", fsync), mock.patch("os.replace", replace):
+            path = self.export()["path"]
+        self.assertEqual(steps, [("fsync", path + ".tmp"), ("replace", path + ".tmp"),
+                                 ("fsync", os.path.dirname(path))])
+        vdl_backup.read_backup(path)                                # still a complete backup
+
+    def test_a_disk_that_cannot_sync_still_gets_its_backup(self):
+        real_fsync = os.fsync
+        for code in (errno.EINVAL, errno.ENOTSUP):
+            with self.subTest(errno=code):
+                def fsync(fd, code=code):
+                    raise OSError(code, os.strerror(code))
+                with mock.patch("os.fsync", fsync):
+                    path = self.export(now=time.time() + code)["path"]
+                self.assertIs(os.fsync, real_fsync)
+                vdl_backup.read_backup(path)
+
+    def test_a_write_error_found_by_the_sync_fails_the_export_and_leaves_nothing(self):
+        folder = os.path.join(self.dir, "out")
+        with mock.patch("os.fsync", side_effect=OSError(errno.EIO, "I/O error")):
+            with self.assertRaises(BackupError):
+                self.export(folder=folder)
         self.assertEqual(os.listdir(folder), [])
 
     def test_export_changes_nothing(self):

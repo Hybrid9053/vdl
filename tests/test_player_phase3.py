@@ -134,6 +134,15 @@ class PositionsSavedByThePlayer(unittest.TestCase):
         for field in ("key", "position_ms", "duration_ms", "subtitle", "error"):
             self.assertIn('\\"%s\\":' % field, body)
 
+    def test_position_file_is_on_disk_before_the_rename(self):
+        # Audit L2: a flat battery right after a save must not leave an empty or lost file
+        body = method(java(), "private void saveHandBack()")
+        self.assertIn("out.getFD().sync()", body)
+        self.assertLess(body.index("out.write("), body.index("out.getFD().sync()"))
+        self.assertLess(body.index("out.getFD().sync()"), body.index("renameTo"))
+        # a failed sync is only logged: the file is still renamed into place, as before
+        self.assertIn('catch (IOException e) {\n                Log.w(TAG, "could not sync the position file", e);', body)
+
     def test_the_player_never_touches_the_database(self):
         self.assertNotRegex(java(), r"(?i)sqlite|history\.db")
 

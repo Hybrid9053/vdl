@@ -32,6 +32,7 @@ what is there:
   replaces one that exists; the current app settings are not changed.
 """
 
+import errno
 import hashlib
 import json
 import math
@@ -209,12 +210,15 @@ def export_library(store, dest_folder, settings_path=None, app_version="", platf
         n += 1
     tmp = dest + ".tmp"
     try:
-        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as z:
-            z.writestr("manifest.json", json.dumps(manifest, indent=1, ensure_ascii=False))
-            z.writestr("library.json", payload)
-            z.writestr("README.txt", _readme(manifest))
+        with open(tmp, "wb") as f:
+            with zipfile.ZipFile(f, "w", compression=zipfile.ZIP_DEFLATED) as z:
+                z.writestr("manifest.json", json.dumps(manifest, indent=1, ensure_ascii=False))
+                z.writestr("library.json", payload)
+                z.writestr("README.txt", _readme(manifest))
+            _sync(f)                           # on disk before the rename (power loss, hard kill)
         read_backup(tmp)                       # proves the file on disk is complete and valid
         os.replace(tmp, dest)
+        _sync_folder(dest_folder)              # ... and the rename too
     except BackupError:
         _remove(tmp)
         raise
@@ -251,6 +255,32 @@ def _os_code(error):
     if isinstance(error, PermissionError) or getattr(error, "errno", None) in (13, 30):
         return "not-writable"
     return "failed"
+
+
+def _sync(f):
+    """Flush a written file to the disk. A file system that can't sync (EINVAL,
+    ENOTSUP) is accepted as before; a real write error (EIO, ENOSPC) fails the export."""
+    f.flush()
+    try:
+        os.fsync(f.fileno())
+    except OSError as e:
+        if e.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise
+
+
+def _sync_folder(folder):
+    """Make the rename itself durable. Best effort: not possible on Windows or on
+    some file systems, and the backup is already complete either way."""
+    try:
+        fd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def _remove(path):
