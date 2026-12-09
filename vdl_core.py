@@ -1574,11 +1574,22 @@ class Aria2Error(RuntimeError):
 # (the server refused to resume - 2.9.0 issue B3) and the rest start again.
 ARIA2_TEMPORARY_ERRORS = {"2", "5", "6", "19", "29"}
 
+# aria2 1.37 reports a lost connection (network gone, server unreachable or refusing)
+# as error 1, "unknown error"; its message, aria2's last error, says what happened.
+# Only these error-1 messages keep the partial; any other error 1 starts again.
+_ARIA2_CONNECTION_LOST = re.compile(
+    r"no uri available|failed to establish connection|failed to connect to the host"
+    r"|connection (?:refused|reset|timed out)|network is unreachable|host is unreachable",
+    re.IGNORECASE)
+
 
 def _aria2_keeps_partial(error):
     """True when an aria2 error should keep its partial file to resume later."""
-    return (isinstance(error, Aria2Error) and error.code in ARIA2_TEMPORARY_ERRORS
-            and error.completed > 0)
+    if not isinstance(error, Aria2Error) or error.completed <= 0:
+        return False
+    if error.code in ARIA2_TEMPORARY_ERRORS:
+        return True
+    return error.code == "1" and bool(_ARIA2_CONNECTION_LOST.search(str(error)))
 
 
 def _too_short(actual, expected):

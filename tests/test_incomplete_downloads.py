@@ -136,6 +136,24 @@ class KeepPartialRule(unittest.TestCase):
                 self.assertFalse(core._aria2_keeps_partial(self.err(code, 5_000_000)))
         self.assertFalse(core._aria2_keeps_partial(RuntimeError("plain")))
 
+    def test_connection_lost_keeps_it(self):
+        # (3.0.0 RC finding F1) aria2 1.37 reports a lost connection as error 1 ("unknown");
+        # over RPC the message is aria2's last error. Measured with aria2c 1.37:
+        for message in ("No URI available.",                                       # desktop, network gone
+                        "Failed to establish connection, cause: Connection refused",   # server gone
+                        "Failed to connect to the host 10.0.2.2, cause: Network is unreachable",  # Android
+                        "Connection reset by peer"):
+            with self.subTest(message=message):
+                self.assertTrue(core._aria2_keeps_partial(
+                    core.Aria2Error(message, code="1", completed=5_000_000)))
+                self.assertFalse(core._aria2_keeps_partial(
+                    core.Aria2Error(message, code="1", completed=0)))
+        # any other error 1 still starts again with the normal downloader
+        for message in ("boom", "Size mismatch Expected:100 Actual:90", "", None):
+            with self.subTest(message=message):
+                self.assertFalse(core._aria2_keeps_partial(
+                    core.Aria2Error(message, code="1", completed=5_000_000)))
+
     def test_still_a_runtime_error(self):             # "File exists" handling and torrents unchanged
         self.assertIsInstance(self.err("16", 0), RuntimeError)
 
@@ -325,6 +343,80 @@ class ServerErrorKeepsProgress(unittest.TestCase):
         self.assertFalse(os.path.exists(item["file_path"] + ".aria2"))
         self.assertTrue(_RangeThenBusy.ranges and min(_RangeThenBusy.ranges) > 0,
                         f"started again from the beginning: {_RangeThenBusy.ranges}")
+
+
+class _RangeThenGone(_RangeThenBusy):
+    """The _RangeThenBusy server, but .busy now means the server is gone: open
+    connections drop and the server stops listening (connection refused)."""
+
+
+@unittest.skipUnless(core.ARIA2, "aria2c is not installed")
+class ConnectionLostKeepsProgress(unittest.TestCase):
+    """(3.0.0 RC finding F1) The server disappears mid-download (as when the
+    phone loses its network): aria2 ends with error 1 "No URI available.";
+    the partial is kept and the next try continues from it."""
+
+    def serve(self, port=0):
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), _RangeThenGone)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return srv
+
+    def test_resumes_after_the_connection_is_lost(self):
+        _RangeThenGone.busy, _RangeThenGone.ranges = False, []
+        srv = self.serve()
+        port = srv.server_address[1]
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out, True)
+        store = vdl_store.Store(os.path.join(out, "h.db"))
+        self.addCleanup(store.close)
+        url = f"http://127.0.0.1:{port}/clip.mp4"
+        finished, logs = [], []
+
+        def manager():
+            return core.DownloadManager(out, store=store, on_finish=lambda j: finished.append(1),
+                                        on_log=logs.append)
+
+        m = manager()
+        m.start([url])
+        job = None
+        for _ in range(150):
+            time.sleep(0.1)
+            if m.all_jobs and m.all_jobs[0].downloaded > 3_000_000:
+                job = m.all_jobs[0]
+                break
+        self.assertIsNotNone(job, "the download did not start")
+        self.assertEqual(job.method, "aria2-file")
+        _RangeThenGone.busy = True                 # open connections drop...
+        srv.shutdown()
+        srv.server_close()                         # ...and new ones are refused
+        for _ in range(900):
+            if finished:
+                break
+            time.sleep(0.1)
+        item = store.get(job.item_id)
+        self.assertIn(item["state"], (vdl_store.FAILED, vdl_store.RETRY_WAIT))
+        controls = [f for f in os.listdir(out) if f.endswith(".aria2")]
+        self.assertEqual(len(controls), 1, "aria2's control file was removed:\n" + "\n".join(logs[-6:]))
+        partial = os.path.join(out, controls[0][:-len(".aria2")])
+        self.assertGreater(os.path.getsize(partial), 0)
+        self.assertTrue(any("keeping" in line for line in logs), "\n".join(logs[-6:]))
+
+        _RangeThenGone.busy, _RangeThenGone.ranges = False, []
+        srv = self.serve(port)                     # the server is back
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        finished.clear()
+        manager().start([dict(store.get(job.item_id))])
+        for _ in range(600):
+            if finished:
+                break
+            time.sleep(0.1)
+        item = store.get(job.item_id)
+        self.assertEqual(item["state"], vdl_store.DONE)
+        self.assertEqual(os.path.getsize(item["file_path"]), SIZE)
+        self.assertFalse(os.path.exists(item["file_path"] + ".aria2"))
+        self.assertTrue(_RangeThenGone.ranges and min(_RangeThenGone.ranges) > 0,
+                        f"started again from the beginning: {_RangeThenGone.ranges}")
 
 
 if __name__ == "__main__":
