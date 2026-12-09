@@ -26,8 +26,8 @@ EXPECTED_CERT="ebb26f7a40b96203e240c9213bf31698fd47ec2c04ad94e6ad308761c4303941"
 # The last PUBLISHED release and its versionCode (from its APKs). Android installs an
 # update only over a lower versionCode, so every newer version must have a higher one.
 # Update both values after publishing a release.
-PREV_RELEASE="2.8.0"
-PREV_VERSION_CODE=102420800
+PREV_RELEASE="2.9.0"
+PREV_VERSION_CODE=102420900
 BT="${BUILD_TOOLS:-$(ls -d "$HOME"/Android/Sdk/build-tools/*/ 2>/dev/null | sort -V | tail -1)}"
 VERSION="${TAG#v}"
 WORK="$(mktemp -d)"

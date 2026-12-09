@@ -1,6 +1,6 @@
 """
 v2.9.0 WP6: tools/verify_release.sh refuses APKs whose versionCode is not
-higher than the last published release's (v2.8.0: 102420800), because
+higher than the last published release's (v2.9.0: 102420900), because
 Android would refuse them as an update.
 
 The versionCode must come from the APK itself. Each test APK here carries
@@ -83,33 +83,33 @@ class VersionCodeCheck(FakeToolsCase):
         return lines
 
     def test_higher_is_accepted(self):
-        lines = self.run_script("2.9.0", [102420900] * 4)
+        lines = self.run_script("3.0.0", [102430000] * 4)
         self.assertEqual(len(lines), 4, lines)
         for line in lines.values():
-            self.assertEqual(line, "OK   versionCode 102420900 is higher than v2.8.0's 102420800")
+            self.assertEqual(line, "OK   versionCode 102430000 is higher than v2.9.0's 102420900")
 
     def test_equal_is_refused(self):
-        for line in self.run_script("2.9.0", [102420800] * 4).values():
-            self.assertTrue(line.startswith("FAIL versionCode '102420800' is not higher"), line)
+        for line in self.run_script("3.0.0", [102420900] * 4).values():
+            self.assertTrue(line.startswith("FAIL versionCode '102420900' is not higher"), line)
 
     def test_lower_is_refused(self):
-        for line in self.run_script("2.9.0", [102420700] * 4).values():
-            self.assertTrue(line.startswith("FAIL versionCode '102420700' is not higher"), line)
+        for line in self.run_script("3.0.0", [102420800] * 4).values():
+            self.assertTrue(line.startswith("FAIL versionCode '102420800' is not higher"), line)
 
     def test_missing_is_refused(self):
-        for line in self.run_script("2.9.0", [None] * 4).values():
+        for line in self.run_script("3.0.0", [None] * 4).values():
             self.assertTrue(line.startswith("FAIL versionCode '' is not higher"), line)
 
     def test_each_apk_is_read(self):
-        lines = self.run_script("2.9.0", [102420900, 102420800, 102420900, 102420700])
+        lines = self.run_script("3.0.0", [102430000, 102420900, 102430000, 102420800])
         self.assertEqual({k: v.split()[0] for k, v in lines.items()},
-                         {"VDL-v2.9.0-all-devices.apk": "OK", "VDL-v2.9.0-arm64-v8a.apk": "FAIL",
-                          "VDL-v2.9.0-armeabi-v7a.apk": "OK", "VDL-v2.9.0-x86_64.apk": "FAIL"})
+                         {"VDL-v3.0.0-all-devices.apk": "OK", "VDL-v3.0.0-arm64-v8a.apk": "FAIL",
+                          "VDL-v3.0.0-armeabi-v7a.apk": "OK", "VDL-v3.0.0-x86_64.apk": "FAIL"})
 
     def test_older_releases_are_not_compared(self):
-        # re-checking v2.8.0 itself, or an older release, must not demand a higher code
+        # re-checking v2.9.0 itself, or an older release, must not demand a higher code
+        self.assertEqual(self.run_script("2.9.0", [102420900] * 4), {})
         self.assertEqual(self.run_script("2.8.0", [102420800] * 4), {})
-        self.assertEqual(self.run_script("2.7.0", [102420700] * 4), {})
 
 
 def elf(cls, machine):

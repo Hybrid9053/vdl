@@ -1,5 +1,74 @@
 # Changelog
 
+## 3.0.0 - Plan, safer Library, better playback
+A new **Plan** tab for what to watch next, a backup of your Library, and
+fixes to downloading and playback. Your Library, history, Spaces,
+subtitles and settings are kept: the history database is upgraded once
+when 3.0.0 first starts (a copy of the old one is kept next to it).
+
+**Highlights**
+- **Plan** (new tab: Collect, Plan, Activity, Library): three lists,
+  **Continue** (part-watched, or opened in another player today),
+  **Up next** (what you saved) and **Done**.
+  - Add a download with **Add to Up next** in the Library, or tap
+    **Later** on a link in Collect: it waits in Up next and shows **Get**
+    until it is downloaded.
+  - When you finish something in VDL's player it moves to Done by itself.
+    Nothing is added to the Plan unless you add it or watch it in VDL.
+  - The Library's Continue Watching strip and the Plan's Continue are the
+    same list.
+- **Back up and restore your Library**: Settings > Storage > **Back up
+  Library** writes one ZIP file (on Android in `Download/VDL backups`).
+  **Restore from a backup** adds what is missing and never changes your
+  settings; VDL keeps a copy of the database before it restores. The
+  backup holds the Library's records, not the downloaded files. Nothing is
+  uploaded.
+- **Delete file**: a download's menu can now delete the file itself (after
+  a confirmation), not only remove it from the Library. VDL deletes only
+  its own file in its download folder.
+- **Get again**: a download whose file was deleted or moved can be
+  downloaded again from the Library or the Plan (**Get again** /
+  **Download again**). It keeps its Plan place, Spaces, position and
+  subtitle choice.
+- **Playback**
+  - VDL's player saves your position when you pause, when you leave it and
+    every 30 seconds while playing. A crash or a flat battery now loses at
+    most 30 seconds.
+  - Audio files get a simple screen: the title, the cover picture and the
+    controls, always visible.
+  - **Subtitles** is also in a Plan item's menu.
+- VDL notices files that were deleted or put back while it runs, when you
+  open the Library or the Plan and when you come back to VDL.
+
+**Fixed**
+- **Android 16:** Back closed VDL (2.9.0 known issue: with a menu sheet
+  open; on Android 16 it happened on any screen). Back now works as on
+  older Android versions.
+- **A paused direct download could be marked complete when it was not**
+  (2.9.0 known issue). VDL now checks the file and downloads the missing
+  part again; a download that is interrupted (network, server error) keeps
+  what it already has when the server supports resuming.
+- Positions and backups are written to storage at once, so a sudden power
+  loss does not leave an empty backup or lose the last saved position.
+
+**Known issues** (already in 2.9.0)
+- **Android:** after searching in the Library and closing the keyboard with
+  Back, the screen can look slightly dimmer until VDL is restarted.
+- **Some direct file links** (for example `.zip` files) are saved with the
+  extension `.unknown_video`. Rename the file to its real extension to open
+  it.
+- VDL is still in English only; Swahili, planned for 3.0, comes in a later
+  version.
+
+**Details**
+- History database schema 4 (Plan). Before the upgrade VDL copies the old
+  database to `vdl.db.bak-v3`. Going back to 2.9.0 is not supported: 2.9.0
+  refuses the newer history and leaves it untouched.
+- Library backup format: docs/LIBRARY-BACKUP-FORMAT.md.
+- 616 automated tests (395 in 2.9.0).
+- Evidence: docs/V3.0-PHASE-1-REPORT.md, docs/V3.0-PHASE-2-REPORT.md,
+  docs/V3.0-PHASE-3-REPORT.md, docs/V3.0-PHASE-3-FINAL-AUDIT.md.
+
 ## 2.9.0 - Foundation: the same VDL, safer to change
 Under-the-hood work for safer updates, and one fix: in-app updates now work
 on Android 9 and 10. Your Library, history, Spaces, subtitles and settings
