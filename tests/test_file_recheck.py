@@ -46,6 +46,75 @@ class Throttle(unittest.TestCase):
         self.assertEqual(self.store.check_files_if_due(now=5010), [])
 
 
+class WhileDownloadsRun(unittest.TestCase):
+    """
+    (Phase 3 final audit M1) The check runs on a thread while the user can tap
+    Get again: an entry that changed state after the check listed it is left
+    alone, and it never stops the check of the others.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.store = vdl_store.Store(os.path.join(self.tmp.name, "vdl.db"))
+        self.addCleanup(self.store.close)
+
+    def _item(self, name, state):
+        path = os.path.join(self.tmp.name, name)
+        item = self.store.create_item(f"https://example.com/{name}", state=vdl_store.DONE,
+                                      title=name, file_path=path)
+        if state == vdl_store.MISSING:
+            self.store.transition(item, vdl_store.MISSING, detail="file not found")
+        return item, path
+
+    def _while_listing(self, act):
+        """Run act() right after the check took its list (the race window)."""
+        real = self.store.list_items
+
+        def listed(*a, **k):
+            rows = real(*a, **k)
+            act()
+            return rows
+        return mock.patch.object(self.store, "list_items", side_effect=listed)
+
+    def _start_download_again(self, item, path):
+        s = self.store
+        for state in (vdl_store.QUEUED, vdl_store.STARTING, vdl_store.DOWNLOADING):
+            s.transition(item, state)
+        with open(path, "wb") as f:                # aria2 writes under the final name
+            f.write(b"partial")
+
+    def test_a_running_download_again_is_not_marked_done(self):
+        item, path = self._item("film.mp4", vdl_store.MISSING)
+        with self._while_listing(lambda: self._start_download_again(item, path)):
+            self.assertEqual(self.store.check_files(), [])
+        self.assertEqual(self.store.get(item)["state"], vdl_store.DOWNLOADING)
+        self.assertNotIn("file found again", [e["detail"] for e in self.store.events(item)])
+
+    def test_an_entry_requeued_meanwhile_does_not_stop_the_others(self):
+        s = self.store
+        moved, _ = self._item("moved.mp4", vdl_store.DONE)            # listed as done, no file
+        other, _ = self._item("other.mp4", vdl_store.DONE)            # no file either
+
+        def get_again():
+            s.transition(moved, vdl_store.MISSING, detail="file not found")
+            s.transition(moved, vdl_store.QUEUED, detail="download again")
+        with self._while_listing(get_again):
+            changed = s.check_files()
+        self.assertEqual(changed, [other])
+        self.assertEqual(s.get(moved)["state"], vdl_store.QUEUED)
+        self.assertEqual(s.get(other)["state"], vdl_store.MISSING)
+
+    def test_transition_if_moves_only_from_the_expected_state(self):
+        s = self.store
+        item, _ = self._item("a.mp4", vdl_store.MISSING)
+        self.assertFalse(s.transition_if(item, vdl_store.DONE, vdl_store.MISSING, detail="x"))
+        self.assertEqual(s.get(item)["state"], vdl_store.MISSING)
+        self.assertTrue(s.transition_if(item, vdl_store.MISSING, vdl_store.DONE, detail="file found again"))
+        self.assertEqual(s.get(item)["state"], vdl_store.DONE)
+        self.assertFalse(s.transition_if(10_000, vdl_store.DONE, vdl_store.MISSING))   # gone
+
+
 class Root(unittest.TestCase):
     """LibraryMixin.recheck_files: background check, refresh only when something changed."""
 

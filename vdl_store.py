@@ -505,6 +505,20 @@ class Store:
                 self._event(item_id, old, to_state, detail, now)
         return old
 
+    def transition_if(self, item_id, from_state, to_state, detail=None, **fields):
+        """
+        (v3.0 Phase 3) transition() only while the item is still in from_state,
+        checked and moved under one lock. False (nothing changed) when the item
+        moved on meanwhile or is gone: for work that read the item earlier, such
+        as the file check running on a thread while a download starts.
+        """
+        with self._lock:
+            row = self._conn.execute("SELECT state FROM items WHERE id=?", (item_id,)).fetchone()
+            if row is None or row["state"] != from_state:
+                return False
+            self.transition(item_id, to_state, detail=detail, **fields)
+            return True
+
     def get(self, item_id):
         with self._lock:
             row = self._conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
@@ -985,12 +999,14 @@ class Store:
             if not path:
                 continue
             exists = os.path.exists(path)
+            # (v3.0 Phase 3) the list can be out of date by now (this runs on a thread
+            # while e.g. Download again starts): move an item only from the state seen
             if item["state"] == DONE and not exists:
-                self.transition(item["id"], MISSING, detail="file not found")
-                changed.append(item["id"])
+                if self.transition_if(item["id"], DONE, MISSING, detail="file not found"):
+                    changed.append(item["id"])
             elif item["state"] == MISSING and exists:
-                self.transition(item["id"], DONE, detail="file found again")
-                changed.append(item["id"])
+                if self.transition_if(item["id"], MISSING, DONE, detail="file found again"):
+                    changed.append(item["id"])
         return changed
 
     # ----- backup, restore and storage figures (v3.0 Phase 1; see vdl_backup.py)

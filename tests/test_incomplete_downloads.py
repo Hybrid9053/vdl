@@ -115,6 +115,31 @@ class CheckedResult(unittest.TestCase):
             core._checked_result({"filepath": self.path, "filesize": 1000})
 
 
+class KeepPartialRule(unittest.TestCase):
+    """(Phase 3 final audit M2) Which aria2 errors keep the partial file to resume."""
+
+    def err(self, code, done):
+        return core.Aria2Error("boom", code=code, completed=done)
+
+    def test_temporary_errors_with_progress_keep_it(self):
+        for code in ("2", "5", "6", "19", "29"):      # timeout, too slow, network, DNS, server busy
+            with self.subTest(code=code):
+                self.assertTrue(core._aria2_keeps_partial(self.err(code, 5_000_000)))
+
+    def test_resume_refused_is_discarded(self):       # the B3 case: aria2 error 8
+        self.assertFalse(core._aria2_keeps_partial(self.err("8", 5_000_000)))
+
+    def test_nothing_downloaded_or_other_errors_are_discarded(self):
+        self.assertFalse(core._aria2_keeps_partial(self.err("6", 0)))
+        for code in ("1", "3", "24", None):           # unknown, not found, auth, no code
+            with self.subTest(code=code):
+                self.assertFalse(core._aria2_keeps_partial(self.err(code, 5_000_000)))
+        self.assertFalse(core._aria2_keeps_partial(RuntimeError("plain")))
+
+    def test_still_a_runtime_error(self):             # "File exists" handling and torrents unchanged
+        self.assertIsInstance(self.err("16", 0), RuntimeError)
+
+
 SIZE = 12 * 1024 * 1024
 
 
@@ -191,6 +216,115 @@ class PauseResumeWithoutRange(unittest.TestCase):
         self.assertEqual(item["state"], vdl_store.DONE)
         self.assertEqual(os.path.getsize(item["file_path"]), SIZE)
         self.assertFalse(os.path.exists(item["file_path"] + ".aria2"))
+
+
+class _RangeThenBusy(http.server.BaseHTTPRequestHandler):
+    """A server WITH Range support that answers 503 while .busy is set."""
+    busy = False
+    ranges = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_HEAD(self):
+        self.send_response(200)
+        self.send_header("Content-Length", str(SIZE))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Type", "video/mp4")
+        self.end_headers()
+
+    def do_GET(self):
+        if type(self).busy:
+            self.send_response(503)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        start, end = 0, SIZE - 1
+        rng = self.headers.get("Range")
+        if rng:
+            a, b = rng.split("=")[1].split("-")
+            start, end = int(a), (int(b) if b else SIZE - 1)
+            type(self).ranges.append(start)
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{SIZE}")
+        else:
+            self.send_response(200)
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Type", "video/mp4")
+        self.end_headers()
+        left = end - start + 1
+        try:
+            while left > 0:
+                if type(self).busy:
+                    return                     # the connection drops mid-transfer
+                n = min(65536, left)
+                self.wfile.write(b"\0" * n)
+                left -= n
+                time.sleep(0.2)                # slow (16 connections), so the error comes mid-way
+        except OSError:
+            pass
+
+
+@unittest.skipUnless(core.ARIA2, "aria2c is not installed")
+class ServerErrorKeepsProgress(unittest.TestCase):
+    """(Phase 3 final audit M2) A server error mid-download, server with Range
+    support: the partial is kept and the next try continues from it."""
+
+    def test_resumes_after_a_server_error(self):
+        _RangeThenBusy.busy, _RangeThenBusy.ranges = False, []
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RangeThenBusy)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out, True)
+        store = vdl_store.Store(os.path.join(out, "h.db"))
+        self.addCleanup(store.close)
+        url = f"http://127.0.0.1:{srv.server_address[1]}/clip.mp4"
+        finished = []
+
+        def manager():
+            return core.DownloadManager(out, store=store, on_finish=lambda j: finished.append(1),
+                                        on_log=logs.append)
+
+        logs = []
+        m = manager()
+        m.start([url])
+        job = None
+        for _ in range(150):
+            time.sleep(0.1)
+            if m.all_jobs and m.all_jobs[0].downloaded > 3_000_000:
+                job = m.all_jobs[0]
+                break
+        self.assertIsNotNone(job, "the download did not start")
+        self.assertEqual(job.method, "aria2-file")
+        _RangeThenBusy.busy = True
+        for _ in range(600):
+            if finished:
+                break
+            time.sleep(0.1)
+        item = store.get(job.item_id)
+        self.assertIn(item["state"], (vdl_store.FAILED, vdl_store.RETRY_WAIT))
+        controls = [f for f in os.listdir(out) if f.endswith(".aria2")]
+        self.assertEqual(len(controls), 1, "aria2's control file was removed:\n" + "\n".join(logs[-6:]))
+        partial = os.path.join(out, controls[0][:-len(".aria2")])
+        self.assertGreater(os.path.getsize(partial), 0)
+        self.assertTrue(any("keeping" in line for line in logs))
+
+        _RangeThenBusy.busy, _RangeThenBusy.ranges = False, []
+        finished.clear()
+        manager().start([dict(store.get(job.item_id))])
+        for _ in range(600):
+            if finished:
+                break
+            time.sleep(0.1)
+        item = store.get(job.item_id)
+        self.assertEqual(item["state"], vdl_store.DONE)
+        self.assertEqual(os.path.getsize(item["file_path"]), SIZE)
+        self.assertFalse(os.path.exists(item["file_path"] + ".aria2"))
+        self.assertTrue(_RangeThenBusy.ranges and min(_RangeThenBusy.ranges) > 0,
+                        f"started again from the beginning: {_RangeThenBusy.ranges}")
 
 
 if __name__ == "__main__":

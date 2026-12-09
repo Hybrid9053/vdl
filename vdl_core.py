@@ -1379,6 +1379,13 @@ class DownloadManager:
             except RuntimeError as e:
                 if "File exists" in str(e):
                     continue                 # name taken (e.g. left by an earlier install)
+                if _aria2_keeps_partial(e) and os.path.exists(os.path.join(folder, out + ".aria2")):
+                    # (v3.0 Phase 3) a network or server problem: keep aria2's part, so
+                    # the next try continues from it ("continue" above) - not from zero
+                    self._log(f"[{job.idx}] 16-connection download interrupted ({e}); "
+                              f"keeping {human_size(e.completed)} to continue")
+                    raise RuntimeError(f"download interrupted ({e}) - it continues from "
+                                       f"{human_size(e.completed)} next time") from e
                 # Anything else: let the normal downloader try instead of failing.
                 # aria2 writes under the final name: remove its partial file first, or
                 # the normal downloader takes it as "already downloaded" (2.9.0 issue B3).
@@ -1413,7 +1420,8 @@ class DownloadManager:
                 msg = status.get("errorMessage") or f"{what} failed ({state})"
                 if status.get("errorCode") == "16":     # aria2: could not create the file
                     msg += " (File exists)"
-                raise RuntimeError(msg)
+                raise Aria2Error(msg, code=status.get("errorCode"),
+                                 completed=int(status.get("completedLength") or 0))
             name = vdl_torrent.torrent_name(status) if torrent else None
             if name:
                 job.title = name
@@ -1551,6 +1559,26 @@ def classify_file(path, torrent=False):
     if ext in AUDIO_EXTS:
         return "audio", "Audio"
     return "file", "Files"
+
+
+class Aria2Error(RuntimeError):
+    """An aria2 download that ended in error: aria2's error code and the bytes it had."""
+    def __init__(self, message, code=None, completed=0):
+        super().__init__(message)
+        self.code = str(code) if code is not None else None
+        self.completed = completed
+
+
+# aria2 error codes after which its partial file is kept for the next try: timeout,
+# too slow, network problem, name not resolved, server busy (e.g. 503). Code 8
+# (the server refused to resume - 2.9.0 issue B3) and the rest start again.
+ARIA2_TEMPORARY_ERRORS = {"2", "5", "6", "19", "29"}
+
+
+def _aria2_keeps_partial(error):
+    """True when an aria2 error should keep its partial file to resume later."""
+    return (isinstance(error, Aria2Error) and error.code in ARIA2_TEMPORARY_ERRORS
+            and error.completed > 0)
 
 
 def _too_short(actual, expected):
