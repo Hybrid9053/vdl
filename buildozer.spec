@@ -65,6 +65,11 @@ android.accept_sdk_license = True
 # Appear in Android's "Share" menu for links; reuse the open app when sharing
 android.manifest.intent_filters = android_res/intent_filters.xml
 android.manifest.launch_mode = singleTask
+# Android 16 + targetSdk 36 no longer sends the Back key to apps (predictive back),
+# so Back with a sheet open closed VDL. Android's documented opt-out: Back reaches
+# Kivy as before (close the sheet, leave Settings, go to Collect). The file holds
+# attributes for the <application> tag only (no comments possible there).
+android.extra_manifest_application_arguments = android_res/manifest_application_arguments.xml
 
 # ARM 64/32-bit = every Android phone; x86_64 = Intel phones, Chromebooks, emulators
 android.archs = arm64-v8a, armeabi-v7a, x86_64
