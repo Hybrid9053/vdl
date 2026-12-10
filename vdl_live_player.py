@@ -12,6 +12,11 @@ and the user's own sources reach this module; the address is checked again here.
 On a computer the stream is first asked for (check_stream, a few KB) so that a
 refused, missing or unreachable channel gets a clear message in VDL instead of
 an error inside another program. Android's player screen explains its own errors.
+
+A dropped connection: Android's player reconnects itself (VdlPlayerActivity);
+VLC does too. mpv ends a live stream when a reload fails, so VDL starts it with
+--keep-open/--idle and a private control socket, and a keeper thread reloads the
+channel at the live edge with the same waits as on Android ("Reconnecting...").
 """
 
 import os
@@ -105,7 +110,117 @@ def _safe_stream(url):
     return p.scheme in ("https", "http") and bool(p.hostname) and not any(c.isspace() for c in url)
 
 
-def play(channel):
+RECONNECT_WAITS = (2, 4, 8, 15, 15, 15)      # seconds, as VdlPlayerActivity.RECONNECT_MS
+
+
+class Reconnect:
+    """When to reload a live stream that stopped (no I/O here, so it can be tested)."""
+
+    def __init__(self, waits=RECONNECT_WAITS):
+        self.waits = tuple(waits)
+        self.tries = 0
+        self.waiting = False
+
+    def lost(self):
+        """The stream stopped or a reload failed: seconds to wait, or None (give up)."""
+        if self.waiting:
+            return False                          # already counting down
+        if self.tries >= len(self.waits):
+            return None
+        wait = self.waits[self.tries]
+        self.tries += 1
+        self.waiting = True
+        return wait
+
+    def reloading(self):
+        self.waiting = False
+
+    def playing(self):
+        """Pictures again: the connection is back."""
+        self.tries, self.waiting = 0, False
+
+
+def mpv_event_kind(event):
+    """'lost', 'playing' or None for an mpv JSON IPC event."""
+    if not isinstance(event, dict):
+        return None
+    name = event.get("event")
+    if name == "property-change" and event.get("name") == "eof-reached" and event.get("data") is True:
+        return "lost"
+    if name == "end-file" and event.get("reason") == "error":
+        return "lost"
+    if name == "playback-restart":
+        return "playing"
+    return None
+
+
+def _keep_mpv(proc, sock_path, url, folder):
+    """Reconnect a live stream in mpv until the user closes mpv. Runs on its own thread."""
+    import json
+    import socket
+    import time
+    s = None
+    try:
+        end = time.monotonic() + 20
+        while proc.poll() is None and time.monotonic() < end:
+            try:
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.connect(sock_path)
+                break
+            except OSError:
+                s.close()
+                s = None
+                time.sleep(0.2)
+        if s is None:
+            return
+
+        def send(*command):
+            s.sendall(json.dumps({"command": list(command)}).encode() + b"\n")
+
+        send("observe_property", 1, "eof-reached")
+        keeper, due, buf = Reconnect(), None, b""
+        s.settimeout(0.5)
+        while proc.poll() is None:
+            if due is not None and time.monotonic() >= due:
+                due = None
+                keeper.reloading()
+                send("loadfile", url, "replace")
+                send("set_property", "pause", False)     # --keep-open paused it at the end
+            try:
+                data = s.recv(65536)
+            except socket.timeout:
+                continue
+            if not data:
+                break                                # mpv closed
+            buf += data
+            *lines, buf = buf.split(b"\n")
+            for line in lines:
+                try:
+                    kind = mpv_event_kind(json.loads(line))
+                except ValueError:
+                    continue
+                if kind == "playing":
+                    if keeper.tries:
+                        send("show-text", "", 1)
+                    keeper.playing()
+                elif kind == "lost":
+                    wait = keeper.lost()
+                    if wait is None:
+                        send("show-text", tr("VDL lost the connection to this channel. Check your internet "
+                                             "connection and try again."), 3600000)
+                    elif wait is not False:
+                        send("show-text", tr("Connection lost. Reconnecting..."), 3600000)
+                        due = time.monotonic() + wait
+    except OSError as e:
+        print("VDL: mpv keeper stopped:", repr(e))
+    finally:
+        if s is not None:
+            s.close()
+        import shutil as _shutil
+        _shutil.rmtree(folder, ignore_errors=True)
+
+
+def play(channel, which=shutil.which, extra_args=()):
     """Start playing. (True, "") or (False, what to tell the user)."""
     if not _safe_stream(channel.stream) or (not getattr(channel, "mine", False)
                                             and not channel.stream.startswith("https://")):
@@ -129,12 +244,25 @@ def play(channel):
         except Exception as e:
             print("VDL: could not open the live player:", repr(e))
             return False, tr("Could not open the player.")
-    command = desktop_command(channel)
+    command = desktop_command(channel, which)
     if command is None:
         return False, tr("To watch Live TV on this computer, install VLC or mpv.")
+    keep = None
+    if os.path.basename(command[0]) == "mpv" and os.name == "posix":
+        import tempfile
+        folder = tempfile.mkdtemp(prefix="vdl-mpv-")            # private (0700)
+        sock_path = os.path.join(folder, "control")
+        command = command[:1] + ["--keep-open=yes", "--idle=yes", "--input-ipc-server=" + sock_path] + command[1:]
+        keep = (sock_path, folder)
+    if extra_args:
+        command = command[:1] + list(extra_args) + command[1:]
     try:
-        subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
+        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+        if keep:
+            import threading
+            threading.Thread(target=_keep_mpv, args=(proc, keep[0], channel.stream, keep[1]),
+                             daemon=True).start()
         return True, ""
     except OSError as e:
         print("VDL: could not start the player:", repr(e))

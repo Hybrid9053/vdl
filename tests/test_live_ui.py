@@ -41,6 +41,56 @@ class Player(unittest.TestCase):
         self.assertEqual((vlc[0], vlc[-1]), ("/usr/bin/vlc", ch.stream))
         self.assertIsNone(vdl_live_player.desktop_command(ch, have()))
 
+    def test_reconnect_waits_like_android(self):
+        r = vdl_live_player.Reconnect()
+        self.assertEqual(vdl_live_player.RECONNECT_WAITS, (2, 4, 8, 15, 15, 15))
+        self.assertEqual(r.lost(), 2)
+        self.assertIs(r.lost(), False)                   # already counting down: no second timer
+        r.reloading()
+        self.assertEqual(r.lost(), 4)                    # that reload failed too
+        r.reloading()
+        r.playing()                                      # back: start again from the first wait
+        self.assertEqual(r.lost(), 2)
+        r = vdl_live_player.Reconnect(waits=(1, 1))
+        for _ in range(2):
+            r.lost()
+            r.reloading()
+        self.assertIsNone(r.lost())                      # gives up after the last wait
+
+    def test_mpv_events(self):
+        kind = vdl_live_player.mpv_event_kind
+        self.assertEqual(kind({"event": "property-change", "name": "eof-reached", "data": True}), "lost")
+        self.assertIsNone(kind({"event": "property-change", "name": "eof-reached", "data": False}))
+        self.assertEqual(kind({"event": "end-file", "reason": "error"}), "lost")
+        self.assertIsNone(kind({"event": "end-file", "reason": "stop"}))     # replaced by our reload
+        self.assertIsNone(kind({"event": "end-file", "reason": "quit"}))
+        self.assertEqual(kind({"event": "playback-restart"}), "playing")
+        self.assertIsNone(kind({"request_id": 0, "error": "success"}))
+        self.assertIsNone(kind("nonsense"))
+
+    def test_mpv_is_started_with_its_keeper(self):
+        if vdl_live_player.IS_ANDROID or os.name != "posix":
+            self.skipTest("desktop (POSIX) only")
+        started, keepers = [], []
+        real_popen, real_thread = vdl_live_player.subprocess.Popen, vdl_live_player._keep_mpv
+        vdl_live_player.subprocess.Popen = lambda cmd, **kw: started.append(cmd) or object()
+        vdl_live_player._keep_mpv = lambda *a: keepers.append(a)
+        try:
+            ok, _ = vdl_live_player.play(make_channel(), which=lambda p: "/usr/bin/mpv" if p == "mpv" else None)
+            ok_vlc, _ = vdl_live_player.play(make_channel(), which=lambda p: "/usr/bin/vlc" if p == "vlc" else None)
+        finally:
+            vdl_live_player.subprocess.Popen, vdl_live_player._keep_mpv = real_popen, real_thread
+        self.assertTrue(ok and ok_vlc)
+        mpv, vlc = started
+        self.assertIn("--keep-open=yes", mpv)
+        self.assertIn("--idle=yes", mpv)
+        sock = next(a for a in mpv if a.startswith("--input-ipc-server="))[len("--input-ipc-server="):]
+        self.assertEqual(oct(os.stat(os.path.dirname(sock)).st_mode & 0o777), "0o700")   # private
+        self.assertEqual(mpv[-1], "https://streams.example.org/live.m3u8")
+        self.assertFalse(any(a.startswith("--input-ipc-server") for a in vlc))           # VLC reconnects itself
+        import shutil
+        shutil.rmtree(os.path.dirname(sock), ignore_errors=True)
+
     def test_no_player_installed_says_what_to_do(self):
         ch = make_channel()
         real = vdl_live_player.desktop_command
