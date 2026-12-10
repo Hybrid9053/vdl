@@ -12,6 +12,16 @@ import time
 os.environ.setdefault("KIVY_NO_ARGS", "1")
 os.environ.setdefault("KIVY_LOG_MODE", "PYTHON")
 
+# Desktop: a magnet link clicked in the browser starts VDL with the link. When VDL
+# is already open, hand the link to that window and quit before a second window
+# appears (Kivy opens the window on import, below).
+DESKTOP_LINKS = ""
+if __name__ == "__main__" and not (hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ):
+    import vdl_desktop
+    DESKTOP_LINKS = vdl_desktop.links_from_args(sys.argv[1:])
+    if DESKTOP_LINKS and vdl_desktop.send_to_running(DESKTOP_LINKS):
+        sys.exit(0)
+
 from kivy.app import App  # noqa: E402
 from kivy.clock import Clock, mainthread  # noqa: E402
 from kivy.core.clipboard import Clipboard  # noqa: E402
@@ -589,6 +599,33 @@ class VDLApp(App):
             self._setup_android()
         return self.root_widget
 
+    def on_start(self):
+        if self.listen_for_links and not core.IS_ANDROID:
+            self._setup_desktop_links()
+
+    listen_for_links = False        # set when started as the desktop app (not in tests)
+    _link_listener = None
+
+    def _setup_desktop_links(self):
+        """Take magnet / web links from the browser (vdl_desktop.py)."""
+        import vdl_desktop
+        self._link_listener = vdl_desktop.LinkListener(self._on_desktop_links)
+        self._link_listener.start()
+        if DESKTOP_LINKS:                   # the link VDL was started with
+            Clock.schedule_once(lambda dt: self._on_desktop_links(DESKTOP_LINKS), 0.5)
+
+    @mainthread
+    def _on_desktop_links(self, text):
+        # Like a tapped link on Android: start right away (joining running downloads)
+        root = getattr(self, "root_widget", None)
+        if root is None:
+            return
+        try:
+            Window.raise_window()           # bring VDL in front of the browser
+        except Exception:
+            pass
+        root.add_links(text)
+
     def _setup_android(self):
         from android import activity
         from jnius import autoclass
@@ -632,6 +669,8 @@ class VDLApp(App):
         return False
 
     def on_stop(self):
+        if self._link_listener is not None:
+            self._link_listener.stop()
         scheduler = getattr(getattr(self, "root_widget", None), "scheduler", None)
         if scheduler:
             scheduler.stop()
@@ -740,6 +779,8 @@ def fit_desktop_window(width=1180, height=800, min_width=380, min_height=560):
 
 
 if __name__ == "__main__":
+    app = VDLApp()
     if not core.IS_ANDROID:
         fit_desktop_window()
-    VDLApp().run()
+        app.listen_for_links = True
+    app.run()
