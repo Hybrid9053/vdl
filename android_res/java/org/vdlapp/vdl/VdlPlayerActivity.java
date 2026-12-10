@@ -31,6 +31,7 @@ import androidx.media3.common.Player;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.PlayerView;
 
@@ -84,6 +85,19 @@ public class VdlPlayerActivity extends Activity {
     private boolean audio;
     private boolean live;              // v3.1: a Live TV channel (HLS): no position to keep
     private TextView audioNote;        // "♪" when an audio file has no picture
+    // v3.1 live: a dropped connection is retried (waits in ms), with a note on screen
+    private static final long[] RECONNECT_MS = {2000, 4000, 8000, 15000, 15000, 15000};
+    private int reconnects;
+    private TextView liveNote;
+    private final Runnable reconnect = new Runnable() {
+        @Override
+        public void run() {
+            if (player == null) return;
+            player.seekToDefaultPosition();            // back to the live edge
+            player.prepare();
+            player.play();
+        }
+    };
     private final Runnable periodicSave = new Runnable() {
         @Override
         public void run() {
@@ -169,6 +183,13 @@ public class VdlPlayerActivity extends Activity {
                     player.prepare();
                     return;
                 }
+                if (live && canReconnect(e) && reconnects < RECONNECT_MS.length) {
+                    Log.w(TAG, "live: connection lost (" + e.getErrorCodeName() + "), retry " + (reconnects + 1));
+                    showLiveNote("Connection lost. Reconnecting\u2026");
+                    handler.postDelayed(reconnect, RECONNECT_MS[reconnects++]);
+                    return;
+                }
+                hideLiveNote();
                 Log.w(TAG, "cannot play: " + e.getErrorCodeName(), e);
                 error = e.getErrorCodeName();
                 saveHandBack();
@@ -179,6 +200,10 @@ public class VdlPlayerActivity extends Activity {
             public void onIsPlayingChanged(boolean playing) {
                 handler.removeCallbacks(periodicSave);
                 if (playing) {
+                    if (live) {                            // playing again: the connection is back
+                        reconnects = 0;
+                        hideLiveNote();
+                    }
                     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     handler.postDelayed(periodicSave, SAVE_EVERY_MS);
                 } else {
@@ -330,11 +355,79 @@ public class VdlPlayerActivity extends Activity {
         }
     }
 
+    // ----- live: reconnecting after the network drops
+    private static int httpStatus(PlaybackException e) {
+        Throwable cause = e.getCause();
+        return cause instanceof HttpDataSource.InvalidResponseCodeException
+                ? ((HttpDataSource.InvalidResponseCodeException) cause).responseCode : 0;
+    }
+
+    /** A passing problem (no network, time-out, server error): worth trying again. */
+    private static boolean canReconnect(PlaybackException e) {
+        switch (e.errorCode) {
+            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED:
+            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT:
+            case PlaybackException.ERROR_CODE_IO_UNSPECIFIED:
+            case PlaybackException.ERROR_CODE_TIMEOUT:
+                return true;
+            case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS:
+                return httpStatus(e) >= 500;
+            default:
+                return false;
+        }
+    }
+
+    private void showLiveNote(String text) {
+        if (liveNote == null) {
+            liveNote = new TextView(this);
+            liveNote.setTextColor(0xFFFFFFFF);
+            liveNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            liveNote.setBackgroundColor(0xB3000000);
+            liveNote.setPadding(dp(16), dp(10), dp(16), dp(10));
+            view.addView(liveNote, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        }
+        liveNote.setText(text);
+        liveNote.setVisibility(View.VISIBLE);
+    }
+
+    private void hideLiveNote() {
+        if (liveNote != null) liveNote.setVisibility(View.GONE);
+    }
+
+    /** Why a live channel can't play, in plain words. */
+    private static String liveReason(PlaybackException e, boolean gaveUp) {
+        int status = httpStatus(e);
+        switch (e.errorCode) {
+            case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS:
+                if (status == 401 || status == 403 || status == 451) {
+                    return "The broadcaster refused this stream. It may only play in some countries, "
+                            + "or need a subscription.";
+                }
+                if (status == 404 || status == 410) return "This channel's stream address no longer works.";
+                break;
+            case PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED:
+                return "This stream uses an insecure (http) address, which Android doesn't allow in VDL.";
+            case PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED:
+            case PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED:
+            case PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED:
+                return "This channel's stream is damaged or isn't a video stream VDL can play.";
+            default:
+                break;
+        }
+        if (gaveUp || canReconnect(e)) {
+            return "VDL lost the connection to this channel. Check your internet connection and try again.";
+        }
+        return "This channel is not available right now. Try again later.";
+    }
+
     // ----- errors: say it plainly and offer another app
     private void showCannotPlay(PlaybackException e) {
         if (isFinishing()) return;
         String reason;
-        switch (e.errorCode) {
+        if (live) {
+            reason = liveReason(e, reconnects >= RECONNECT_MS.length);
+        } else switch (e.errorCode) {
             case PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND:
                 reason = "The file was deleted or moved.";
                 break;
@@ -347,8 +440,7 @@ public class VdlPlayerActivity extends Activity {
                 reason = "This phone can't play this kind of video in VDL.";
                 break;
             default:
-                reason = live ? "This channel is not available right now. Try again later."
-                              : "VDL couldn't play this video.";
+                reason = "VDL couldn't play this video.";
         }
         AlertDialog.Builder dialog = new AlertDialog.Builder(this)
                 .setTitle(title != null && !title.isEmpty() ? title : "Can't play this video")
@@ -445,8 +537,19 @@ public class VdlPlayerActivity extends Activity {
     }
 
     @Override
+    protected void onRestart() {
+        super.onRestart();
+        // live: waiting to reconnect while away - try again now that the screen is back
+        if (live && player != null && player.getPlayerError() != null && reconnects > 0) {
+            handler.removeCallbacks(reconnect);
+            handler.post(reconnect);
+        }
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
+        handler.removeCallbacks(reconnect);               // never start playing in the background
         if (player != null) {
             player.pause();
             saveHandBack();
@@ -456,6 +559,7 @@ public class VdlPlayerActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(periodicSave);
+        handler.removeCallbacks(reconnect);
         if (player != null) {
             player.release();
             player = null;

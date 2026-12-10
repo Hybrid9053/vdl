@@ -88,6 +88,24 @@ class AndroidLiveMode(unittest.TestCase):
         self.assertIn("ERROR_CODE_BEHIND_LIVE_WINDOW", self.src)               # recovers
         self.assertIn("if (live || key == null", self.src)                     # no hand-back file
 
+    def test_network_drop_reconnects(self):
+        src = self.src
+        self.assertIn("RECONNECT_MS = {2000, 4000, 8000, 15000, 15000, 15000}", src)
+        self.assertIn("if (live && canReconnect(e) && reconnects < RECONNECT_MS.length)", src)
+        self.assertIn("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED", src)
+        self.assertIn("return httpStatus(e) >= 500;", src)                       # server errors retried
+        self.assertIn("reconnects = 0;", src)                                    # back to normal once playing
+        self.assertIn("handler.removeCallbacks(reconnect);               // never start playing in the background",
+                      src)
+
+    def test_live_messages(self):
+        src = self.src
+        self.assertIn("It may only play in some countries", src)                 # 401 / 403 / 451
+        self.assertIn("stream address no longer works", src)                     # 404 / 410
+        self.assertIn("insecure (http) address", src)                            # Android cleartext
+        self.assertIn("damaged or isn't a video stream", src)                    # malformed playlist
+        self.assertIn("VDL lost the connection to this channel", src)            # gave up reconnecting
+
     def test_hls_dependency(self):
         with open(os.path.join(os.path.dirname(HERE), "buildozer.spec"), encoding="utf-8") as f:
             self.assertIn("androidx.media3:media3-exoplayer-hls:1.11.1", f.read())
