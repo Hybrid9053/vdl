@@ -1,0 +1,165 @@
+"""
+Live TV catalogue rules (vdl_live.py) and the user's Live TV data (vdl_live_store.py).
+Test channels below are made up and exist only in this file - they are never
+shipped (VDL's own list, vdl_live_channels.py, holds only owner-approved channels).
+"""
+
+import datetime
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import vdl_live  # noqa: E402
+import vdl_live_store  # noqa: E402
+
+
+def entry(**over):
+    e = {"id": "test-news", "name": "Test News", "country": "TZ", "languages": ["Swahili", "English"],
+         "categories": ["News"], "stream": "https://streams.example.org/news/live.m3u8",
+         "website": "https://news.example.org", "logo": "https://news.example.org/logo.png",
+         "description": "Made-up channel for tests", "regions": [], "added": "2026-12-01",
+         "authorization": {"class": "A", "evidence": "https://news.example.org/terms", "checked": "2026-12-01"}}
+    e.update(over)
+    return e
+
+
+class ChannelRules(unittest.TestCase):
+    def ok(self, **over):
+        channel, reason = vdl_live.check_channel(entry(**over))
+        self.assertIsNotNone(channel, reason)
+        return channel
+
+    def refused(self, **over):
+        channel, reason = vdl_live.check_channel(entry(**over))
+        self.assertIsNone(channel)
+        return reason
+
+    def test_authorized_channel_is_listed(self):
+        c = self.ok()
+        self.assertEqual((c.id, c.name, c.languages, c.categories), ("test-news", "Test News",
+                                                                     ["Swahili", "English"], ["News"]))
+
+    def test_only_class_a_plays(self):
+        for cls in ("B", "C", "D", "E", "", None, "a"):
+            with self.subTest(cls=cls):
+                self.refused(authorization={"class": cls, "evidence": "https://x.org/t", "checked": "2026-12-01"})
+        self.refused(authorization=None)
+
+    def test_evidence_and_date_required(self):
+        self.refused(authorization={"class": "A", "checked": "2026-12-01"})
+        self.refused(authorization={"class": "A", "evidence": "http://x.org/t", "checked": "2026-12-01"})
+        self.refused(authorization={"class": "A", "evidence": "https://x.org/t"})
+        self.refused(authorization={"class": "A", "evidence": "https://x.org/t", "checked": "1 Dec"})
+
+    def test_youtube_is_never_allowed(self):
+        for field, url in (("stream", "https://www.youtube.com/watch?v=abc"),
+                           ("stream", "https://youtu.be/abc"),
+                           ("stream", "https://rr3---sn.googlevideo.com/videoplayback"),
+                           ("website", "https://m.youtube.com/@channel/live"),
+                           ("logo", "https://i.ytimg.com/vi/x/hq.jpg")):
+            with self.subTest(url=url):
+                self.assertIn("YouTube", self.refused(**{field: url}))
+        self.assertIn("YouTube", self.refused(authorization={
+            "class": "A", "evidence": "https://www.youtube.com/about", "checked": "2026-12-01"}))
+        self.ok(website="https://notyoutube.com.example.org")      # only real YouTube hosts
+
+    def test_https_only(self):
+        self.refused(stream="http://streams.example.org/live.m3u8")
+        self.refused(stream="rtmp://streams.example.org/live")
+        self.refused(stream="")
+        self.refused(website="http://news.example.org")
+
+    def test_bad_fields(self):
+        self.refused(id="Bad Id")
+        self.refused(name="  ")
+        self.refused(languages="Swahili")
+        self.refused(categories=["News", 3])
+        self.refused(regions=["tz"])
+        self.refused(added="yesterday")
+
+    def test_regions(self):
+        everywhere = self.ok()
+        self.assertTrue(everywhere.plays_in("US") and everywhere.plays_in(""))
+        local = self.ok(regions=["TZ", "KE"])
+        self.assertTrue(local.plays_in("tz"))
+        self.assertFalse(local.plays_in("US"))
+        self.assertFalse(local.plays_in(""))                   # unknown country: not promised
+
+    def test_search_and_new(self):
+        c = self.ok()
+        self.assertTrue(c.matches("swahili news"))
+        self.assertFalse(c.matches("sport"))
+        self.assertTrue(c.is_new(datetime.date(2026, 12, 10)))
+        self.assertFalse(c.is_new(datetime.date(2027, 2, 1)))
+
+
+class CatalogueRules(unittest.TestCase):
+    def test_refused_entries_never_show(self):
+        cat = vdl_live.Catalogue({"schema": 1, "channels": [
+            entry(), entry(id="b-channel", authorization={"class": "B"}),
+            entry(id="yt", stream="https://youtu.be/x"), entry(), "junk"]})
+        self.assertEqual([c.id for c in cat.channels], ["test-news"])
+        self.assertEqual(sorted(str(r[0]) for r in cat.refused), ["4", "b-channel", "test-news", "yt"])
+
+    def test_unknown_schema_lists_nothing(self):
+        self.assertEqual(len(vdl_live.Catalogue({"schema": 99, "channels": [entry()]})), 0)
+
+    def test_find_and_categories(self):
+        cat = vdl_live.Catalogue({"channels": [
+            entry(), entry(id="sport-one", name="Sport One", categories=["Sport"], languages=["English"],
+                           added="2026-01-01")]})
+        self.assertEqual(cat.categories(), ["News", "Sport"])
+        self.assertEqual([c.id for c in cat.find(category="Sport")], ["sport-one"])
+        self.assertEqual([c.id for c in cat.find("swahili")], ["test-news"])
+        self.assertEqual([c.id for c in cat.new_channels(datetime.date(2026, 12, 10))], ["test-news"])
+        self.assertIs(cat.get("sport-one"), cat.channels[1])
+        self.assertIsNone(cat.get("nope"))
+
+    def test_shipped_catalogue_is_valid_and_honest(self):
+        import vdl_live_channels
+        cat = vdl_live.load_bundled()
+        self.assertEqual(cat.refused, [], "every shipped channel must pass the rules")
+        self.assertEqual(len(cat), len(vdl_live_channels.CATALOGUE["channels"]))
+
+
+class Store(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.store = vdl_live_store.LiveStore(self.dir.name)
+
+    def tearDown(self):
+        self.store.close()
+        self.dir.cleanup()
+
+    def test_follow(self):
+        self.store.set_following("a", True, now=1)
+        self.store.set_following("b", True, now=2)
+        self.store.set_following("a", True, now=3)             # again: keeps the first time
+        self.assertEqual(self.store.following(), ["b", "a"])
+        self.assertTrue(self.store.is_following("a"))
+        self.store.set_following("a", False)
+        self.assertEqual(self.store.following(), ["b"])
+
+    def test_recent_keeps_the_latest(self):
+        for n in range(vdl_live_store.RECENT_KEEP + 5):
+            self.store.watched(f"c{n}", now=n + 1)
+        self.store.watched("c0", now=1000)
+        recent = self.store.recent()
+        self.assertEqual(recent[0], "c0")
+        self.assertEqual(len(recent), vdl_live_store.RECENT_KEEP)
+        self.store.forget_recent()
+        self.assertEqual(self.store.recent(), [])
+
+    def test_survives_reopen(self):
+        self.store.set_following("a", True)
+        self.store.watched("a")
+        self.store.close()
+        self.store = vdl_live_store.LiveStore(self.dir.name)
+        self.assertEqual((self.store.following(), self.store.recent()), (["a"], ["a"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

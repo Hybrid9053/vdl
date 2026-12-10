@@ -1,0 +1,162 @@
+"""
+v3.1 Live TV in the real desktop app (tests/live_app_check.py) and the player
+hand-over (vdl_live_player.py).
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+import vdl_live  # noqa: E402
+import vdl_live_player  # noqa: E402
+
+
+def make_channel(**over):
+    entry = {"id": "test-news", "name": "Test News", "stream": "https://streams.example.org/live.m3u8",
+             "authorization": {"class": "A", "evidence": "https://example.org/terms", "checked": "2026-12-01"}}
+    entry.update(over)
+    channel, reason = vdl_live.check_channel(entry)
+    assert channel is not None, reason
+    return channel
+
+
+class Player(unittest.TestCase):
+    def test_android_extras_are_live(self):
+        extras = vdl_live_player.live_extras(make_channel())
+        self.assertEqual((extras["uri"], extras["live"], extras["key"], extras["title"]),
+                         ("https://streams.example.org/live.m3u8", "1", "live:test-news", "Test News"))
+        self.assertTrue(all(isinstance(v, str) for v in extras.values()))
+
+    def test_desktop_player_choice(self):
+        ch = make_channel()
+        have = lambda *names: (lambda p: f"/usr/bin/{p}" if p in names else None)  # noqa: E731
+        self.assertEqual(vdl_live_player.desktop_command(ch, have("vlc", "mpv"))[0], "/usr/bin/mpv")
+        vlc = vdl_live_player.desktop_command(ch, have("vlc"))
+        self.assertEqual((vlc[0], vlc[-1]), ("/usr/bin/vlc", ch.stream))
+        self.assertIsNone(vdl_live_player.desktop_command(ch, have()))
+
+    def test_no_player_installed_says_what_to_do(self):
+        ch = make_channel()
+        real = vdl_live_player.desktop_command
+        vdl_live_player.desktop_command = lambda c, which=None: None
+        try:
+            if vdl_live_player.IS_ANDROID:
+                self.skipTest("desktop only")
+            ok, problem = vdl_live_player.play(ch)
+        finally:
+            vdl_live_player.desktop_command = real
+        self.assertFalse(ok)
+        self.assertIn("VLC", problem)
+
+    def test_refuses_a_non_https_stream(self):
+        ch = make_channel()
+        ch.stream = "http://streams.example.org/live.m3u8"   # (vdl_live never lets this through)
+        self.assertEqual(vdl_live_player.play(ch)[0], False)
+
+
+def run_check(*flags):
+    with tempfile.TemporaryDirectory() as home:
+        out = os.path.join(home, "live.json")
+        env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=os.path.join(home, ".config"),
+                   KIVY_HOME=os.path.join(home, ".kivy"), TZ="UTC", KIVY_NO_ARGS="1")
+        shots = os.environ.get("VDL_LIVE_SHOTS")
+        cmd = [sys.executable, os.path.join(HERE, "live_app_check.py"), out] + ([shots] if shots else []) + list(flags)
+        run = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=180)
+        data = json.load(open(out)) if os.path.exists(out) else {}
+    return run.returncode, run.stdout + run.stderr, data
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"),
+                     "needs a display (Kivy window)")
+class RealApp(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.code, cls.log, cls.out = run_check()
+        cls.steps = {s["name"]: s for s in cls.out.get("steps", [])}
+
+    def test_ran_cleanly(self):
+        self.assertEqual(self.code, 0, self.log[-4000:])
+        self.assertNotIn("Traceback", self.log, self.log[-4000:])
+        self.assertFalse(self.out.get("errors"))
+
+    def test_live_tv_is_its_own_destination(self):
+        self.assertEqual(self.steps["start"]["tab"], "collect")              # VDL still opens on Collect
+        self.assertEqual(self.steps["start"]["side_nav"],
+                         ["Collect", "Live TV", "Plan", "Activity", "Library", "Settings"])
+        live = self.steps["live"]
+        self.assertEqual((live["tab"], live["title"], live["page"]), ("live", "Live TV", "discover"))
+
+    def test_only_authorized_channels_are_listed(self):
+        rows = self.steps["live"]["rows"]
+        self.assertEqual(rows, ["Habari Test", "Science Test", "Local Only Test"])
+        self.assertNotIn("Not Authorized", rows)
+        self.assertNotIn("YouTube Test", rows)
+        self.assertEqual(self.steps["live"]["chips"], ["All", "News", "Science"])
+
+    def test_search_and_categories(self):
+        self.assertEqual(self.steps["search"]["found"], ["Science Test"])
+        self.assertEqual(self.steps["search"]["rows"], [])
+        self.assertIn("No channel matches", self.steps["search"]["message"])
+        self.assertEqual(self.steps["category"]["science"], ["Science Test"])
+        self.assertEqual(len(self.steps["category"]["rows"]), 3)               # tapped again: all
+
+    def test_channel_sheet_follow_and_following(self):
+        sheet = self.steps["sheet"]["sheet"]
+        self.assertEqual((sheet["name"], sheet["can_watch"], sheet["follow"]), ("Habari Test", True, True))
+        self.assertTrue(self.steps["follow"]["after"])
+        self.assertEqual(self.steps["following"]["rows"], ["Habari Test"])
+
+    def test_watch_and_latest(self):
+        watch = self.steps["watch"]
+        self.assertEqual(watch["played"], ["habari-test"])
+        latest = self.steps["latest"]
+        self.assertTrue(latest["sheet_closed_after_watch"])
+        # watched (and also new): listed once, under Recently watched
+        self.assertEqual(latest["sections"], ["RECENTLY WATCHED"])
+        self.assertEqual(latest["rows"], ["Habari Test"])
+
+    def test_broadcaster_region_limit_is_respected(self):
+        region = self.steps["region"]
+        self.assertFalse(region["can_watch"])
+        self.assertFalse(region["played_more"])
+        self.assertIn("ZZ", region["note"])
+
+    def test_phone_layout_and_back(self):
+        narrow = self.steps["narrow"]
+        self.assertFalse(narrow["wide"])
+        self.assertEqual(narrow["tab_buttons"], ["Collect", "Live TV", "Plan", "Activity", "Library"])
+        self.assertEqual((narrow["tab"], narrow["page"]), ("live", "discover"))  # remembers its page
+        self.assertEqual(self.out["back"], [True, "collect"])
+        self.assertTrue(self.out["store_file"])
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"),
+                     "needs a display (Kivy window)")
+class RealAppEmptyCatalogue(unittest.TestCase):
+    """What users see today: VDL's own list is empty until channels are authorized."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.code, cls.log, cls.out = run_check("--empty")
+        cls.steps = {s["name"]: s for s in cls.out.get("steps", [])}
+
+    def test_honest_empty_state(self):
+        self.assertEqual(self.code, 0, self.log[-4000:])
+        self.assertNotIn("Traceback", self.log)
+        live = self.steps["live"]
+        self.assertEqual((live["rows"], live["chips"]), ([], []))
+        self.assertIn("No channels yet", live["message"])
+        pages = self.steps["empty_pages"]["pages"]
+        self.assertIn("follow appear here", pages["following"]["message"])
+        self.assertIn("appear here", pages["latest"]["message"])
+        self.assertEqual(self.steps["narrow"]["tab"], "live")
+
+
+if __name__ == "__main__":
+    unittest.main()

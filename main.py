@@ -52,6 +52,7 @@ import vdl_thumbs  # noqa: E402
 import vdl_legacy  # noqa: E402
 import vdl_update  # noqa: E402
 import vdl_ui as ui  # noqa: E402
+import vdl_live_ui  # noqa: E402,F401  (v3.1: registers LiveView for the KV below)
 # Android glue (moved to vdl_android.py in v2.9.0; same names, same behaviour)
 from vdl_android import (SERVICE_WAIT_LIMIT, ServiceKeeper, _JAVA, android_abi,  # noqa: E402,F401
                          android_ask_notification_permission, android_background_service,
@@ -148,7 +149,7 @@ class AboutView(ModalView):
 ORDER = {core.WORKING: 0, core.MERGING: 0, core.QUEUED: 1, core.RETRY_WAIT: 2,
          core.WAITING_NETWORK: 2, core.PAUSED: 3, core.FAILED: 4, core.CANCELLED: 5}
 TITLES = {"collect": tr("Collect"), "activity": tr("Activity"), "library": tr("Library"),
-          "settings": tr("Settings"), "plan": tr("Plan")}
+          "settings": tr("Settings"), "plan": tr("Plan"), "live": tr("Live TV")}
 
 
 class RestoredBatch:
@@ -326,6 +327,8 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
             self._refresh_library()
         if name == "plan":                         # (v3.0 Phase 2)
             self.refresh_plan()
+        if name == "live":                         # (v3.1) Live TV keeps its own state
+            self.ids.live_view.refresh()
         if name in ("library", "plan"):            # (v3.0 Phase 3) files changed meanwhile?
             self.recheck_files()
 
@@ -669,6 +672,9 @@ class VDLApp(App):
         return False
 
     def on_stop(self):
+        live = getattr(getattr(self, "root_widget", None), "ids", {}).get("live_view")
+        if live is not None:
+            live.close()
         if self._link_listener is not None:
             self._link_listener.stop()
         scheduler = getattr(getattr(self, "root_widget", None), "scheduler", None)

@@ -197,7 +197,9 @@ V30_BEGIN = "# v3.0 Phase 1 (data safety) - begin"
 V30_END = "# v3.0 Phase 1 (data safety) - end"
 V30_PLAN_BEGIN = "# v3.0 Phase 2 (plan) - begin"
 V30_PLAN_END = "# v3.0 Phase 2 (plan) - end"
-V30_MARKS = {V30_BEGIN: V30_END, V30_PLAN_BEGIN: V30_PLAN_END}
+V31_LIVE_BEGIN = "# v3.1 (live) - begin"
+V31_LIVE_END = "# v3.1 (live) - end"
+V30_MARKS = {V30_BEGIN: V30_END, V30_PLAN_BEGIN: V30_PLAN_END, V31_LIVE_BEGIN: V31_LIVE_END}
 
 
 def without_v30_blocks(kv, only=None):
@@ -266,6 +268,13 @@ class V30Blocks(unittest.TestCase):
             "text: root.action2_label",
             "text: tr('Plan')",
             "text: tr('Plan')"])
+
+
+class V31LiveBlocks(unittest.TestCase):
+    def test_the_live_blocks_hold_only_the_live_tv_entries(self):
+        self.assertEqual(block_texts(extract_strings.kv_source(), V31_LIVE_BEGIN), [
+            "text: tr('Live TV')",
+            "text: tr('Live TV')"])
 
 
 class KvSameAsV280(unittest.TestCase):

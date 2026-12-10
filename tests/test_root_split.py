@@ -205,6 +205,10 @@ V30_PHASE3_IFS = {
     "missing and isinstance(entry, dict) and vdl_plan.can_download_again(entry)",     # _refresh_library
     "name in ('library', 'plan')",                                                    # show_tab: re-check files
 }
+# v3.1 (Live TV, its own destination): show_tab gains one statement that asks
+# the Live TV screen to refresh itself (Live TV keeps its state in LiveView).
+V31_LIVE_IFS = {"name == 'live'"}
+V30_PHASE3_IFS = V30_PHASE3_IFS | V31_LIVE_IFS
 V30_PHASE3_CALLS = {"self._redraw_open_screen()"}                                     # apply_player_results
 
 
@@ -337,9 +341,10 @@ def _without_plan_title(node):
     screen title); without it TITLES must be v2.8.0's."""
     if node.targets[0].id != "TITLES" or not isinstance(node.value, ast.Dict):
         return node
+    added = {("plan", "Plan"), ("live", "Live TV")}          # v3.0 Phase 2, v3.1 (Live TV)
     pairs = [(k, v) for k, v in zip(node.value.keys, node.value.values)
-             if not (isinstance(k, ast.Constant) and k.value == "plan"
-                     and isinstance(v, ast.Constant) and v.value == "Plan")]
+             if not (isinstance(k, ast.Constant) and isinstance(v, ast.Constant)
+                     and (k.value, v.value) in added)]
     node.value.keys, node.value.values = [k for k, _ in pairs], [v for _, v in pairs]
     return node
 

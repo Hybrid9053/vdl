@@ -5,8 +5,9 @@ Identity: near-black background, graphite surfaces, silver for primary actions
 and progress, white text, one restrained red for errors only. The icons are
 VDL's own simple line drawings (no icon font or third-party artwork).
 
-Three destinations - Collect (bring links in), Activity (in progress / needs
-attention) and Library (finished) - plus Settings behind the gear icon.
+Destinations - Collect (bring links in), Live TV (v3.1, vdl_live_ui.py), Plan
+(v3.0), Activity (in progress / needs attention) and Library (finished) - plus
+Settings behind the gear icon.
 Lists use RecycleView, so hundreds of downloads scroll smoothly.
 """
 
@@ -126,6 +127,9 @@ class LineIcon(Widget):
                 Line(points=P(12.5, 16) + P(20, 16), width=w)
                 Line(points=P(4, 9) + P(20, 9), width=w)
                 Line(points=P(4, 4) + P(20, 4), width=w)
+            elif k == "live":              # v3.1: a screen with an antenna (Live TV)
+                Line(rounded_rectangle=(*P(3, 4), 18 * u, 12 * u, 2 * u), width=w)
+                Line(points=P(8, 21) + P(12, 16.5) + P(16, 21), width=w)
             elif k == "more":              # v3.0 Phase 2: three dots (a row's menu)
                 for y in (5, 12, 19):
                     Ellipse(pos=(cx - 1.6 * u, cy + (y - 12) * u - 1.6 * u), size=(3.2 * u, 3.2 * u))
@@ -1222,6 +1226,13 @@ KV = """
         kind: 'collect'
         active: root.tab == 'collect'
         on_release: root.owner.show_tab('collect')
+    # v3.1 (live) - begin
+    NavItem:
+        text: tr('Live TV')
+        kind: 'live'
+        active: root.tab == 'live'
+        on_release: root.owner.show_tab('live')
+    # v3.1 (live) - end
     # v3.0 Phase 2 (plan) - begin
     NavItem:
         text: tr('Plan')
@@ -1417,6 +1428,12 @@ KV = """
                             opacity: 0 if root.collect_data else 1
 
             # ---------------- ACTIVITY
+            # v3.1 (live) - begin
+            Screen:
+                name: 'live'
+                LiveView:
+                    id: live_view
+            # v3.1 (live) - end
             # v3.0 Phase 2 (plan) - begin
             Screen:
                 name: 'plan'
@@ -1850,6 +1867,13 @@ KV = """
                 kind: 'collect'
                 active: root.tab == 'collect'
                 on_release: root.show_tab('collect')
+            # v3.1 (live) - begin
+            TabButton:
+                text: tr('Live TV')
+                kind: 'live'
+                active: root.tab == 'live'
+                on_release: root.show_tab('live')
+            # v3.1 (live) - end
             # v3.0 Phase 2 (plan) - begin
             TabButton:
                 text: tr('Plan')
