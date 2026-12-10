@@ -13,8 +13,9 @@ Every channel is checked here when the catalogue is read, so a mistake in the
 data file can never put an unauthorized stream on screen.
 
 Channel data (this module), the user's Following / recently watched
-(vdl_live_store.py) and programme data (none yet: no licensed TV guide was found)
-are kept apart.
+(vdl_live_store.py) and programme data (vdl_epg.py, only from real published
+guides: an optional "guide": {"url": https, "id": guide id} on a channel) are
+kept apart.
 """
 
 import datetime
@@ -36,7 +37,7 @@ class Channel:
     """One listed channel (read-only once made)."""
     __slots__ = ("id", "name", "country", "languages", "categories", "logo", "stream", "website",
                  "description", "regions", "added", "evidence", "checked", "has_guide",
-                 "source_name", "tvg_id")
+                 "source_name", "tvg_id", "guide_url", "source_id")
 
     def __init__(self, **kw):
         for name in self.__slots__:
@@ -132,6 +133,15 @@ def check_channel(entry):
     regions = entry.get("regions") or []
     if not isinstance(regions, list) or not all(isinstance(r, str) and _REGION.match(r) for r in regions):
         return None, "bad regions"
+    guide = entry.get("guide") or {}
+    if not isinstance(guide, dict):
+        return None, "bad guide"
+    guide_url, guide_id = guide.get("url") or "", guide.get("id") or ""
+    if guide_url or guide_id:
+        if not _https(guide_url) or _is_youtube(guide_url):
+            return None, "guide is not https"
+        if not isinstance(guide_id, str) or not guide_id.strip():
+            return None, "guide has no id"
     added = entry.get("added") or checked
     if not isinstance(added, str) or not _DATE.match(added):
         return None, "bad date added"
@@ -139,7 +149,8 @@ def check_channel(entry):
                    languages=languages, categories=categories, logo=logo, stream=stream,
                    website=website, description=str(entry.get("description") or "").strip(),
                    regions=tuple(regions), added=added, evidence=evidence, checked=checked,
-                   has_guide=False), None
+                   has_guide=bool(guide_url), tvg_id=guide_id.strip() if guide_url else "",
+                   guide_url=guide_url), None
 
 
 class Catalogue:
@@ -192,7 +203,8 @@ def user_channel(entry, source_name=""):
                    categories=[entry["group"]] if entry.get("group") else [],
                    logo=entry.get("logo", ""), stream=entry["url"], website="",
                    description="", regions=(), added=None, evidence=None, checked=None,
-                   has_guide=False, source_name=source_name, tvg_id=entry.get("tvg_id", ""))
+                   has_guide=False, source_name=source_name, tvg_id=entry.get("tvg_id", ""),
+                   source_id=entry.get("source_id"))
 
 
 def load_bundled():

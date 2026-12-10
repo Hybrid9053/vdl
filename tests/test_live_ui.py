@@ -171,13 +171,36 @@ class RealApp(unittest.TestCase):
         self.assertEqual(added["rows"], ["My News", "My Music"])               # rtmp entry skipped
         mine = self.steps["my_channel"]
         self.assertIn("Home playlist", mine["note"])
-        self.assertEqual(len(mine["played"]), 2)                                # + the catalogue one
+        self.assertEqual(len(mine["played"]), 3)                                # + catalogue one, + from the guide
         self.assertTrue(mine["played"][-1].startswith("my:"))
         self.assertEqual(self.steps["my_following"]["following"], ["My News", "Habari Test"])
         self.assertEqual(self.steps["my_following"]["rows"], ["My News", "Habari Test"])   # Latest
         removed = self.steps["removed"]
         self.assertEqual((removed["before"], removed["after"]), (["Home playlist"], []))
         self.assertEqual(removed["rows"], ["Habari Test"])                      # its follow went too
+
+    def test_guide(self):
+        none = self.steps["no_guide"]
+        self.assertEqual((none["has_guide"], none["now_text"], none["next_text"], none["guide_button"]),
+                         (False, "", "", 0))
+        sheet = self.steps["guide_sheet"]
+        self.assertTrue(sheet["has_guide"])
+        self.assertIn("Morning Report", sheet["now_text"])
+        self.assertTrue(sheet["now_text"].startswith("Now"))
+        self.assertIn("Midday Music", sheet["next_text"])
+        phone = self.steps["guide_sheet_phone"]
+        self.assertTrue(phone["inside"], phone["buttons"])
+        for text, width, needed in phone["buttons"]:
+            self.assertGreaterEqual(width, needed, f"{text!r} is cut off on a phone")
+        page = self.steps["guide_page"]
+        self.assertEqual((page["page"], page["guide_title"], page["live_tab"], page["sheet_open"],
+                          page["search_visible"]), ("guide", "My News", "sources", False, False))
+        self.assertEqual([r[0] for r in page["guide_rows"]], ["Morning Report", "Midday Music", "Evening Debate"])
+        self.assertEqual([r[1] for r in page["guide_rows"]], [True, False, False])
+        self.assertIn("TIME ZONE", page["footer"][-1])
+        back = self.steps["guide_back"]
+        self.assertEqual((back["page"], back["rows"]), ("source", ["My News", "My Music"]))
+        self.assertTrue(back["played"][-1].startswith("my:"))                    # Watch live on the guide
 
     def test_phone_layout_and_back(self):
         narrow = self.steps["narrow"]

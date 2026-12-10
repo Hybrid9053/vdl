@@ -9,7 +9,9 @@ place: the lists here, a channel in its sheet, playback in the player screen.
 
 Channels come from vdl_live (VDL's catalogue: owner-approved, class "A", never
 YouTube) and from the user's own sources (vdl_sources / vdl_live_store, which
-also keeps Following and recently watched).
+also keeps Following and recently watched). Programme information comes only
+from real guides (vdl_epg); without one, nothing is shown - never made up.
+The guide has its own page, apart from the lists and from the player.
 """
 
 import os
@@ -30,7 +32,10 @@ import vdl_live
 import vdl_ui as ui
 from vdl_i18n import tr
 
-PAGES = ("discover", "following", "latest", "sources", "source")
+PAGES = ("discover", "following", "latest", "sources", "source", "guide")
+TABS = {"discover": "discover", "following": "following", "latest": "latest",
+        "sources": "sources", "source": "sources"}           # the guide keeps the tab it came from
+GUIDE_CHECK = 3600              # look for guides that are due at most this often
 SHOW_ROWS = 300                 # rows drawn at once (a search finds the rest of a big playlist)
 
 
@@ -66,6 +71,18 @@ def when(ts, now=None):
     if days == 1:
         return tr("updated yesterday")
     return tr("updated {days} days ago", days=days)
+
+
+def clock(ts, now=None):
+    """'19:00', or 'Tue 19:00' when not today (this device's time zone)."""
+    t, today = time.localtime(ts), time.localtime(now or time.time())
+    hm = time.strftime("%H:%M", t)
+    return hm if t[:3] == today[:3] else time.strftime("%a ", t) + hm
+
+
+def programme_line(p, now=None):
+    """'19:00 - 20:00' for a programme."""
+    return f"{clock(p['start'], now)} - {time.strftime('%H:%M', time.localtime(p['stop']))}"
 
 
 class LiveTab(ButtonBehavior, Label):
@@ -109,6 +126,17 @@ class ChannelSheet(ModalView):
     following = BooleanProperty(False)
     note = StringProperty("")             # e.g. only plays in some countries
     can_watch = BooleanProperty(True)
+    now_text = StringProperty("")         # from the channel's guide only; '' when unknown
+    next_text = StringProperty("")
+    has_guide = BooleanProperty(False)
+
+
+class GuideRow(BoxLayout):
+    """One programme on the guide page."""
+    when = StringProperty("")
+    title = StringProperty("")
+    desc = StringProperty("")
+    current = BooleanProperty(False)
 
 
 class AddSourceSheet(ModalView):
@@ -129,12 +157,19 @@ class LiveView(BoxLayout):
     source_title = StringProperty("")
     source_can_refresh = BooleanProperty(False)
     busy = StringProperty("")              # e.g. "Updating..." on a source's page
+    tab = StringProperty("discover")       # the tab shown as selected
+    guide_channel = StringProperty("")     # the channel on the guide page
+    guide_title = StringProperty("")
+    guide_back = StringProperty("discover")
 
     def __init__(self, **kw):
         super().__init__(**kw)
         self.catalogue = None
         self.store = None
+        self.guides = None
         self.region = ""
+        self._guides_checked = 0
+        self._guides_running = False
         self._search = Clock.create_trigger(lambda dt: self.show(), 0.25)
 
     # ----- data
@@ -153,6 +188,14 @@ class LiveView(BoxLayout):
                     self.store = vdl_live_store.LiveStore(folder)
                 except Exception as e:
                     print("VDL: Live TV following/recent not available:", repr(e))
+        if self.guides is None:
+            folder = getattr(App.get_running_app(), "user_data_dir", None)
+            if folder:
+                try:
+                    import vdl_epg
+                    self.guides = vdl_epg.GuideStore(folder)
+                except Exception as e:
+                    print("VDL: Live TV guide not available:", repr(e))
 
     def _following(self):
         return set(self.store.following()) if self.store else set()
@@ -178,10 +221,13 @@ class LiveView(BoxLayout):
         if self.category not in self.categories:
             self.category = ""
         self.show()
+        if time.time() - self._guides_checked >= GUIDE_CHECK:
+            self.update_guides()
 
     def set_page(self, page):
         if page in PAGES:
             self.page = page
+            self.tab = TABS.get(page, self.tab)
             self.show()
 
     def set_query(self, text):
@@ -242,6 +288,8 @@ class LiveView(BoxLayout):
             self.message = "" if sources else tr("Add your own playlists (M3U / M3U8) or stream "
                                                  "addresses here.\n\nAdd only sources you have the "
                                                  "right to watch.")
+        elif self.page == "guide":
+            self._show_guide(box)
         else:                                              # one of the user's sources
             src = self.store.source(self.source_id) if self.store else None
             if src is None:
@@ -284,6 +332,77 @@ class LiveView(BoxLayout):
             chip.bind(on_release=lambda w, c=cat: self.set_category(c))
             chips.add_widget(chip)
 
+    # ----- programme guide
+    def guide_urls(self, channel):
+        """The guides that may describe this channel: its own (catalogue) or its source's."""
+        if channel.mine:
+            src = self.store.source(channel.source_id) if self.store and channel.source_id else None
+            return src["epg"] if src else []
+        return [channel.guide_url] if channel.guide_url else []
+
+    def schedule(self, channel, limit=40):
+        if not self.guides or not channel.tvg_id:
+            return []
+        try:
+            return self.guides.schedule(channel.tvg_id, self.guide_urls(channel), limit=limit)
+        except Exception as e:
+            print("VDL: reading the guide failed:", repr(e))
+            return []
+
+    def update_guides(self, only=None, force=False):
+        """Read due guides in the background (never on Kivy's thread)."""
+        if self._guides_running or not self.store or not self.guides:
+            return
+        self._guides_running, self._guides_checked = True, time.time()
+
+        def work():
+            import vdl_sources
+            try:
+                problems = vdl_sources.update_guides(self.store, self.guides, self.catalogue,
+                                                     only=only, force=force)
+                for url, problem in problems:
+                    print(f"VDL: guide {url}: {problem}")
+            except Exception as e:
+                print("VDL: updating guides failed:", repr(e))
+            finally:
+                self._guides_done()
+        threading.Thread(target=work, daemon=True).start()
+
+    @mainthread
+    def _guides_done(self):
+        self._guides_running = False
+        if self.page == "guide":
+            self.show()
+
+    def open_guide(self, cid, sheet=None):
+        channel = self.channel(cid)
+        if channel is None:
+            return
+        if sheet is not None:
+            sheet.dismiss()
+        self.guide_back = self.tab
+        self.guide_channel, self.guide_title = cid, channel.name
+        self.set_page("guide")
+
+    def close_guide(self):
+        self.set_page(self.guide_back if self.guide_back != "sources" or not self.source_id
+                      else "source")
+
+    def _show_guide(self, box):
+        channel = self.channel(self.guide_channel)
+        items = self.schedule(channel) if channel else []
+        for p in items:
+            box.add_widget(GuideRow(when=(tr("On now") + "  ·  " if p["now"] else "") + programme_line(p),
+                                    title=p["title"], desc=p["desc"], current=p["now"]))
+        if items:
+            from urllib.parse import urlparse
+            hosts = ", ".join(dict.fromkeys(urlparse(u).hostname or "" for u in self.guide_urls(channel)))
+            box.add_widget(self._section(tr("TIMES IN THIS DEVICE'S TIME ZONE  ·  GUIDE: {hosts}",
+                                            hosts=hosts.upper())))
+            self.message = ""
+        else:
+            self.message = tr("No programme information for this channel right now.")
+
     # ----- a channel
     def open_channel(self, cid):
         channel = self.channel(cid)
@@ -294,10 +413,17 @@ class LiveView(BoxLayout):
                                    regions=", ".join(channel.regions))
         if channel.mine:
             note = tr("From your source \"{name}\".", name=channel.source_name)
+        items = self.schedule(channel, limit=3)
+        current = items[0] if items and items[0]["now"] else None
+        upcoming = next((p for p in items if not p["now"]), None)
         sheet = ChannelSheet(view=self, channel_id=cid, name=channel.name, sub=channel_sub(channel),
                              description=channel.description, logo=channel.logo,
                              following=bool(self.store and self.store.is_following(cid)),
-                             note=note, can_watch=plays)
+                             note=note, can_watch=plays, has_guide=bool(items),
+                             now_text=(tr("Now") + "  " + programme_line(current) + "  " + current["title"])
+                             if current else "",
+                             next_text=(tr("Next") + "  " + clock(upcoming["start"]) + "  " + upcoming["title"])
+                             if upcoming else "")
         sheet.open()
         return sheet
 
@@ -310,19 +436,24 @@ class LiveView(BoxLayout):
         self.show()
 
     def watch(self, sheet):
-        channel = self.channel(sheet.channel_id)
+        if self.watch_channel(sheet.channel_id):
+            sheet.dismiss()
+
+    def watch_channel(self, cid):
+        """Hand the channel to the live player. -> True when it started."""
+        channel = self.channel(cid)
         if channel is None or not channel.plays_in(self.region):
-            return
+            return False
         import vdl_live_player
         ok, problem = vdl_live_player.play(channel)
         if ok:
             if self.store:
                 self.store.watched(channel.id)
-            sheet.dismiss()
             if self.page == "latest":
                 self.show()
         else:
             self._say(problem)
+        return ok
 
     def _say(self, text):
         root = ui.app_root()
@@ -387,6 +518,8 @@ class LiveView(BoxLayout):
             try:
                 sid, playlist = vdl_sources.add(self.store, address, name, is_file=is_file)
                 self._added(sheet, sid, playlist, "")
+                if playlist["epg"]:
+                    self._later(lambda: self.update_guides(only=playlist["epg"], force=True))
             except vdl_sources.PlaylistError as e:
                 self._added(sheet, None, None, str(e))
             except Exception as e:
@@ -420,14 +553,20 @@ class LiveView(BoxLayout):
         def work():
             import vdl_sources
             try:
-                vdl_sources.refresh(self.store, sid)
+                playlist = vdl_sources.refresh(self.store, sid)
                 self._refreshed("")
+                if playlist["epg"]:
+                    self._later(lambda: self.update_guides(only=playlist["epg"], force=True))
             except vdl_sources.PlaylistError as e:
                 self._refreshed(str(e))
             except Exception as e:
                 print("VDL: updating a source failed:", repr(e))
                 self._refreshed(tr("VDL couldn't update this source."))
         threading.Thread(target=work, daemon=True).start()
+
+    @mainthread
+    def _later(self, fn):
+        fn()
 
     @mainthread
     def _refreshed(self, problem):
@@ -442,6 +581,13 @@ class LiveView(BoxLayout):
         def remove():
             if self.store:
                 self.store.remove_source(sid)
+                if self.guides:
+                    import vdl_sources
+                    try:
+                        self.guides.keep_only(vdl_sources.guide_wanted(self.store, self.catalogue))
+                    except Exception as e:
+                        print("VDL: tidying guides failed:", repr(e))
+            self.source_id = 0
             self.set_page("sources")
             self._say(tr("Removed \"{name}\"", name=name))
         if root is None:
@@ -455,6 +601,9 @@ class LiveView(BoxLayout):
         if self.store:
             self.store.close()
             self.store = None
+        if self.guides:
+            self.guides.close()
+            self.guides = None
 
 
 def desktop_pick_file():
@@ -759,6 +908,44 @@ KV = """
             height: self.texture_size[1] if root.description else 0
             halign: 'left'
         Label:
+            text: root.now_text
+            font_size: '13sp'
+            bold: True
+            color: hexc(ui.WHITE)
+            text_size: self.width, None
+            size_hint_y: None
+            height: self.texture_size[1] if root.now_text else 0
+            opacity: 1 if root.now_text else 0
+            shorten: True
+            shorten_from: 'right'
+            max_lines: 1
+            halign: 'left'
+        Label:
+            text: root.next_text
+            font_size: '12sp'
+            color: hexc(ui.MUTED)
+            text_size: self.width, None
+            size_hint_y: None
+            height: self.texture_size[1] if root.next_text else 0
+            opacity: 1 if root.next_text else 0
+            shorten: True
+            shorten_from: 'right'
+            max_lines: 1
+            halign: 'left'
+        BoxLayout:
+            size_hint_y: None
+            height: dp(40) if root.has_guide else 0
+            opacity: 1 if root.has_guide else 0
+            disabled: not root.has_guide
+            FlatButton:
+                text: tr('Guide')
+                style: 'ghost'
+                font_size: '13sp'
+                size_hint_x: None
+                width: dp(120)
+                on_release: root.view.open_guide(root.channel_id, root)
+            Widget:
+        Label:
             text: root.note
             font_size: '12sp'
             color: hexc(ui.SILVER_DIM)
@@ -782,6 +969,54 @@ KV = """
                 width: dp(130)
                 on_release: root.view.toggle_follow(root)
 
+<GuideRow>:
+    orientation: 'vertical'
+    size_hint_y: None
+    height: dp(64) + (guide_desc.height if root.desc else 0)
+    padding: dp(16), dp(12)
+    spacing: dp(2)
+    canvas.before:
+        Color:
+            rgba: hexc(ui.SURFACE2) if root.current else hexc(ui.SURFACE)
+        RoundedRectangle:
+            pos: self.x, self.y + dp(3)
+            size: self.width, self.height - dp(6)
+            radius: [dp(12)]
+    Label:
+        text: root.when
+        font_size: '12sp'
+        bold: root.current
+        color: hexc(ui.SILVER) if root.current else hexc(ui.MUTED)
+        size_hint_y: None
+        height: dp(18)
+        text_size: self.size
+        halign: 'left'
+        valign: 'middle'
+    Label:
+        text: root.title
+        bold: True
+        font_size: '15sp'
+        color: hexc(ui.WHITE)
+        size_hint_y: None
+        height: dp(22)
+        text_size: self.size
+        shorten: True
+        shorten_from: 'right'
+        halign: 'left'
+        valign: 'middle'
+    Label:
+        id: guide_desc
+        text: root.desc
+        font_size: '12sp'
+        color: hexc(ui.MUTED)
+        text_size: self.width, None
+        size_hint_y: None
+        height: min(self.texture_size[1], dp(48)) if root.desc else 0
+        max_lines: 3
+        shorten: True
+        shorten_from: 'right'
+        halign: 'left'
+
 <LiveView>:
     orientation: 'vertical'
     padding: (max(dp(12), (self.width - dp(820)) / 2) if self.width > dp(900) else dp(12)), 0, (max(dp(12), (self.width - dp(820)) / 2) if self.width > dp(900) else dp(12)), dp(4)
@@ -791,19 +1026,19 @@ KV = """
         height: dp(40)
         LiveTab:
             text: tr('Discover')
-            active: root.page == 'discover'
+            active: root.tab == 'discover'
             on_release: root.set_page('discover')
         LiveTab:
             text: tr('Following')
-            active: root.page == 'following'
+            active: root.tab == 'following'
             on_release: root.set_page('following')
         LiveTab:
             text: tr('Latest')
-            active: root.page == 'latest'
+            active: root.tab == 'latest'
             on_release: root.set_page('latest')
         LiveTab:
             text: tr('My Sources')
-            active: root.page in ('sources', 'source')
+            active: root.tab == 'sources'
             on_release: root.set_page('sources')
         Widget:
     TextInput:
@@ -871,6 +1106,34 @@ KV = """
             size_hint_x: None
             width: dp(96)
             on_release: root.remove_source()
+    BoxLayout:
+        size_hint_y: None
+        height: dp(46) if root.page == 'guide' else 0
+        opacity: 1 if root.page == 'guide' else 0
+        disabled: root.page != 'guide'
+        spacing: dp(8)
+        IconButton:
+            kind: 'back'
+            tint: hexc(ui.SILVER)
+            size_hint_x: None
+            width: dp(40)
+            on_release: root.close_guide()
+        Label:
+            text: root.guide_title
+            bold: True
+            font_size: '16sp'
+            color: hexc(ui.WHITE)
+            text_size: self.size
+            shorten: True
+            shorten_from: 'right'
+            halign: 'left'
+            valign: 'middle'
+        FlatButton:
+            text: tr('Watch live')
+            style: 'primary'
+            size_hint_x: None
+            width: dp(120)
+            on_release: root.watch_channel(root.guide_channel)
     ScrollView:
         size_hint_y: None
         height: dp(36) if (root.page == 'discover' and root.categories) else 0

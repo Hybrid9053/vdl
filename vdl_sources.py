@@ -12,6 +12,7 @@ import os
 import urllib.error
 import urllib.request
 
+import vdl_epg
 import vdl_m3u
 from vdl_m3u import PlaylistError
 
@@ -19,7 +20,7 @@ TIMEOUT = 20
 USER_AGENT = "VDL (Live TV playlist)"
 
 
-def fetch(url, timeout=TIMEOUT, limit=vdl_m3u.MAX_BYTES):
+def fetch(url, timeout=TIMEOUT, limit=vdl_m3u.MAX_BYTES, too_large="This playlist is too large (more than 8 MB)."):
     """The bytes at `url` (http/https only, at most `limit`). Raises PlaylistError with a reason."""
     problem = vdl_m3u.stream_problem(url)
     if problem:
@@ -51,7 +52,7 @@ def fetch(url, timeout=TIMEOUT, limit=vdl_m3u.MAX_BYTES):
         raise PlaylistError(f"VDL couldn't reach this address ({_short(reason)}). "
                             "Check the address and your connection.") from None
     if len(data) > limit:
-        raise PlaylistError("This playlist is too large (more than 8 MB).")
+        raise PlaylistError(too_large)
     return data
 
 
@@ -112,3 +113,48 @@ def refresh(store, sid):
         raise
     store.replace_channels(sid, playlist["channels"], playlist["epg"])
     return playlist
+
+
+# ----- programme guides (EPG)
+def guide_wanted(store, catalogue=None):
+    """{guide address: {guide ids needed (lower case)}} for every source and catalogue channel.
+    A guide that none of its channels has an id for is not needed (nothing could match)."""
+    wanted = {}
+    for src in store.sources() if store else []:
+        ids = {c["tvg_id"].lower() for c in store.source_channels(src["id"]) if c["tvg_id"]}
+        if ids:
+            for url in src["epg"]:
+                wanted.setdefault(url, set()).update(ids)
+    for channel in (catalogue.channels if catalogue else []):
+        if channel.guide_url and channel.tvg_id:
+            wanted.setdefault(channel.guide_url, set()).add(channel.tvg_id.lower())
+    return wanted
+
+
+def _guide_fetch(url, limit):
+    return fetch(url, timeout=60, limit=limit, too_large="The guide is too large.")
+
+
+def update_guides(store, guides, catalogue=None, only=None, force=False, now=None, fetcher=None):
+    """Read the guides that are due (or all of `only`, a list of addresses, when force).
+    Keeps a guide's old programmes when reading it fails. -> [(address, problem)]."""
+    wanted = guide_wanted(store, catalogue)
+    guides.keep_only(wanted)
+    guides.drop_old(now)
+    problems = []
+    for url, ids in wanted.items():
+        if only is not None and url not in only:
+            continue
+        if not force and not guides.due(url, now):
+            continue
+        try:
+            guide = vdl_epg.read_guide(url, ids, fetcher or _guide_fetch, now)
+            guides.save(url, guide, now)
+        except (PlaylistError, vdl_epg.GuideError) as e:
+            guides.set_problem(url, str(e), now)
+            problems.append((url, str(e)))
+        except Exception as e:                          # never let a guide break Live TV
+            print("VDL: reading a guide failed:", repr(e))
+            guides.set_problem(url, "VDL couldn't read this guide.", now)
+            problems.append((url, "VDL couldn't read this guide."))
+    return problems

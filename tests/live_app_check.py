@@ -57,17 +57,32 @@ if not EMPTY:
 import http.server  # noqa: E402
 import threading  # noqa: E402
 
-PLAYLIST = ("#EXTM3U\n#EXTINF:-1 group-title=\"News\",My News\nhttps://tv.example.org/news.m3u8\n"
+def playlist():
+    return (f"#EXTM3U url-tvg=\"{BASE}/guide.xml\"\n"
+            "#EXTINF:-1 tvg-id=\"news.test\" group-title=\"News\",My News\nhttps://tv.example.org/news.m3u8\n"
             "#EXTINF:-1,My Music\nhttps://tv.example.org/music.m3u8\n"
             "#EXTINF:-1,Not usable\nrtmp://tv.example.org/x\n").encode()
 
 
+def guide():
+    """A made-up XMLTV guide around the current time (only for My News)."""
+    import time
+    def t(minutes):
+        return time.strftime("%Y%m%d%H%M%S +0000", time.gmtime(time.time() + minutes * 60))
+    shows = [(-30, 30, "Morning Report", "Made-up headlines for the test."), (30, 90, "Midday Music", ""),
+             (90, 150, "Evening Debate", "A made-up debate.")]
+    body = "".join(f'<programme start="{t(a)}" stop="{t(b)}" channel="news.test"><title>{n}</title>'
+                   f'<desc>{d}</desc></programme>' for a, b, n, d in shows)
+    return ('<?xml version="1.0"?><!DOCTYPE tv SYSTEM "xmltv.dtd"><tv><channel id="news.test">'
+            f'<display-name>My News</display-name></channel>{body}</tv>').encode()
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/mine.m3u":
+        if self.path in ("/mine.m3u", "/guide.xml"):
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(PLAYLIST)
+            self.wfile.write(playlist() if self.path == "/mine.m3u" else guide())
         else:
             self.send_response(404)
             self.end_headers()
@@ -125,7 +140,9 @@ class LiveCheck(main.VDLApp):
         self.steps = [self.s_start, self.s_open_live, self.s_search, self.s_category, self.s_sheet,
                       self.s_follow, self.s_following, self.s_watch, self.s_latest, self.s_region,
                       self.s_sources, self.s_add_bad, self.s_add_bad_wait, self.s_add_good,
-                      self.s_add_good_wait, self.s_my_channel, self.s_my_following, self.s_remove,
+                      self.s_add_good_wait, self.s_no_guide, self.s_guide_sheet, self.s_guide_sheet_phone,
+                      self.s_guide_open, self.s_guide_page,
+                      self.s_guide_back, self.s_my_channel, self.s_my_following, self.s_remove,
                       self.s_narrow, self.s_narrow_sources, self.s_back, self.s_end]
         if EMPTY:
             self.steps = [self.s_start, self.s_open_live, self.s_empty_pages, self.s_narrow, self.s_end]
@@ -137,6 +154,8 @@ class LiveCheck(main.VDLApp):
             step()
         except Exception as e:
             self.out.setdefault("errors", []).append(f"{step.__name__}: {e!r}")
+            with open(OUT, "w") as f:                # what was seen so far, for the failure report
+                json.dump(self.out, f, indent=1, ensure_ascii=False)
             raise
         if self.steps:
             Clock.schedule_once(self.next_step, 1.0)
@@ -266,6 +285,54 @@ class LiveCheck(main.VDLApp):
 
     def s_add_good_wait(self):
         self.record("added", source_title=self.live.source_title, sheet_open=self.add_sheet() is not None)
+
+    def open_row(self, name):
+        press(next(w for w in self.live.ids.live_box.children if getattr(w, "name", "") == name))
+        return self.sheet()
+
+    def s_no_guide(self):
+        sheet = self.open_row("My Music")                  # no guide id: nothing shown, nothing guessed
+        self.record("no_guide", has_guide=sheet.has_guide, now_text=sheet.now_text,
+                    next_text=sheet.next_text, guide_button=find(sheet, ui.FlatButton, "Guide").parent.height)
+        sheet.dismiss()
+
+    def s_guide_sheet(self):
+        sheet = self.open_row("My News")
+        self.record("guide_sheet", has_guide=sheet.has_guide, now_text=sheet.now_text, next_text=sheet.next_text)
+
+    def s_guide_sheet_phone(self):
+        Window.size = (dp(360), dp(740))
+        self.r._check_wide()
+        Clock.schedule_once(lambda dt: self._sheet_fit(), 0.3)
+
+    def _sheet_fit(self):
+        sheet = self.sheet()
+        buttons = [w for w in sheet.walk(restrict=True) if isinstance(w, ui.FlatButton) and w.width > 0]
+        self.record("guide_sheet_phone", buttons=[(b.text, round(b.width / dp(1)),
+                                                   round(b.texture_size[0] / dp(1))) for b in buttons],
+                    inside=all(b.x >= sheet.x - 1 and b.right <= sheet.right + 1 for b in buttons))
+
+    def s_guide_open(self):
+        Window.size = (dp(1180), dp(800))
+        self.r._check_wide()
+        press(find(self.sheet(), ui.FlatButton, "Guide"))
+
+    def s_guide_page(self):
+        rows = [(w.title, w.current, w.desc) for w in reversed(self.live.ids.live_box.children)
+                if isinstance(w, vdl_live_ui.GuideRow)]
+        self.record("guide_page", guide_rows=rows, guide_title=self.live.guide_title,
+                    live_tab=self.live.tab, sheet_open=self.sheet() is not None,
+                    search_visible=self.live.ids.live_search.opacity > 0,
+                    footer=[getattr(w, "text", "") for w in reversed(self.live.ids.live_box.children)
+                            if not isinstance(w, vdl_live_ui.GuideRow)])
+        press(find(self.live, ui.FlatButton, "Watch live"))
+
+    def s_guide_back(self):
+        played = list(PLAYED)
+        back = [w for w in self.live.walk(restrict=True) if isinstance(w, ui.IconButton)
+                and getattr(w, "kind", "") == "back" and w.parent.opacity > 0 and not w.disabled][0]
+        press(back)
+        self.record("guide_back", played=played)
 
     def s_my_channel(self):
         row = next(w for w in self.live.ids.live_box.children if getattr(w, "name", "") == "My News")
