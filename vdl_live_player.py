@@ -8,7 +8,10 @@ so the stream opens in a media player that can play live streams - mpv, VLC,
 Celluloid or ffplay - when one is installed.
 
 Only channels from vdl_live (owner-approved, class "A", https, never YouTube)
-reach this module; the stream address is checked again here anyway.
+and the user's own sources reach this module; the address is checked again here.
+On a computer the stream is first asked for (check_stream, a few KB) so that a
+refused, missing or unreachable channel gets a clear message in VDL instead of
+an error inside another program. Android's player screen explains its own errors.
 """
 
 import os
@@ -58,6 +61,44 @@ def desktop_command(channel, which=shutil.which):
     return None
 
 
+CHECK_TIMEOUT = 10
+
+
+def check_stream(url, timeout=CHECK_TIMEOUT):
+    """'' when the stream answers like a stream (or can't be judged), else what to tell the user.
+    Blocks: call it off Kivy's thread."""
+    import urllib.error
+    import urllib.request
+    context = None
+    if url.startswith("https://"):
+        try:
+            import vdl_core
+            context = vdl_core.ssl_context()
+        except Exception:
+            context = None
+    request = urllib.request.Request(url, headers={"User-Agent": "VDL (Live TV)"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
+            kind = (response.headers.get("Content-Type") or "").lower()
+            head = response.read(4096)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 451):
+            return tr("The broadcaster refused this stream. It may only play in some countries, "
+                      "or need a subscription.")
+        if e.code in (404, 410):
+            return tr("This channel's stream address no longer works.")
+        return tr("This channel is not available right now (HTTP {code}). Try again later.", code=e.code)
+    except (TimeoutError, OSError, ValueError) as e:
+        reason = getattr(e, "reason", e)
+        if isinstance(reason, TimeoutError) or "timed out" in str(reason):
+            return tr("The channel didn't answer. Try again later.")
+        return tr("VDL couldn't reach this channel. Check your internet connection and try again.")
+    text = head.lstrip(b"\xef\xbb\xbf \r\n\t")[:200].lower()
+    if "text/html" in kind or text.startswith((b"<!doctype html", b"<html")):
+        return tr("This address is a web page, not a video stream.")
+    return ""
+
+
 def _safe_stream(url):
     """https for VDL's catalogue; the user's own sources may also be http."""
     p = urlparse(url or "")
@@ -70,8 +111,8 @@ def play(channel):
                                             and not channel.stream.startswith("https://")):
         return False, tr("This channel can't be played.")
     if IS_ANDROID and channel.stream.startswith("http://"):
-        return False, tr("Android plays only secure streams (https://), and this channel's address "
-                         "starts with http://. Ask the provider for an https:// address.")
+        return False, tr("Android plays only secure (https://) streams. This channel's address "
+                         "starts with http://.")
     if IS_ANDROID:
         try:
             from jnius import autoclass

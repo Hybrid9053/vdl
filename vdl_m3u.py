@@ -82,7 +82,7 @@ def parse(text, address=""):
         problem = stream_problem(address)
         if problem:
             raise PlaylistError(f"This stream can't be added: {problem}.")
-        name = _clean(urlparse(address).path.rsplit("/", 1)[-1]) or _clean(urlparse(address).hostname)
+        name = stream_name(address)
         return {"kind": "stream", "channels": [_entry(name, address, {})], "epg": [], "skipped": []}
 
     tagged = any(line.startswith(("#EXTM3U", "#EXTINF")) for line in lines)
@@ -128,6 +128,20 @@ def parse(text, address=""):
                                 f"({skipped[0][1]}).")
         raise PlaylistError("This is not a channel list (no #EXTINF entries).")
     return {"kind": "list", "channels": channels, "epg": epg, "skipped": skipped}
+
+
+_GENERIC = {"", "index", "playlist", "master", "live", "stream", "chunklist", "manifest", "main", "mono"}
+
+
+def stream_name(address):
+    """A readable name for a single stream: its file name, unless that says nothing
+    ('index.m3u8', '.m3u8', ...), then the site's name."""
+    p = urlparse(address)
+    base = p.path.rstrip("/").rsplit("/", 1)[-1]
+    stem = base.rsplit(".", 1)[0] if "." in base else base
+    if stem.lower() in _GENERIC or not re.search(r"[A-Za-z]", stem):
+        return _clean(p.hostname or "") or "Stream"
+    return _clean(stem)
 
 
 def _entry(name, url, attrs, group=""):

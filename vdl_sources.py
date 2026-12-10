@@ -94,6 +94,8 @@ def add(store, address, name="", is_file=False):
     """Read and save a new source -> (source id, playlist). Raises PlaylistError."""
     playlist = read_file(address) if is_file else read_address(address)
     name = vdl_m3u._clean(name, 60) or default_name(address, playlist)
+    if playlist["kind"] == "stream" and vdl_m3u._clean(name, 60):
+        playlist["channels"][0]["name"] = name           # one stream: the name the user gave it
     stored_address = "" if is_file else address           # a file is read once; it can't be refreshed
     sid = store.add_source(name, stored_address, playlist["kind"], playlist["channels"], playlist["epg"])
     return sid, playlist
@@ -111,6 +113,8 @@ def refresh(store, sid):
     except PlaylistError as e:
         store.set_source_problem(sid, str(e))
         raise
+    if playlist["kind"] == "stream":
+        playlist["channels"][0]["name"] = source["name"]   # keeps the name the stream was given
     store.replace_channels(sid, playlist["channels"], playlist["epg"])
     return playlist
 

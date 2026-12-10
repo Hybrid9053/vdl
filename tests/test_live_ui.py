@@ -166,6 +166,7 @@ class RealApp(unittest.TestCase):
     def test_watch_and_latest(self):
         watch = self.steps["watch"]
         self.assertEqual(watch["played"], ["habari-test"])
+        self.assertEqual(watch["checked"], ["https://streams.example.org/habari-test/live.m3u8"])  # checked first
         latest = self.steps["latest"]
         self.assertTrue(latest["sheet_closed_after_watch"])
         # watched (and also new): listed once, under Recently watched
@@ -219,6 +220,14 @@ class RealApp(unittest.TestCase):
         back = self.steps["guide_back"]
         self.assertEqual((back["page"], back["rows"]), ("source", ["My News", "My Music"]))
         self.assertTrue(back["played"][-1].startswith("my:"))                    # Watch live on the guide
+
+    def test_refused_stream_says_why(self):
+        self.assertIn("Connecting to My Music", self.steps["refused_connecting"]["said"])
+        refused = self.steps["refused"]
+        self.assertIn("refused this stream", refused["sheet_problem"])          # in the sheet, in full
+        self.assertEqual(refused["said"], "")                                   # not cut off in the status line
+        self.assertTrue(refused["sheet_open"])                                  # the user stays on the channel
+        self.assertFalse(refused["played_more"])
 
     def test_phone_layout_and_back(self):
         narrow = self.steps["narrow"]

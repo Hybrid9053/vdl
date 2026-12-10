@@ -129,6 +129,7 @@ class ChannelSheet(ModalView):
     now_text = StringProperty("")         # from the channel's guide only; '' when unknown
     next_text = StringProperty("")
     has_guide = BooleanProperty(False)
+    problem = StringProperty("")          # why Watch live didn't start (wraps, unlike the status line)
 
 
 class GuideRow(BoxLayout):
@@ -170,6 +171,7 @@ class LiveView(BoxLayout):
         self.region = ""
         self._guides_checked = 0
         self._guides_running = False
+        self._starting = False
         self._search = Clock.create_trigger(lambda dt: self.show(), 0.25)
 
     # ----- data
@@ -436,24 +438,54 @@ class LiveView(BoxLayout):
         self.show()
 
     def watch(self, sheet):
-        if self.watch_channel(sheet.channel_id):
-            sheet.dismiss()
+        sheet.problem = ""
+        self.watch_channel(sheet.channel_id, on_started=sheet.dismiss, sheet=sheet)
 
-    def watch_channel(self, cid):
-        """Hand the channel to the live player. -> True when it started."""
+    def watch_channel(self, cid, on_started=None, sheet=None):
+        """Hand the channel to the live player. On a computer the stream is checked first
+        (in the background), so a channel that can't play says why here."""
         channel = self.channel(cid)
-        if channel is None or not channel.plays_in(self.region):
-            return False
-        import vdl_live_player
-        ok, problem = vdl_live_player.play(channel)
-        if ok:
-            if self.store:
-                self.store.watched(channel.id)
-            if self.page == "latest":
-                self.show()
-        else:
-            self._say(problem)
-        return ok
+        if channel is None or not channel.plays_in(self.region) or self._starting:
+            return
+        import vdl_core
+        if vdl_core.IS_ANDROID:
+            self._start(channel, "", on_started, sheet)
+            return
+        self._starting = True
+        self._say(tr("Connecting to {name}...", name=channel.name))
+
+        def work():
+            import vdl_live_player
+            try:
+                problem = vdl_live_player.check_stream(channel.stream)
+            except Exception as e:
+                print("VDL: checking the stream failed:", repr(e))
+                problem = ""
+            self._start(channel, problem, on_started, sheet)
+        threading.Thread(target=work, daemon=True).start()
+
+    @mainthread
+    def _start(self, channel, problem, on_started, sheet=None):
+        self._starting = False
+        if not problem:
+            import vdl_live_player
+            ok, problem = vdl_live_player.play(channel)
+        if problem:
+            if sheet is not None and sheet.parent:
+                sheet.problem = problem                    # shown in the sheet, in full
+                root = ui.app_root()
+                if root and getattr(root, "message", "").startswith(tr("Connecting to {name}...",
+                                                                         name=channel.name)):
+                    root.say("", 0)
+            else:
+                self._say(problem)
+            return
+        if self.store:
+            self.store.watched(channel.id)
+        if on_started:
+            on_started()
+        if self.page == "latest":
+            self.show()
 
     def _say(self, text):
         root = ui.app_root()
@@ -844,7 +876,7 @@ KV = """
         size_hint_y: None
         height: self.minimum_height
         padding: dp(20), dp(18), dp(20), dp(18)
-        spacing: dp(10)
+        spacing: 0                                   # (hidden rows take no room; gaps are in the rows)
         canvas.before:
             Color:
                 rgba: hexc(ui.SURFACE)
@@ -905,7 +937,8 @@ KV = """
             color: hexc(ui.SILVER)
             text_size: self.width, None
             size_hint_y: None
-            height: self.texture_size[1] if root.description else 0
+            height: self.texture_size[1] + dp(12) if root.description else 0
+            valign: 'bottom'
             halign: 'left'
         Label:
             text: root.now_text
@@ -914,7 +947,8 @@ KV = """
             color: hexc(ui.WHITE)
             text_size: self.width, None
             size_hint_y: None
-            height: self.texture_size[1] if root.now_text else 0
+            height: self.texture_size[1] + dp(12) if root.now_text else 0
+            valign: 'bottom'
             opacity: 1 if root.now_text else 0
             shorten: True
             shorten_from: 'right'
@@ -926,7 +960,8 @@ KV = """
             color: hexc(ui.MUTED)
             text_size: self.width, None
             size_hint_y: None
-            height: self.texture_size[1] if root.next_text else 0
+            height: self.texture_size[1] + dp(6) if root.next_text else 0
+            valign: 'bottom'
             opacity: 1 if root.next_text else 0
             shorten: True
             shorten_from: 'right'
@@ -934,9 +969,10 @@ KV = """
             halign: 'left'
         BoxLayout:
             size_hint_y: None
-            height: dp(40) if root.has_guide else 0
+            height: dp(50) if root.has_guide else 0
             opacity: 1 if root.has_guide else 0
             disabled: not root.has_guide
+            padding: 0, dp(10), 0, 0
             FlatButton:
                 text: tr('Guide')
                 style: 'ghost'
@@ -951,12 +987,24 @@ KV = """
             color: hexc(ui.SILVER_DIM)
             text_size: self.width, None
             size_hint_y: None
-            height: self.texture_size[1] if root.note else 0
+            height: self.texture_size[1] + dp(12) if root.note else 0
+            valign: 'bottom'
+            halign: 'left'
+        Label:
+            text: root.problem
+            font_size: '13sp'
+            color: hexc(ui.RED)
+            text_size: self.width, None
+            size_hint_y: None
+            height: self.texture_size[1] + dp(12) if root.problem else 0
+            opacity: 1 if root.problem else 0
+            valign: 'bottom'
             halign: 'left'
         BoxLayout:
             size_hint_y: None
-            height: dp(46)
+            height: dp(60)
             spacing: dp(10)
+            padding: 0, dp(14), 0, 0
             FlatButton:
                 text: tr('Watch live')
                 style: 'primary' if root.can_watch else 'ghost'

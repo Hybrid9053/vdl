@@ -106,6 +106,17 @@ def _record_play(ch):
 
 
 vdl_live_player.play = _record_play
+CHECKED = []
+REFUSE = []                     # when set, the next stream check says the broadcaster refused it
+
+
+def _record_check(url):
+    """Nothing is fetched: the made-up streams answer like streams (unless REFUSE is set)."""
+    CHECKED.append(url)
+    return "The broadcaster refused this stream (test)." if REFUSE else ""
+
+
+vdl_live_player.check_stream = _record_check
 
 os.chdir(ROOT_DIR)
 import main  # noqa: E402
@@ -142,7 +153,7 @@ class LiveCheck(main.VDLApp):
                       self.s_sources, self.s_add_bad, self.s_add_bad_wait, self.s_add_good,
                       self.s_add_good_wait, self.s_no_guide, self.s_guide_sheet, self.s_guide_sheet_phone,
                       self.s_guide_open, self.s_guide_page,
-                      self.s_guide_back, self.s_my_channel, self.s_my_following, self.s_remove,
+                      self.s_guide_back, self.s_refused, self.s_refused_wait, self.s_my_channel, self.s_my_following, self.s_remove,
                       self.s_narrow, self.s_narrow_sources, self.s_back, self.s_end]
         if EMPTY:
             self.steps = [self.s_start, self.s_open_live, self.s_empty_pages, self.s_narrow, self.s_end]
@@ -242,9 +253,14 @@ class LiveCheck(main.VDLApp):
         row = next(w for w in self.live.ids.live_box.children if getattr(w, "name", "") == "Habari Test")
         press(row)
         press(find(self.sheet(), ui.FlatButton, "Watch live"))
-        self.record("watch", played=list(PLAYED))
+        self.record("watch")
+
+    def update(self, name, **extra):
+        """Add what a step caused once it has happened (the stream check runs in the background)."""
+        next(s for s in self.out["steps"] if s["name"] == name).update(extra)
 
     def s_latest(self):
+        self.update("watch", played=list(PLAYED), checked=list(CHECKED))
         closed = self.sheet() is None                 # (a second later: the sheet has closed)
         press(find(self.live, vdl_live_ui.LiveTab, "Latest"))
         self.record("latest", sections=self.sections(), sheet_closed_after_watch=closed)
@@ -334,16 +350,33 @@ class LiveCheck(main.VDLApp):
         press(back)
         self.record("guide_back", played=played)
 
+    def s_refused(self):
+        REFUSE.append(True)
+        self.refused_before = list(PLAYED)
+        sheet = self.open_row("My Music")
+        press(find(sheet, ui.FlatButton, "Watch live"))
+        self.record("refused_connecting", said=self.r.message)
+
+    def s_refused_wait(self):
+        REFUSE.clear()
+        sheet = self.sheet()
+        self.record("refused", said=self.r.message, sheet_problem=sheet.problem if sheet else "",
+                    sheet_open=sheet is not None,
+                    played_more=PLAYED != self.refused_before)
+
     def s_my_channel(self):
+        if self.sheet():
+            self.sheet().dismiss()                    # (the refused one, left open for its picture)
         row = next(w for w in self.live.ids.live_box.children if getattr(w, "name", "") == "My News")
         press(row)
         sheet = self.sheet()
         press(find(sheet, ui.FlatButton, "Follow"))
         note = sheet.note
         press(find(sheet, ui.FlatButton, "Watch live"))
-        self.record("my_channel", note=note, played=list(PLAYED))
+        self.record("my_channel", note=note)
 
     def s_my_following(self):
+        self.update("my_channel", played=list(PLAYED))
         press(find(self.live, vdl_live_ui.LiveTab, "Following"))
         following = self.rows()
         press(find(self.live, vdl_live_ui.LiveTab, "Latest"))

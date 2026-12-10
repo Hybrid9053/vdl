@@ -78,6 +78,15 @@ class Parse(unittest.TestCase):
         with self.assertRaises(PlaylistError):
             vdl_m3u.parse(STREAM)                                          # a file: no address to play
 
+    def test_single_stream_names(self):
+        names = {"https://tv.example.org/live/.m3u8": "tv.example.org",
+                 "https://demo.example.org/k8s/live/stable/live.isml/.m3u8": "demo.example.org",
+                 "https://tv.example.org/hls/index.m3u8": "tv.example.org",
+                 "https://tv.example.org/x/12345.m3u8": "tv.example.org",
+                 "https://tv.example.org/news/habari-hd.m3u8": "habari-hd"}
+        for address, name in names.items():
+            self.assertEqual(vdl_m3u.parse(STREAM, address=address)["channels"][0]["name"], name, address)
+
     def test_malformed(self):
         for text in ("", "hello world", "<html><body>Not found</body></html>", "#EXTM3U\n",
                      "#EXTM3U\n#EXTINF:-1,Only bad\nudp://239.0.0.1:1234\n"):
@@ -177,6 +186,10 @@ class Sources(unittest.TestCase):
         sid, playlist = vdl_sources.add(self.store, self.server.base + "/stream.m3u8")
         self.assertEqual(playlist["kind"], "stream")
         self.assertEqual(self.store.source_channels(sid)[0]["url"], self.server.base + "/stream.m3u8")
+        sid, _ = vdl_sources.add(self.store, self.server.base + "/stream.m3u8", name="Kitchen TV")
+        self.assertEqual(self.store.source_channels(sid)[0]["name"], "Kitchen TV")    # the given name
+        vdl_sources.refresh(self.store, sid)
+        self.assertEqual(self.store.source_channels(sid)[0]["name"], "Kitchen TV")    # kept on update
 
     def test_unavailable_and_wrong_addresses(self):
         cases = {"/missing.m3u": "404", "/secret.m3u": "refused", "/broken.m3u": "HTTP 500",
@@ -222,3 +235,43 @@ class Sources(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StreamCheck(unittest.TestCase):
+    """Before a computer's player opens a stream, VDL asks for it: failures get a clear message."""
+
+    def setUp(self):
+        import vdl_live_player
+        self.check = vdl_live_player.check_stream
+        self.server = Server({"/live.m3u8": STREAM.encode(), "/geo.m3u8": 403, "/legal.m3u8": 451,
+                              "/gone.m3u8": 404, "/down.m3u8": 503, "/page": b"<!DOCTYPE html><html></html>",
+                              "/seg.ts": b"\x47" + b"\x00" * 187})
+
+    def tearDown(self):
+        self.server.close()
+
+    def test_answers(self):
+        b = self.server.base
+        self.assertEqual(self.check(b + "/live.m3u8"), "")
+        self.assertEqual(self.check(b + "/seg.ts"), "")
+        self.assertIn("only play in some countries", self.check(b + "/geo.m3u8"))
+        self.assertIn("only play in some countries", self.check(b + "/legal.m3u8"))
+        self.assertIn("no longer works", self.check(b + "/gone.m3u8"))
+        self.assertIn("HTTP 503", self.check(b + "/down.m3u8"))
+        self.assertIn("web page", self.check(b + "/page"))
+
+    def test_unreachable_and_silent(self):
+        import socket
+        free = socket.socket()
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+        free.close()                                        # nothing listens here
+        self.assertIn("couldn't reach", self.check(f"http://127.0.0.1:{port}/live.m3u8"))
+        silent = socket.socket()
+        silent.bind(("127.0.0.1", 0))
+        silent.listen(1)                                    # accepts, never answers
+        try:
+            self.assertIn("didn't answer",
+                          self.check(f"http://127.0.0.1:{silent.getsockname()[1]}/x.m3u8", timeout=1))
+        finally:
+            silent.close()
