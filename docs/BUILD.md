@@ -36,7 +36,7 @@ Each value is written in exactly one place. `tests/test_pins.py` checks four thi
 | NDK API | `android.ndk_api = 24` | v2.8.0 log: `--ndk-api=24`. It is buildozer's default (= minapi). |
 | SDK build-tools | `ANDROID_BUILD_TOOLS=37.0.0` | v2.8.0 log, sdkmanager "Installed packages": `build-tools;37.0.0`, the only one, so the one p4a used. |
 | SDK platform | `platforms;android-36` revision 2 | Same list. |
-| Media3 (Maven) | `androidx.media3:media3-exoplayer:1.11.1`, `androidx.media3:media3-ui:1.11.1` | Already exact in `buildozer.spec` since v2.7.0 |
+| Media3 (Maven) | `androidx.media3:media3-exoplayer:1.11.1`, `androidx.media3:media3-ui:1.11.1`, `androidx.media3:media3-exoplayer-hls:1.11.1` (v3.1, Live TV) | Already exact in `buildozer.spec` since v2.7.0 |
 
 The SDK's platform-tools (`37.0.3`, adb) and the old `tools` package (`2.0.0`) were also installed. They are not used to build the APK and are not pinned.
 

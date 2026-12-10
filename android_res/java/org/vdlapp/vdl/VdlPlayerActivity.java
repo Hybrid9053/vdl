@@ -82,6 +82,7 @@ public class VdlPlayerActivity extends Activity {
     private String lastSaved;          // the hand-back last written, without its position...
     private long lastPosition = -1;    // ...and its position: nearly the same one is not written again
     private boolean audio;
+    private boolean live;              // v3.1: a Live TV channel (HLS): no position to keep
     private TextView audioNote;        // "♪" when an audio file has no picture
     private final Runnable periodicSave = new Runnable() {
         @Override
@@ -99,19 +100,24 @@ public class VdlPlayerActivity extends Activity {
         key = text(intent, "key");
         title = text(intent, "title");
         shareUri = text(intent, "share_uri");
+        live = "1".equals(text(intent, "live"));
         if (uri == null || uri.isEmpty()) {        // never crash VDL: nothing to play
             Log.w(TAG, "no video given");
             finish();
             return;
         }
         long start = number(text(intent, "start_ms"));
+        if (live) start = 0;                       // live: always the live edge
         if (state != null) {
-            start = state.getLong("position_ms", start);
+            if (!live) start = state.getLong("position_ms", start);
             fullscreen = state.getBoolean("fullscreen", false);
         }
 
         MediaItem.Builder item = new MediaItem.Builder()
                 .setUri(uri.startsWith("/") ? Uri.fromFile(new File(uri)) : Uri.parse(uri));
+        if (live && uri.toLowerCase(java.util.Locale.ROOT).contains(".m3u8")) {
+            item.setMimeType(MimeTypes.APPLICATION_M3U8);   // HLS (media3-exoplayer-hls)
+        }
         String[] subs = lines(text(intent, "subs"));
         String[] langs = lines(text(intent, "sub_langs"));
         String[] labels = lines(text(intent, "sub_labels"));
@@ -158,6 +164,11 @@ public class VdlPlayerActivity extends Activity {
         player.addListener(new Player.Listener() {
             @Override
             public void onPlayerError(PlaybackException e) {
+                if (live && e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    player.seekToDefaultPosition();        // fell behind the stream: back to live
+                    player.prepare();
+                    return;
+                }
                 Log.w(TAG, "cannot play: " + e.getErrorCodeName(), e);
                 error = e.getErrorCodeName();
                 saveHandBack();
@@ -336,7 +347,8 @@ public class VdlPlayerActivity extends Activity {
                 reason = "This phone can't play this kind of video in VDL.";
                 break;
             default:
-                reason = "VDL couldn't play this video.";
+                reason = live ? "This channel is not available right now. Try again later."
+                              : "VDL couldn't play this video.";
         }
         AlertDialog.Builder dialog = new AlertDialog.Builder(this)
                 .setTitle(title != null && !title.isEmpty() ? title : "Can't play this video")
@@ -381,7 +393,7 @@ public class VdlPlayerActivity extends Activity {
     }
 
     private void saveHandBack() {
-        if (key == null || key.isEmpty() || player == null) return;
+        if (live || key == null || key.isEmpty() || player == null) return;   // live: nothing to keep
         long position = player.getCurrentPosition();
         long duration = player.getDuration();
         String rest = ",\"duration_ms\":" + (duration == C.TIME_UNSET ? -1 : duration)

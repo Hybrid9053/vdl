@@ -42,7 +42,7 @@ android.add_src = android_res/java
 
 # In-app video player (AndroidX Media3, Apache-2.0) - android_res/java/.../VdlPlayerActivity.java
 android.enable_androidx = True
-android.gradle_dependencies = androidx.media3:media3-exoplayer:1.11.1, androidx.media3:media3-ui:1.11.1
+android.gradle_dependencies = androidx.media3:media3-exoplayer:1.11.1, androidx.media3:media3-ui:1.11.1, androidx.media3:media3-exoplayer-hls:1.11.1
 
 icon.filename = %(source.dir)s/assets/icon.png
 presplash.filename = %(source.dir)s/assets/presplash.png

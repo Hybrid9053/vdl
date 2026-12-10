@@ -60,6 +60,26 @@ class Player(unittest.TestCase):
         self.assertEqual(vdl_live_player.play(ch)[0], False)
 
 
+class AndroidLiveMode(unittest.TestCase):
+    """The player screen's live mode (VdlPlayerActivity.java), checked in the source."""
+
+    def setUp(self):
+        with open(os.path.join(os.path.dirname(HERE), "android_res", "java", "org", "vdlapp", "vdl",
+                               "VdlPlayerActivity.java"), encoding="utf-8") as f:
+            self.src = f.read()
+
+    def test_live_mode(self):
+        self.assertIn('live = "1".equals(text(intent, "live"));', self.src)
+        self.assertIn("if (live) start = 0;", self.src)                       # the live edge
+        self.assertIn("MimeTypes.APPLICATION_M3U8", self.src)                  # HLS
+        self.assertIn("ERROR_CODE_BEHIND_LIVE_WINDOW", self.src)               # recovers
+        self.assertIn("if (live || key == null", self.src)                     # no hand-back file
+
+    def test_hls_dependency(self):
+        with open(os.path.join(os.path.dirname(HERE), "buildozer.spec"), encoding="utf-8") as f:
+            self.assertIn("androidx.media3:media3-exoplayer-hls:1.11.1", f.read())
+
+
 def run_check(*flags):
     with tempfile.TemporaryDirectory() as home:
         out = os.path.join(home, "live.json")

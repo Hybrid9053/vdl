@@ -183,7 +183,9 @@ class AudioScreen(unittest.TestCase):
         with open(os.path.join(ROOT, "buildozer.spec"), encoding="utf-8") as f:
             deps = next(line for line in f if line.startswith("android.gradle_dependencies"))
         self.assertEqual(re.findall(r"[\w.]+:[\w-]+:[\d.]+", deps),
-                         ["androidx.media3:media3-exoplayer:1.11.1", "androidx.media3:media3-ui:1.11.1"])
+                         ["androidx.media3:media3-exoplayer:1.11.1", "androidx.media3:media3-ui:1.11.1",
+                          # v3.1: Live TV streams are HLS (same Media3 version, owner-approved Live TV)
+                          "androidx.media3:media3-exoplayer-hls:1.11.1"])
         self.assertNotIn("R.layout", java())
 
 
