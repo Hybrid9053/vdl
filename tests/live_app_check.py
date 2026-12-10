@@ -32,6 +32,7 @@ os.makedirs(os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".
 import vdl_core as core  # noqa: E402
 import vdl_live_channels  # noqa: E402
 import vdl_public_channels  # noqa: E402
+import vdl_live  # noqa: E402
 import vdl_live_player  # noqa: E402
 
 core.check_for_update = lambda *a, **k: None
@@ -49,6 +50,7 @@ vdl_public_channels.PUBLIC = {"schema": 1, "channels": []}     # only the --publ
 if EMPTY:
     vdl_live_channels.CATALOGUE = {"schema": 1, "channels": []}
 elif PUBLIC:
+    vdl_live.PUBLIC_CHANNELS_ON = True                        # off in releases; on for this run
     vdl_live_channels.CATALOGUE = {"schema": 1, "channels": [
         channel("habari-test", "Habari Test", ["News"], ["Swahili"], "2026-12-05")]}
 

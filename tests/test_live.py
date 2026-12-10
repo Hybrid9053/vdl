@@ -174,7 +174,7 @@ class PublicChannels(unittest.TestCase):
 
     def test_shipped_public_list(self):
         import vdl_public_channels
-        lst = vdl_live.load_public()
+        lst = vdl_live.load_public(enabled=True)
         self.assertEqual(lst.refused, [])
         self.assertEqual(len(lst), len(vdl_public_channels.PUBLIC["channels"]))
         self.assertGreaterEqual(len(lst), 50)
@@ -192,6 +192,12 @@ class PublicChannels(unittest.TestCase):
         for cat in ("Sports", "Motorsport", "Fighting", "Animals & Nature"):
             self.assertTrue(lst.find(category=cat), cat)
         self.assertNotIn("smartplaytv", text)               # re-sellers are never the source
+
+    def test_public_channels_are_off_in_this_release(self):
+        # owner decision 2026-12-10 (3.1.0): hidden until the legal advice arrives
+        self.assertFalse(vdl_live.PUBLIC_CHANNELS_ON)
+        self.assertEqual(len(vdl_live.load_public()), 0)
+        self.assertEqual(len(vdl_live.load_public({"X.ke"})), 0)
 
     def test_blocklist_file(self):
         with tempfile.TemporaryDirectory() as d:

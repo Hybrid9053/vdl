@@ -192,7 +192,7 @@ class LiveView(BoxLayout):
                 self.public = vdl_live.PublicChannels({})
             for cid, reason in self.public.refused:
                 print(f"VDL: public channel {cid} not listed: {reason}")
-            if folder and vdl_live.blocklist_due(folder):
+            if folder and vdl_live.PUBLIC_CHANNELS_ON and vdl_live.blocklist_due(folder):
                 self._update_blocklist(folder)
         if self.store is None:
             app = App.get_running_app()

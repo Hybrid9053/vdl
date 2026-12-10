@@ -263,8 +263,17 @@ def load_bundled():
     return Catalogue(vdl_live_channels.CATALOGUE)
 
 
-def load_public(blocked=()):
-    """The Public channels shipped inside VDL, minus any iptv-org has since blocked."""
+# Public channels are switched OFF until the legal advice arrives (owner decision
+# 2026-12-10, release 3.1.0). While off, none are shown and iptv-org's blocklist is not
+# fetched; turning them on is this one line.
+PUBLIC_CHANNELS_ON = False
+
+
+def load_public(blocked=(), enabled=None):
+    """The Public channels shipped inside VDL, minus any iptv-org has since blocked.
+    Empty while PUBLIC_CHANNELS_ON is False (enabled=True overrides, for tests/tools)."""
+    if not (PUBLIC_CHANNELS_ON if enabled is None else enabled):
+        return PublicChannels({})
     import vdl_public_channels
     return PublicChannels(vdl_public_channels.PUBLIC, blocked=blocked)
 
