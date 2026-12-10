@@ -292,7 +292,7 @@ class RealApp(unittest.TestCase):
 @unittest.skipUnless(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"),
                      "needs a display (Kivy window)")
 class RealAppEmptyCatalogue(unittest.TestCase):
-    """What users see today: VDL's own list is empty until channels are authorized."""
+    """What users see when VDL's own list is empty."""
 
     @classmethod
     def setUpClass(cls):

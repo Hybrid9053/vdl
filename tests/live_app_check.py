@@ -5,7 +5,7 @@ would see as JSON: python tests/live_app_check.py OUT.json [SHOTS_DIR] [--empty]
 Run by tests/test_live_ui.py in a fresh HOME (never the user's own data).
 The channels are MADE UP for the test (example.org addresses, nothing is
 played or fetched) and replace VDL's shipped list only inside this process;
-with --empty the shipped (empty) list is used. Starting a player is recorded
+with --empty an empty list is used (what users see with no channels). Starting a player is recorded
 instead of run. Buttons are pressed as a person would (their on_release), in a
 wide window and then a phone-sized one.
 """
@@ -42,7 +42,9 @@ def channel(cid, name, cats, langs, added, regions=()):
                                               "checked": "2026-12-01"}}
 
 
-if not EMPTY:
+if EMPTY:
+    vdl_live_channels.CATALOGUE = {"schema": 1, "channels": []}
+else:
     vdl_live_channels.CATALOGUE = {"schema": 1, "channels": [
         channel("habari-test", "Habari Test", ["News"], ["Swahili"], "2026-12-05"),
         channel("science-test", "Science Test", ["Science"], ["English"], "2025-01-01"),

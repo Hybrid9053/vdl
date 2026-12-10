@@ -124,6 +124,18 @@ class CatalogueRules(unittest.TestCase):
         self.assertEqual(cat.refused, [], "every shipped channel must pass the rules")
         self.assertEqual(len(cat), len(vdl_live_channels.CATALOGUE["channels"]))
 
+    def test_shipped_dc_channels(self):
+        """The first authorized channels (owner decision 2026-12-10): DC government, CC BY 3.0."""
+        cat = vdl_live.load_bundled()
+        dc = [c for c in cat.channels if c.id.startswith("dc-")]
+        self.assertEqual([c.id for c in dc], ["dc-dcn", "dc-dcc", "dc-dkn"])
+        for c in dc:
+            self.assertTrue(c.stream.startswith("https://video.oct.dc.gov/out/u/"), c.stream)
+            self.assertEqual(c.evidence, "https://entertainment.dc.gov/page/terms-and-conditions-use")
+            self.assertIn("Creative Commons Attribution 3.0", c.description)   # the licence needs credit
+            self.assertIn("OCTFME", c.description)
+            self.assertEqual(c.regions, ())
+
 
 class Store(unittest.TestCase):
     def setUp(self):
