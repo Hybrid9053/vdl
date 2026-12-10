@@ -1,19 +1,25 @@
 """
-vdl_live_ui.py - the Live TV destination (v3.1): Discover, Following and Latest,
-channel details and the hand-over to the live player.
+vdl_live_ui.py - the Live TV destination (v3.1): Discover, Following, Latest and
+My Sources, channel details and the hand-over to the live player.
 
 Self-contained: its own state lives here (LiveView), not on Root, so Live TV
 stays separate from downloads, the Library and the Plan. Root only shows the
-screen and calls LiveView.refresh() when the tab opens.
+screen and calls LiveView.refresh() when the tab opens. Each thing has its own
+place: the lists here, a channel in its sheet, playback in the player screen.
 
-Channels come only from vdl_live (owner-approved, class "A", never YouTube);
-the user's Following / recently watched from vdl_live_store.
+Channels come from vdl_live (VDL's catalogue: owner-approved, class "A", never
+YouTube) and from the user's own sources (vdl_sources / vdl_live_store, which
+also keeps Following and recently watched).
 """
 
+import os
+import threading
+import time
+
 from kivy.app import App
-from kivy.clock import Clock
+from kivy.clock import Clock, mainthread
 from kivy.lang import Builder
-from kivy.properties import BooleanProperty, ListProperty, ObjectProperty, StringProperty
+from kivy.properties import BooleanProperty, ListProperty, NumericProperty, ObjectProperty, StringProperty
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.label import Label
@@ -24,7 +30,8 @@ import vdl_live
 import vdl_ui as ui
 from vdl_i18n import tr
 
-PAGES = ("discover", "following", "latest")
+PAGES = ("discover", "following", "latest", "sources", "source")
+SHOW_ROWS = 300                 # rows drawn at once (a search finds the rest of a big playlist)
 
 
 def user_region():
@@ -44,11 +51,25 @@ def user_region():
 def channel_sub(channel):
     """'TZ · Swahili, English · News' - what a row says under the name."""
     parts = [channel.country, ", ".join(channel.languages[:2]), ", ".join(channel.categories[:2])]
+    if channel.mine:
+        parts.append(channel.source_name)
     return "  ·  ".join(p for p in parts if p)
 
 
+def when(ts, now=None):
+    """'today' / 'yesterday' / '3 days ago' for a source's last update."""
+    if not ts:
+        return ""
+    days = int(((now or time.time()) - ts) // 86400)
+    if days <= 0:
+        return tr("updated today")
+    if days == 1:
+        return tr("updated yesterday")
+    return tr("updated {days} days ago", days=days)
+
+
 class LiveTab(ButtonBehavior, Label):
-    """Discover / Following / Latest switch at the top of Live TV."""
+    """Discover / Following / Latest / My Sources switch at the top of Live TV."""
     active = BooleanProperty(False)
 
 
@@ -65,6 +86,18 @@ class ChannelRow(ButtonBehavior, BoxLayout):
             self.view.open_channel(self.channel_id)
 
 
+class SourceRow(ButtonBehavior, BoxLayout):
+    source_id = NumericProperty(0)
+    name = StringProperty("")
+    sub = StringProperty("")
+    problem = BooleanProperty(False)
+    view = ObjectProperty(None, allownone=True)
+
+    def on_release(self):
+        if self.view:
+            self.view.open_source(self.source_id)
+
+
 class ChannelSheet(ModalView):
     """A channel's details: Watch live, Follow, and what it is."""
     view = ObjectProperty(None, allownone=True)
@@ -78,12 +111,24 @@ class ChannelSheet(ModalView):
     can_watch = BooleanProperty(True)
 
 
+class AddSourceSheet(ModalView):
+    """Add a playlist or stream: an address, or a file."""
+    view = ObjectProperty(None, allownone=True)
+    problem = StringProperty("")
+    busy = BooleanProperty(False)
+    is_android = BooleanProperty(False)
+
+
 class LiveView(BoxLayout):
     page = StringProperty("discover")
     query = StringProperty("")
     category = StringProperty("")
     categories = ListProperty([])
     message = StringProperty("")           # shown when a page has nothing to list
+    source_id = NumericProperty(0)         # the source shown on the "source" page
+    source_title = StringProperty("")
+    source_can_refresh = BooleanProperty(False)
+    busy = StringProperty("")              # e.g. "Updating..." on a source's page
 
     def __init__(self, **kw):
         super().__init__(**kw)
@@ -111,6 +156,19 @@ class LiveView(BoxLayout):
 
     def _following(self):
         return set(self.store.following()) if self.store else set()
+
+    def _source_names(self):
+        return {s["id"]: s["name"] for s in self.store.sources()} if self.store else {}
+
+    def channel(self, cid, names=None):
+        """A channel by id: VDL's catalogue or the user's own sources."""
+        found = self.catalogue.get(cid) if self.catalogue else None
+        if found is None and self.store and cid.startswith("my:"):
+            entry = self.store.my_channel(cid)
+            if entry:
+                names = names if names is not None else self._source_names()
+                found = vdl_live.user_channel(entry, names.get(entry["source_id"], tr("My Sources")))
+        return found
 
     # ----- pages
     def refresh(self):
@@ -140,6 +198,7 @@ class LiveView(BoxLayout):
         box = self.ids.live_box
         box.clear_widgets()
         following = self._following()
+        names = self._source_names()
         if self.page == "discover":
             self._fill_chips()
             channels = self.catalogue.find(self.query, self.category)
@@ -154,12 +213,12 @@ class LiveView(BoxLayout):
                 self.message = ""
         elif self.page == "following":
             ids = self.store.following() if self.store else []
-            channels = [c for c in (self.catalogue.get(i) for i in ids) if c]
+            channels = [c for c in (self.channel(i, names) for i in ids) if c]
             self._rows(box, channels, following)
-            self.message = "" if channels else tr("Channels you follow appear here.\n\nOpen a channel in "
-                                                  "Discover and tap Follow.")
-        else:
-            recent = [c for c in (self.catalogue.get(i) for i in (self.store.recent() if self.store else []))
+            self.message = "" if channels else tr("Channels you follow appear here.\n\nOpen a channel and "
+                                                  "tap Follow.")
+        elif self.page == "latest":
+            recent = [c for c in (self.channel(i, names) for i in (self.store.recent() if self.store else []))
                       if c]
             seen = {c.id for c in recent}                  # each channel once on the page
             new = [c for c in self.catalogue.new_channels() if c.id not in seen]
@@ -171,6 +230,38 @@ class LiveView(BoxLayout):
                 self._rows(box, new, following)
             self.message = "" if (recent or new) else tr("Channels you watched and channels new in VDL "
                                                          "appear here.")
+        elif self.page == "sources":
+            sources = self.store.sources() if self.store else []
+            for src in sources:
+                sub = tr("{n} channels", n=src["channels"]) if src["channels"] != 1 else tr("1 channel")
+                sub += "  ·  " + (tr("added from a file") if not src["address"] else when(src["refreshed"]))
+                if src["problem"]:
+                    sub = src["problem"]
+                box.add_widget(SourceRow(source_id=src["id"], name=src["name"], sub=sub,
+                                         problem=bool(src["problem"]), view=self))
+            self.message = "" if sources else tr("Add your own playlists (M3U / M3U8) or stream "
+                                                 "addresses here.\n\nAdd only sources you have the "
+                                                 "right to watch.")
+        else:                                              # one of the user's sources
+            src = self.store.source(self.source_id) if self.store else None
+            if src is None:
+                self.set_page("sources")
+                return
+            self.source_title = src["name"]
+            self.source_can_refresh = bool(src["address"])
+            entries = self.store.source_channels(src["id"])
+            channels = [vdl_live.user_channel(e, src["name"]) for e in entries]
+            found = [c for c in channels if c.matches(self.query)]
+            self._rows(box, found[:SHOW_ROWS], following)
+            if src["problem"]:
+                self.message = src["problem"]
+            elif not found:
+                self.message = tr("No channel matches.") if channels else tr("This source has no channels.")
+            elif len(found) > SHOW_ROWS:
+                self.message = ""
+                box.add_widget(self._section(tr("{n} MORE - SEARCH TO FIND THEM", n=len(found) - SHOW_ROWS)))
+            else:
+                self.message = ""
 
     def _section(self, text):
         from kivy.factory import Factory
@@ -195,12 +286,14 @@ class LiveView(BoxLayout):
 
     # ----- a channel
     def open_channel(self, cid):
-        channel = self.catalogue.get(cid) if self.catalogue else None
+        channel = self.channel(cid)
         if channel is None:
             return
         plays = channel.plays_in(self.region)
         note = "" if plays else tr("The broadcaster allows this channel only in: {regions}",
                                    regions=", ".join(channel.regions))
+        if channel.mine:
+            note = tr("From your source \"{name}\".", name=channel.source_name)
         sheet = ChannelSheet(view=self, channel_id=cid, name=channel.name, sub=channel_sub(channel),
                              description=channel.description, logo=channel.logo,
                              following=bool(self.store and self.store.is_following(cid)),
@@ -217,7 +310,7 @@ class LiveView(BoxLayout):
         self.show()
 
     def watch(self, sheet):
-        channel = self.catalogue.get(sheet.channel_id) if self.catalogue else None
+        channel = self.channel(sheet.channel_id)
         if channel is None or not channel.plays_in(self.region):
             return
         import vdl_live_player
@@ -229,14 +322,159 @@ class LiveView(BoxLayout):
             if self.page == "latest":
                 self.show()
         else:
-            root = ui.app_root()
-            if root:
-                root.say(problem, 8)
+            self._say(problem)
+
+    def _say(self, text):
+        root = ui.app_root()
+        if root:
+            root.say(text, 8)
+
+    # ----- My Sources
+    def open_source(self, sid):
+        self.source_id = int(sid)
+        self.ids.live_search.text = ""
+        self.query = ""
+        self.set_page("source")
+
+    def add_source_sheet(self):
+        import vdl_core
+        sheet = AddSourceSheet(view=self, is_android=vdl_core.IS_ANDROID)
+        sheet.open()
+        return sheet
+
+    def add_from_sheet(self, sheet):
+        address = sheet.ids.source_address.text.strip()
+        name = sheet.ids.source_name.text.strip()
+        if not address:
+            sheet.problem = tr("Type or paste the playlist's or stream's address.")
+            return
+        is_file = "://" not in address and os.path.isfile(os.path.expanduser(address))
+        if is_file:
+            address = os.path.expanduser(address)
+        self._add(sheet, address, name, is_file)
+
+    def choose_file(self, sheet):
+        def picked(path, display_name=None, problem=None):
+            if problem:
+                sheet.problem = problem
+            elif path:
+                name = sheet.ids.source_name.text.strip() or os.path.splitext(display_name or "")[0]
+                self._add(sheet, path, name, True, picked_copy=True)
+        import vdl_core
+        if vdl_core.IS_ANDROID:
+            import vdl_files
+            import vdl_m3u
+            vdl_files.pick_file(picked, "*/*", limit=vdl_m3u.MAX_BYTES,
+                                too_large=tr("This playlist is too large (more than 8 MB)."))
+            return
+        @mainthread
+        def chosen(path):
+            if path:
+                picked(path, os.path.basename(path))
+            elif path is None:
+                sheet.problem = tr("Type the playlist file's location (for example "
+                                   "~/Downloads/channels.m3u) in the address box.")
+        # (the computer's file dialog waits for the user: never on Kivy's thread)
+        threading.Thread(target=lambda: chosen(desktop_pick_file()), daemon=True).start()
+
+    def _add(self, sheet, address, name, is_file, picked_copy=False):
+        if sheet.busy or not self.store:
+            return
+        sheet.busy, sheet.problem = True, ""
+
+        def work():
+            import vdl_sources
+            try:
+                sid, playlist = vdl_sources.add(self.store, address, name, is_file=is_file)
+                self._added(sheet, sid, playlist, "")
+            except vdl_sources.PlaylistError as e:
+                self._added(sheet, None, None, str(e))
+            except Exception as e:
+                print("VDL: adding a source failed:", repr(e))
+                self._added(sheet, None, None, tr("VDL couldn't add this source."))
+            finally:
+                if picked_copy:
+                    import vdl_files
+                    vdl_files.discard_picked(address)
+        threading.Thread(target=work, daemon=True).start()
+
+    @mainthread
+    def _added(self, sheet, sid, playlist, problem):
+        sheet.busy = False
+        if problem:
+            sheet.problem = problem
+            return
+        sheet.dismiss()
+        skipped = len(playlist["skipped"])
+        n = len(playlist["channels"])
+        added = tr("Added {n} channels", n=n) if n != 1 else tr("Added 1 channel")
+        self._say(added + (tr(" ({skipped} could not be used)", skipped=skipped) if skipped else ""))
+        self.open_source(sid)
+
+    def refresh_source(self):
+        if self.busy or not self.store:
+            return
+        sid = self.source_id
+        self.busy = tr("Updating...")
+
+        def work():
+            import vdl_sources
+            try:
+                vdl_sources.refresh(self.store, sid)
+                self._refreshed("")
+            except vdl_sources.PlaylistError as e:
+                self._refreshed(str(e))
+            except Exception as e:
+                print("VDL: updating a source failed:", repr(e))
+                self._refreshed(tr("VDL couldn't update this source."))
+        threading.Thread(target=work, daemon=True).start()
+
+    @mainthread
+    def _refreshed(self, problem):
+        self.busy = ""
+        self._say(problem or tr("Source updated"))
+        self.show()
+
+    def remove_source(self):
+        root = ui.app_root()
+        sid, name = self.source_id, self.source_title
+
+        def remove():
+            if self.store:
+                self.store.remove_source(sid)
+            self.set_page("sources")
+            self._say(tr("Removed \"{name}\"", name=name))
+        if root is None:
+            remove()
+            return
+        root._sheet(tr("Remove \"{name}\"?", name=name),
+                    [(tr("Remove"), remove, "primary"), (tr("Cancel"), lambda: None, "ghost")],
+                    note=tr("Its channels also leave Following and Latest. You can add it again later."))
 
     def close(self):
         if self.store:
             self.store.close()
             self.store = None
+
+
+def desktop_pick_file():
+    """A playlist file chosen in the computer's own file dialog (zenity / kdialog).
+    Returns the path, "" when cancelled, None when there is no such dialog."""
+    import shutil
+    import subprocess
+    for program, args in (("zenity", ["--file-selection", "--title=Choose a playlist",
+                                      "--file-filter=Playlists | *.m3u *.m3u8 *.M3U *.M3U8",
+                                      "--file-filter=All files | *"]),
+                          ("kdialog", ["--getopenfilename", os.path.expanduser("~"),
+                                       "*.m3u *.m3u8|Playlists"])):
+        path = shutil.which(program)
+        if path:
+            try:
+                out = subprocess.run([path] + args, capture_output=True, text=True, timeout=600)
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+            return out.stdout.strip() if out.returncode == 0 else ""
+    return None
 
 
 KV = """
@@ -321,6 +559,128 @@ KV = """
         color: hexc(ui.SILVER)
         size_hint_x: None
         width: self.texture_size[0] + dp(6) if root.following else 0
+
+<SourceRow>:
+    orientation: 'vertical'
+    size_hint_y: None
+    height: dp(72)
+    padding: dp(16), dp(14)
+    canvas.before:
+        Color:
+            rgba: hexc(ui.SURFACE2) if self.state == 'down' else hexc(ui.SURFACE)
+        RoundedRectangle:
+            pos: self.x, self.y + dp(4)
+            size: self.width, self.height - dp(8)
+            radius: [dp(14)]
+    Label:
+        text: root.name
+        bold: True
+        font_size: '15sp'
+        color: hexc(ui.WHITE)
+        text_size: self.size
+        shorten: True
+        shorten_from: 'right'
+        halign: 'left'
+        valign: 'middle'
+    Label:
+        text: root.sub
+        font_size: '12sp'
+        color: hexc(ui.RED) if root.problem else hexc(ui.MUTED)
+        text_size: self.size
+        shorten: True
+        shorten_from: 'right'
+        halign: 'left'
+        valign: 'middle'
+
+<AddSourceSheet>:
+    size_hint: (None, None)
+    width: min(dp(520), self.parent.width - dp(24)) if self.parent else dp(360)
+    height: add_box.minimum_height
+    background: ''
+    background_color: 0, 0, 0, 0
+    overlay_color: 0, 0, 0, 0.6
+    BoxLayout:
+        id: add_box
+        orientation: 'vertical'
+        size_hint_y: None
+        height: self.minimum_height
+        padding: dp(20), dp(18), dp(20), dp(18)
+        spacing: dp(10)
+        canvas.before:
+            Color:
+                rgba: hexc(ui.SURFACE)
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(18)]
+        Label:
+            text: tr('Add a source')
+            bold: True
+            font_size: '18sp'
+            color: hexc(ui.WHITE)
+            size_hint_y: None
+            height: dp(30)
+            text_size: self.size
+            halign: 'left'
+            valign: 'middle'
+        TextInput:
+            id: source_address
+            hint_text: tr('Playlist or stream address (https://...)') if root.is_android else tr('Playlist or stream address, or a playlist file')
+            multiline: False
+            size_hint_y: None
+            height: dp(44)
+            font_size: '14sp'
+            padding: dp(12), dp(11)
+            background_normal: ''
+            background_active: ''
+            background_color: hexc(ui.SURFACE2)
+            foreground_color: hexc(ui.WHITE)
+            hint_text_color: hexc(ui.SILVER_DIM)
+            cursor_color: hexc(ui.SILVER)
+            disabled: root.busy
+        TextInput:
+            id: source_name
+            hint_text: tr('Name (optional)')
+            multiline: False
+            size_hint_y: None
+            height: dp(44)
+            font_size: '14sp'
+            padding: dp(12), dp(11)
+            background_normal: ''
+            background_active: ''
+            background_color: hexc(ui.SURFACE2)
+            foreground_color: hexc(ui.WHITE)
+            hint_text_color: hexc(ui.SILVER_DIM)
+            cursor_color: hexc(ui.SILVER)
+            disabled: root.busy
+        Label:
+            text: root.problem if root.problem else (tr('Reading...') if root.busy else tr('Add only sources you have the right to watch. They stay on this device.'))
+            font_size: '12sp'
+            color: hexc(ui.RED) if root.problem else hexc(ui.SILVER_DIM)
+            text_size: self.width, None
+            size_hint_y: None
+            height: self.texture_size[1]
+            halign: 'left'
+        BoxLayout:
+            size_hint_y: None
+            height: dp(46)
+            spacing: dp(10)
+            FlatButton:
+                text: tr('Add')
+                style: 'primary'
+                disabled: root.busy
+                on_release: root.view.add_from_sheet(root)
+            FlatButton:
+                text: tr('Choose a file')
+                style: 'ghost'
+                disabled: root.busy
+                on_release: root.view.choose_file(root)
+            FlatButton:
+                text: tr('Cancel')
+                style: 'ghost'
+                size_hint_x: None
+                width: dp(96)
+                on_release: root.dismiss()
 
 <ChannelSheet>:
     size_hint: (None, None)
@@ -441,15 +801,19 @@ KV = """
             text: tr('Latest')
             active: root.page == 'latest'
             on_release: root.set_page('latest')
+        LiveTab:
+            text: tr('My Sources')
+            active: root.page in ('sources', 'source')
+            on_release: root.set_page('sources')
         Widget:
     TextInput:
         id: live_search
         hint_text: tr('Search channels')
         multiline: False
         size_hint_y: None
-        height: dp(44) if root.page == 'discover' else 0
-        opacity: 1 if root.page == 'discover' else 0
-        disabled: root.page != 'discover'
+        height: dp(44) if root.page in ('discover', 'source') else 0
+        opacity: 1 if root.page in ('discover', 'source') else 0
+        disabled: root.page not in ('discover', 'source')
         font_size: '15sp'
         padding: dp(14), dp(11)
         background_normal: ''
@@ -459,6 +823,54 @@ KV = """
         hint_text_color: hexc(ui.SILVER_DIM)
         cursor_color: hexc(ui.SILVER)
         on_text: root.set_query(self.text)
+    BoxLayout:
+        size_hint_y: None
+        height: dp(46) if root.page == 'sources' else 0
+        opacity: 1 if root.page == 'sources' else 0
+        disabled: root.page != 'sources'
+        FlatButton:
+            text: tr('Add a source')
+            style: 'primary'
+            size_hint_x: None
+            width: dp(180)
+            on_release: root.add_source_sheet()
+        Widget:
+    BoxLayout:
+        size_hint_y: None
+        height: dp(46) if root.page == 'source' else 0
+        opacity: 1 if root.page == 'source' else 0
+        disabled: root.page != 'source'
+        spacing: dp(8)
+        IconButton:
+            kind: 'back'
+            tint: hexc(ui.SILVER)
+            size_hint_x: None
+            width: dp(40)
+            on_release: root.set_page('sources')
+        Label:
+            text: root.busy or root.source_title
+            bold: True
+            font_size: '16sp'
+            color: hexc(ui.WHITE)
+            text_size: self.size
+            shorten: True
+            shorten_from: 'right'
+            halign: 'left'
+            valign: 'middle'
+        FlatButton:
+            text: tr('Update')
+            style: 'ghost'
+            size_hint_x: None
+            width: dp(96) if root.source_can_refresh else 0
+            opacity: 1 if root.source_can_refresh else 0
+            disabled: not root.source_can_refresh or bool(root.busy)
+            on_release: root.refresh_source()
+        FlatButton:
+            text: tr('Remove')
+            style: 'ghost'
+            size_hint_x: None
+            width: dp(96)
+            on_release: root.remove_source()
     ScrollView:
         size_hint_y: None
         height: dp(36) if (root.page == 'discover' and root.categories) else 0

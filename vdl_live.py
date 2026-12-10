@@ -35,11 +35,15 @@ _REGION = re.compile(r"^[A-Z]{2}$")
 class Channel:
     """One listed channel (read-only once made)."""
     __slots__ = ("id", "name", "country", "languages", "categories", "logo", "stream", "website",
-                 "description", "regions", "added", "evidence", "checked", "has_guide")
+                 "description", "regions", "added", "evidence", "checked", "has_guide",
+                 "source_name", "tvg_id")
 
     def __init__(self, **kw):
         for name in self.__slots__:
             setattr(self, name, kw.get(name))
+        self.languages = list(self.languages or [])
+        self.categories = list(self.categories or [])
+        self.regions = tuple(self.regions or ())
 
     def plays_in(self, region):
         """False when the broadcaster limits the stream to regions and `region` is not one."""
@@ -53,6 +57,11 @@ class Channel:
         except (TypeError, ValueError):
             return False
         return ((today or datetime.date.today()) - added).days <= NEW_DAYS
+
+    @property
+    def mine(self):
+        """From the user's own source (My Sources), not VDL's catalogue."""
+        return bool(self.source_name)
 
     def matches(self, query):
         q = (query or "").strip().lower()
@@ -172,6 +181,18 @@ class Catalogue:
 
     def new_channels(self, today=None):
         return sorted((c for c in self.channels if c.is_new(today)), key=lambda c: c.added, reverse=True)
+
+
+def user_channel(entry, source_name=""):
+    """A channel from the user's own source (vdl_live_store row) -> Channel. Not part of the
+    catalogue and not checked against its rules: the user chose it (vdl_m3u already refused
+    YouTube and anything that is not http(s))."""
+    return Channel(id=entry["id"], name=entry["name"], country=entry.get("country", ""),
+                   languages=[entry["language"]] if entry.get("language") else [],
+                   categories=[entry["group"]] if entry.get("group") else [],
+                   logo=entry.get("logo", ""), stream=entry["url"], website="",
+                   description="", regions=(), added=None, evidence=None, checked=None,
+                   has_guide=False, source_name=source_name, tvg_id=entry.get("tvg_id", ""))
 
 
 def load_bundled():

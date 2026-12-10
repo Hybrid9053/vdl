@@ -53,6 +53,33 @@ if not EMPTY:
             "stream": "https://www.youtube.com/watch?v=x"},
     ]}
 
+# ----- a local web server with made-up playlists (My Sources)
+import http.server  # noqa: E402
+import threading  # noqa: E402
+
+PLAYLIST = ("#EXTM3U\n#EXTINF:-1 group-title=\"News\",My News\nhttps://tv.example.org/news.m3u8\n"
+            "#EXTINF:-1,My Music\nhttps://tv.example.org/music.m3u8\n"
+            "#EXTINF:-1,Not usable\nrtmp://tv.example.org/x\n").encode()
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/mine.m3u":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(PLAYLIST)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+SERVER = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+BASE = f"http://127.0.0.1:{SERVER.server_address[1]}"
+threading.Thread(target=SERVER.serve_forever, daemon=True).start()
+
 PLAYED = []
 vdl_live_player.desktop_command = lambda ch, which=None: ["recorded-player", ch.stream]
 _real_play = vdl_live_player.play
@@ -97,7 +124,9 @@ class LiveCheck(main.VDLApp):
         self.out = {"steps": []}
         self.steps = [self.s_start, self.s_open_live, self.s_search, self.s_category, self.s_sheet,
                       self.s_follow, self.s_following, self.s_watch, self.s_latest, self.s_region,
-                      self.s_narrow, self.s_back, self.s_end]
+                      self.s_sources, self.s_add_bad, self.s_add_bad_wait, self.s_add_good,
+                      self.s_add_good_wait, self.s_my_channel, self.s_my_following, self.s_remove,
+                      self.s_narrow, self.s_narrow_sources, self.s_back, self.s_end]
         if EMPTY:
             self.steps = [self.s_start, self.s_open_live, self.s_empty_pages, self.s_narrow, self.s_end]
         Clock.schedule_once(self.next_step, 3)
@@ -210,6 +239,66 @@ class LiveCheck(main.VDLApp):
         press(find(sheet, ui.FlatButton, "Watch live"))       # disabled: nothing happens
         self.record("region", note=sheet.note, can_watch=sheet.can_watch, played_more=PLAYED != before)
         sheet.dismiss()
+
+    # ----- My Sources
+    def add_sheet(self):
+        return next((w for w in Window.children if isinstance(w, vdl_live_ui.AddSourceSheet)), None)
+
+    def s_sources(self):
+        press(find(self.live, vdl_live_ui.LiveTab, "My Sources"))
+        self.record("sources")
+        press(find(self.live, ui.FlatButton, "Add a source"))
+
+    def s_add_bad(self):
+        sheet = self.add_sheet()
+        sheet.ids.source_address.text = BASE + "/missing.m3u"
+        press(find(sheet, ui.FlatButton, "Add"))
+
+    def s_add_bad_wait(self):
+        sheet = self.add_sheet()
+        self.record("add_bad", problem=sheet.problem, still_open=sheet is not None)
+
+    def s_add_good(self):
+        sheet = self.add_sheet()
+        sheet.ids.source_address.text = BASE + "/mine.m3u"
+        sheet.ids.source_name.text = "Home playlist"
+        press(find(sheet, ui.FlatButton, "Add"))
+
+    def s_add_good_wait(self):
+        self.record("added", source_title=self.live.source_title, sheet_open=self.add_sheet() is not None)
+
+    def s_my_channel(self):
+        row = next(w for w in self.live.ids.live_box.children if getattr(w, "name", "") == "My News")
+        press(row)
+        sheet = self.sheet()
+        press(find(sheet, ui.FlatButton, "Follow"))
+        note = sheet.note
+        press(find(sheet, ui.FlatButton, "Watch live"))
+        self.record("my_channel", note=note, played=list(PLAYED))
+
+    def s_my_following(self):
+        press(find(self.live, vdl_live_ui.LiveTab, "Following"))
+        following = self.rows()
+        press(find(self.live, vdl_live_ui.LiveTab, "Latest"))
+        self.record("my_following", following=following)
+
+    def s_remove(self):
+        press(find(self.live, vdl_live_ui.LiveTab, "My Sources"))
+        before = [w.name for w in self.live.ids.live_box.children if isinstance(w, vdl_live_ui.SourceRow)]
+        press(next(w for w in self.live.ids.live_box.children if isinstance(w, vdl_live_ui.SourceRow)))
+        self.live.remove_source()
+        confirm = [w for w in Window.children if isinstance(w, ModalView)][0]
+        press(find(confirm, ui.FlatButton, "Remove"))
+        after = [w.name for w in self.live.ids.live_box.children if isinstance(w, vdl_live_ui.SourceRow)]
+        press(find(self.live, vdl_live_ui.LiveTab, "Following"))
+        self.record("removed", before=before, after=after)
+        press(find(self.live, vdl_live_ui.LiveTab, "My Sources"))
+
+    def s_narrow_sources(self):
+        tabs = [w for w in self.live.walk(restrict=True) if isinstance(w, vdl_live_ui.LiveTab)]
+        right = max(t.right for t in tabs)
+        self.record("narrow_sources", tabs_fit=right <= self.live.right + 1,
+                    tabs=[t.text for t in tabs])
 
     def s_narrow(self):
         Window.size = (dp(400), dp(760))

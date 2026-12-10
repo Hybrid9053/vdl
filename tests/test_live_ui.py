@@ -160,11 +160,31 @@ class RealApp(unittest.TestCase):
         self.assertFalse(region["played_more"])
         self.assertIn("ZZ", region["note"])
 
+    def test_my_sources(self):
+        self.assertIn("right to watch", self.steps["sources"]["message"])
+        bad = self.steps["add_bad"]
+        self.assertTrue(bad["still_open"])
+        self.assertIn("404", bad["problem"])
+        added = self.steps["added"]
+        self.assertEqual((added["page"], added["source_title"], added["sheet_open"]),
+                         ("source", "Home playlist", False))
+        self.assertEqual(added["rows"], ["My News", "My Music"])               # rtmp entry skipped
+        mine = self.steps["my_channel"]
+        self.assertIn("Home playlist", mine["note"])
+        self.assertEqual(len(mine["played"]), 2)                                # + the catalogue one
+        self.assertTrue(mine["played"][-1].startswith("my:"))
+        self.assertEqual(self.steps["my_following"]["following"], ["My News", "Habari Test"])
+        self.assertEqual(self.steps["my_following"]["rows"], ["My News", "Habari Test"])   # Latest
+        removed = self.steps["removed"]
+        self.assertEqual((removed["before"], removed["after"]), (["Home playlist"], []))
+        self.assertEqual(removed["rows"], ["Habari Test"])                      # its follow went too
+
     def test_phone_layout_and_back(self):
         narrow = self.steps["narrow"]
         self.assertFalse(narrow["wide"])
         self.assertEqual(narrow["tab_buttons"], ["Collect", "Live TV", "Plan", "Activity", "Library"])
-        self.assertEqual((narrow["tab"], narrow["page"]), ("live", "discover"))  # remembers its page
+        self.assertEqual((narrow["tab"], narrow["page"]), ("live", "sources"))   # remembers its page
+        self.assertTrue(self.steps["narrow_sources"]["tabs_fit"], "Live TV's own tabs fit a phone")
         self.assertEqual(self.out["back"], [True, "collect"])
         self.assertTrue(self.out["store_file"])
 

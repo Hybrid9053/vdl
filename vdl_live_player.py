@@ -59,14 +59,19 @@ def desktop_command(channel, which=shutil.which):
 
 
 def _safe_stream(url):
+    """https for VDL's catalogue; the user's own sources may also be http."""
     p = urlparse(url or "")
-    return p.scheme == "https" and bool(p.hostname) and "\n" not in url
+    return p.scheme in ("https", "http") and bool(p.hostname) and not any(c.isspace() for c in url)
 
 
 def play(channel):
     """Start playing. (True, "") or (False, what to tell the user)."""
-    if not _safe_stream(channel.stream):
+    if not _safe_stream(channel.stream) or (not getattr(channel, "mine", False)
+                                            and not channel.stream.startswith("https://")):
         return False, tr("This channel can't be played.")
+    if IS_ANDROID and channel.stream.startswith("http://"):
+        return False, tr("Android plays only secure streams (https://), and this channel's address "
+                         "starts with http://. Ask the provider for an https:// address.")
     if IS_ANDROID:
         try:
             from jnius import autoclass
