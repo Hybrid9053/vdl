@@ -303,6 +303,7 @@ KV = """
             color: hexc(ui.WHITE)
             text_size: self.size
             shorten: True
+            shorten_from: 'right'
             halign: 'left'
             valign: 'middle'
         Label:
@@ -311,6 +312,7 @@ KV = """
             color: hexc(ui.MUTED)
             text_size: self.size
             shorten: True
+            shorten_from: 'right'
             halign: 'left'
             valign: 'middle'
     Label:
@@ -376,6 +378,7 @@ KV = """
                     color: hexc(ui.WHITE)
                     text_size: self.size
                     shorten: True
+                    shorten_from: 'right'
                     halign: 'left'
                     valign: 'middle'
                 Label:
@@ -384,6 +387,7 @@ KV = """
                     color: hexc(ui.MUTED)
                     text_size: self.size
                     shorten: True
+                    shorten_from: 'right'
                     halign: 'left'
                     valign: 'middle'
         Label:

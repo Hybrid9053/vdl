@@ -60,6 +60,19 @@ class Player(unittest.TestCase):
         self.assertEqual(vdl_live_player.play(ch)[0], False)
 
 
+class LongNames(unittest.TestCase):
+    def test_long_names_keep_their_beginning(self):
+        # (seen on the Android emulator: "TEST Live stream (U...d Streaming demo)")
+        import ast
+        with open(os.path.join(os.path.dirname(HERE), "vdl_live_ui.py"), encoding="utf-8") as f:
+            kv = next(n.value.value for n in ast.parse(f.read()).body
+                      if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "KV")
+        lines = kv.splitlines()
+        for i, line in enumerate(lines):
+            if line.strip() == "shorten: True":
+                self.assertEqual(lines[i + 1].strip(), "shorten_from: 'right'", f"KV line {i + 1}")
+
+
 class AndroidLiveMode(unittest.TestCase):
     """The player screen's live mode (VdlPlayerActivity.java), checked in the source."""
 
