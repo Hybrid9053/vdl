@@ -1,11 +1,12 @@
 """
 v3.1: drive the REAL VDL desktop app through Live TV and write what the user
-would see as JSON: python tests/live_app_check.py OUT.json [SHOTS_DIR] [--empty]
+would see as JSON: python tests/live_app_check.py OUT.json [SHOTS_DIR] [--empty | --public]
 
 Run by tests/test_live_ui.py in a fresh HOME (never the user's own data).
 The channels are MADE UP for the test (example.org addresses, nothing is
 played or fetched) and replace VDL's shipped list only inside this process;
-with --empty an empty list is used (what users see with no channels). Starting a player is recorded
+with --empty an empty list is used (what users see with no channels); with
+--public, made-up Public channels are shown next to one catalogue channel. Starting a player is recorded
 instead of run. Buttons are pressed as a person would (their on_release), in a
 wide window and then a phone-sized one.
 """
@@ -23,12 +24,14 @@ args = [a for a in sys.argv[1:] if not a.startswith("--")]
 OUT = args[0]
 SHOTS = args[1] if len(args) > 1 else None
 EMPTY = "--empty" in sys.argv
+PUBLIC = "--public" in sys.argv
 HOME = os.path.expanduser("~")
 assert "/tmp" in HOME or "scratchpad" in HOME, f"refusing to run with the real HOME ({HOME})"
 os.makedirs(os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config")), "vdl"), exist_ok=True)
 
 import vdl_core as core  # noqa: E402
 import vdl_live_channels  # noqa: E402
+import vdl_public_channels  # noqa: E402
 import vdl_live_player  # noqa: E402
 
 core.check_for_update = lambda *a, **k: None
@@ -42,8 +45,22 @@ def channel(cid, name, cats, langs, added, regions=()):
                                               "checked": "2026-12-01"}}
 
 
+vdl_public_channels.PUBLIC = {"schema": 1, "channels": []}     # only the --public run shows any
 if EMPTY:
     vdl_live_channels.CATALOGUE = {"schema": 1, "channels": []}
+elif PUBLIC:
+    vdl_live_channels.CATALOGUE = {"schema": 1, "channels": [
+        channel("habari-test", "Habari Test", ["News"], ["Swahili"], "2026-12-05")]}
+
+    def public(cid, name, cats):
+        return {"id": cid, "name": name, "country": "KE", "languages": ["English"], "categories": cats,
+                "stream": f"https://streams.example.org/{cid}/index.m3u8", "website": "https://example.org"}
+    vdl_public_channels.PUBLIC = {"schema": 1, "channels": [
+        public("pub-open-news", "Open News Test", ["News"]),
+        public("pub-open-school", "Open School Test", ["Education"]),
+        public("pub-bad", "Insecure Test", ["News"]) | {"stream": "http://streams.example.org/x.m3u8"},
+        public("pub-yt", "YouTube Public Test", ["News"]) | {"stream": "https://youtu.be/x"},
+    ]}
 else:
     vdl_live_channels.CATALOGUE = {"schema": 1, "channels": [
         channel("habari-test", "Habari Test", ["News"], ["Swahili"], "2026-12-05"),
@@ -159,6 +176,9 @@ class LiveCheck(main.VDLApp):
                       self.s_narrow, self.s_narrow_sources, self.s_back, self.s_end]
         if EMPTY:
             self.steps = [self.s_start, self.s_open_live, self.s_empty_pages, self.s_narrow, self.s_end]
+        if PUBLIC:
+            self.steps = [self.s_start, self.s_open_live, self.s_public, self.s_public_search,
+                          self.s_public_sheet, self.s_public_watch, self.s_public_after, self.s_end]
         Clock.schedule_once(self.next_step, 3)
 
     def next_step(self, dt):
@@ -209,6 +229,31 @@ class LiveCheck(main.VDLApp):
     def s_open_live(self):
         press(find(self.r, ui.NavItem, "Live TV"))
         self.record("live", chips=[w.text for w in reversed(self.live.ids.live_chips.children)])
+
+    def s_public(self):
+        self.record("public", sections=self.sections())
+
+    def s_public_search(self):
+        self.live.ids.live_search.text = "school"
+        self.live.show()
+        found = self.rows()
+        self.live.ids.live_search.text = ""
+        self.live.show()
+        self.record("public_search", found=found)
+
+    def s_public_sheet(self):
+        row = next(w for w in self.live.ids.live_box.children if getattr(w, "name", "") == "Open News Test")
+        press(row)
+        sheet = self.sheet()
+        self.record("public_sheet", sheet={"name": sheet.name, "note": sheet.note, "can_watch": sheet.can_watch})
+
+    def s_public_watch(self):
+        press(find(self.sheet(), ui.FlatButton, "Watch live"))
+        self.record("public_watch")
+
+    def s_public_after(self):
+        self.update("public_watch", played=list(PLAYED), checked=list(CHECKED))
+        self.record("public_after")
 
     def s_empty_pages(self):
         pages = {}

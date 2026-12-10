@@ -166,6 +166,8 @@ class LiveView(BoxLayout):
     def __init__(self, **kw):
         super().__init__(**kw)
         self.catalogue = None
+        self.public = None              # Public channels (not authorized; shown apart)
+        self._blocklist_running = False
         self.store = None
         self.guides = None
         self.region = ""
@@ -181,6 +183,17 @@ class LiveView(BoxLayout):
             for cid, reason in self.catalogue.refused:
                 print(f"VDL: Live TV channel {cid} not listed: {reason}")
             self.region = user_region()
+        if self.public is None:
+            folder = getattr(App.get_running_app(), "user_data_dir", None)
+            try:
+                self.public = vdl_live.load_public(vdl_live.read_blocklist(folder) if folder else ())
+            except Exception as e:
+                print("VDL: Public channels not available:", repr(e))
+                self.public = vdl_live.PublicChannels({})
+            for cid, reason in self.public.refused:
+                print(f"VDL: public channel {cid} not listed: {reason}")
+            if folder and vdl_live.blocklist_due(folder):
+                self._update_blocklist(folder)
         if self.store is None:
             app = App.get_running_app()
             folder = getattr(app, "user_data_dir", None)
@@ -199,6 +212,30 @@ class LiveView(BoxLayout):
                 except Exception as e:
                     print("VDL: Live TV guide not available:", repr(e))
 
+    def _update_blocklist(self, folder):
+        """Fetch iptv-org's blocklist in the background (weekly); drop newly blocked channels."""
+        if self._blocklist_running:
+            return
+        self._blocklist_running = True
+
+        def work():
+            import vdl_sources
+            blocked = None
+            try:
+                blocked = vdl_live.update_blocklist(
+                    folder, lambda url: vdl_sources.fetch(url, limit=2 * 1024 * 1024))
+            except Exception as e:
+                print("VDL: public channels blocklist not updated:", repr(e))
+            self._blocklist_done(blocked)
+        threading.Thread(target=work, daemon=True).start()
+
+    @mainthread
+    def _blocklist_done(self, blocked):
+        self._blocklist_running = False
+        if blocked:
+            self.public = vdl_live.load_public(blocked)
+            self.show()
+
     def _following(self):
         return set(self.store.following()) if self.store else set()
 
@@ -208,6 +245,8 @@ class LiveView(BoxLayout):
     def channel(self, cid, names=None):
         """A channel by id: VDL's catalogue or the user's own sources."""
         found = self.catalogue.get(cid) if self.catalogue else None
+        if found is None and self.public is not None:
+            found = self.public.get(cid)
         if found is None and self.store and cid.startswith("my:"):
             entry = self.store.my_channel(cid)
             if entry:
@@ -219,7 +258,8 @@ class LiveView(BoxLayout):
     def refresh(self):
         """Called by Root when the Live TV tab opens."""
         self._load()
-        self.categories = self.catalogue.categories()
+        public = self.public.categories() if self.public is not None else []
+        self.categories = list(dict.fromkeys(self.catalogue.categories() + public))
         if self.category not in self.categories:
             self.category = ""
         self.show()
@@ -251,11 +291,15 @@ class LiveView(BoxLayout):
             self._fill_chips()
             channels = self.catalogue.find(self.query, self.category)
             self._rows(box, channels, following)
-            if not len(self.catalogue):
+            public = self.public.find(self.query, self.category) if self.public is not None else []
+            if public:
+                box.add_widget(self._section(tr("PUBLIC CHANNELS - NOT VERIFIED BY VDL")))
+                self._rows(box, public[:SHOW_ROWS], following)
+            if not len(self.catalogue) and not (self.public is not None and len(self.public)):
                 self.message = tr("No channels yet.\n\nVDL only lists channels whose broadcasters allow "
                                   "them to be watched in VDL. They will appear here as permissions are "
                                   "confirmed - nothing to set up.")
-            elif not channels:
+            elif not channels and not public:
                 self.message = tr("No channel matches. Try another word or category.")
             else:
                 self.message = ""
@@ -415,6 +459,9 @@ class LiveView(BoxLayout):
                                    regions=", ".join(channel.regions))
         if channel.mine:
             note = tr("From your source \"{name}\".", name=channel.source_name)
+        elif channel.public:
+            note = tr("Public stream listed from the open iptv-org directory. Not verified by VDL: "
+                      "the broadcaster has not confirmed it for VDL.")
         items = self.schedule(channel, limit=3)
         current = items[0] if items and items[0]["now"] else None
         upcoming = next((p for p in items if not p["now"]), None)

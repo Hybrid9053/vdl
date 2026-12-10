@@ -311,5 +311,39 @@ class RealAppEmptyCatalogue(unittest.TestCase):
         self.assertEqual(self.steps["narrow"]["tab"], "live")
 
 
+@unittest.skipUnless(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"),
+                     "needs a display (Kivy window)")
+class RealAppPublicChannels(unittest.TestCase):
+    """Public channels (owner decision 2026-12-10): shown apart from the catalogue, labelled."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.code, cls.log, cls.out = run_check("--public")
+        cls.steps = {s["name"]: s for s in cls.out.get("steps", [])}
+
+    def test_public_section_after_the_catalogue(self):
+        self.assertEqual(self.code, 0, self.log[-4000:])
+        self.assertNotIn("Traceback", self.log)
+        public = self.steps["public"]
+        # catalogue first, then the labelled public section; insecure and YouTube entries refused
+        self.assertEqual(public["rows"], ["Habari Test", "Open News Test", "Open School Test"])
+        self.assertEqual(public["sections"], ["PUBLIC CHANNELS - NOT VERIFIED BY VDL"])
+        self.assertIn("pub-bad", self.log)
+        self.assertIn("pub-yt", self.log)
+        self.assertEqual(self.steps["live"]["chips"], ["All", "News", "Education"])
+
+    def test_search_finds_public_channels(self):
+        self.assertEqual(self.steps["public_search"]["found"], ["Open School Test"])
+
+    def test_public_sheet_says_not_verified_and_plays(self):
+        sheet = self.steps["public_sheet"]["sheet"]
+        self.assertEqual(sheet["name"], "Open News Test")
+        self.assertIn("Not verified by VDL", sheet["note"])
+        self.assertTrue(sheet["can_watch"])
+        watch = self.steps["public_watch"]
+        self.assertEqual(watch["played"], ["pub-open-news"])
+        self.assertEqual(watch["checked"], ["https://streams.example.org/pub-open-news/index.m3u8"])
+
+
 if __name__ == "__main__":
     unittest.main()

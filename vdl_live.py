@@ -12,6 +12,13 @@ What may be listed (owner decisions, docs/VDL-3.0-LIVE-TV-RESEARCH.md):
 Every channel is checked here when the catalogue is read, so a mistake in the
 data file can never put an unauthorized stream on screen.
 
+Public channels (owner decision 2026-12-10): common free channels found in the open
+iptv-org directory (vdl_public_channels.py, built by tools/build_public_channels.py).
+They are NOT authorized: kept in their own list, checked by check_public (https, no
+YouTube), marked `public`, shown apart and labelled "not verified by VDL". Channels
+that iptv-org later blocks (copyright-holder requests) are dropped using its blocklist,
+refreshed at most weekly.
+
 Channel data (this module), the user's Following / recently watched
 (vdl_live_store.py) and programme data (vdl_epg.py, only from real published
 guides: an optional "guide": {"url": https, "id": guide id} on a channel) are
@@ -37,7 +44,7 @@ class Channel:
     """One listed channel (read-only once made)."""
     __slots__ = ("id", "name", "country", "languages", "categories", "logo", "stream", "website",
                  "description", "regions", "added", "evidence", "checked", "has_guide",
-                 "source_name", "tvg_id", "guide_url", "source_id")
+                 "source_name", "tvg_id", "guide_url", "source_id", "public", "iptv_org_id")
 
     def __init__(self, **kw):
         for name in self.__slots__:
@@ -45,6 +52,7 @@ class Channel:
         self.languages = list(self.languages or [])
         self.categories = list(self.categories or [])
         self.regions = tuple(self.regions or ())
+        self.public = bool(self.public)
 
     def plays_in(self, region):
         """False when the broadcaster limits the stream to regions and `region` is not one."""
@@ -153,10 +161,44 @@ def check_channel(entry):
                    guide_url=guide_url), None
 
 
+_PUBLIC_ID = re.compile(r"^pub-[a-z0-9][a-z0-9-]{0,62}$")
+
+
+def check_public(entry):
+    """A Public channels entry -> (Channel, None) or (None, reason). Not authorized for VDL,
+    so it never needs evidence - but it must still be https, not YouTube, and well formed."""
+    if not isinstance(entry, dict):
+        return None, "not an object"
+    cid, name = entry.get("id"), entry.get("name")
+    if not isinstance(cid, str) or not _PUBLIC_ID.match(cid):
+        return None, "bad id"
+    if not isinstance(name, str) or not name.strip():
+        return None, "no name"
+    stream, website, logo = entry.get("stream"), entry.get("website") or "", entry.get("logo") or ""
+    if not _https(stream):
+        return None, "stream is not https"
+    for url in (stream, website, logo):
+        if url and _is_youtube(url):
+            return None, "YouTube is not allowed in Live TV"
+    if (website and not _https(website)) or (logo and not _https(logo)):
+        return None, "website or logo is not https"
+    languages = _words(entry.get("languages", []))
+    categories = _words(entry.get("categories", []))
+    if languages is None or categories is None:
+        return None, "bad languages or categories"
+    return Channel(id=cid, name=name.strip(), country=str(entry.get("country") or "").strip(),
+                   languages=languages, categories=categories, logo=logo, stream=stream,
+                   website=website, description="", regions=(), added=None, evidence=None,
+                   checked=None, has_guide=False, tvg_id="", guide_url="", public=True,
+                   iptv_org_id=str(entry.get("iptv_org_id") or "")), None
+
+
 class Catalogue:
     """The channels that may be listed, in catalogue order."""
 
-    def __init__(self, data=None):
+    check = staticmethod(check_channel)
+
+    def __init__(self, data=None, blocked=()):
         self.channels = []
         self.refused = []                   # (id or index, reason) - for logs and tests
         data = data if isinstance(data, dict) else {}
@@ -164,13 +206,16 @@ class Catalogue:
             self.refused.append(("catalogue", "unknown schema"))
             return
         seen = set()
+        blocked = set(blocked or ())
         for index, entry in enumerate(data.get("channels") or []):
-            channel, reason = check_channel(entry)
+            channel, reason = self.check(entry)
             if channel is None:
                 label = entry.get("id") if isinstance(entry, dict) else None
                 self.refused.append((label or index, reason))
             elif channel.id in seen:
                 self.refused.append((channel.id, "listed twice"))
+            elif channel.iptv_org_id and channel.iptv_org_id in blocked:
+                self.refused.append((channel.id, "blocked at the copyright holder's request"))
             else:
                 seen.add(channel.id)
                 self.channels.append(channel)
@@ -194,6 +239,11 @@ class Catalogue:
         return sorted((c for c in self.channels if c.is_new(today)), key=lambda c: c.added, reverse=True)
 
 
+class PublicChannels(Catalogue):
+    """VDL's Public channels: not authorized, kept apart from the catalogue."""
+    check = staticmethod(check_public)
+
+
 def user_channel(entry, source_name=""):
     """A channel from the user's own source (vdl_live_store row) -> Channel. Not part of the
     catalogue and not checked against its rules: the user chose it (vdl_m3u already refused
@@ -211,3 +261,55 @@ def load_bundled():
     """The catalogue shipped inside VDL (vdl_live_channels.py)."""
     import vdl_live_channels
     return Catalogue(vdl_live_channels.CATALOGUE)
+
+
+def load_public(blocked=()):
+    """The Public channels shipped inside VDL, minus any iptv-org has since blocked."""
+    import vdl_public_channels
+    return PublicChannels(vdl_public_channels.PUBLIC, blocked=blocked)
+
+
+# ----- iptv-org's blocklist (channels removed at copyright holders' request), kept fresh
+BLOCKLIST_URL = "https://iptv-org.github.io/api/blocklist.json"
+BLOCKLIST_FILE = "public-blocklist.json"
+BLOCKLIST_DAYS = 7
+
+
+def read_blocklist(folder):
+    """The channel ids blocked last time we looked (empty set when never fetched)."""
+    import json
+    import os
+    try:
+        with open(os.path.join(folder, BLOCKLIST_FILE)) as f:
+            data = json.load(f)
+        return set(data.get("blocked") or [])
+    except (OSError, ValueError, AttributeError):
+        return set()
+
+
+def blocklist_due(folder, now=None):
+    import os
+    import time
+    try:
+        age = (now or time.time()) - os.path.getmtime(os.path.join(folder, BLOCKLIST_FILE))
+    except OSError:
+        return True
+    return age >= BLOCKLIST_DAYS * 86400
+
+
+def update_blocklist(folder, fetch):
+    """Download iptv-org's blocklist (fetch(url) -> bytes) and keep the ids. Returns the set,
+    or raises on a bad download (the old list is then kept)."""
+    import json
+    import os
+    rows = json.loads(fetch(BLOCKLIST_URL).decode("utf-8"))
+    if not isinstance(rows, list):
+        raise ValueError("unexpected blocklist")
+    blocked = sorted({r["channel"] for r in rows if isinstance(r, dict) and isinstance(r.get("channel"), str)})
+    if not blocked:
+        raise ValueError("empty blocklist")              # never trust an empty answer
+    tmp = os.path.join(folder, BLOCKLIST_FILE + ".tmp")
+    with open(tmp, "w") as f:
+        json.dump({"blocked": blocked}, f)
+    os.replace(tmp, os.path.join(folder, BLOCKLIST_FILE))
+    return set(blocked)

@@ -5,9 +5,11 @@ shipped (VDL's own list, vdl_live_channels.py, holds only owner-approved channel
 """
 
 import datetime
+import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -135,6 +137,73 @@ class CatalogueRules(unittest.TestCase):
             self.assertIn("Creative Commons Attribution 3.0", c.description)   # the licence needs credit
             self.assertIn("OCTFME", c.description)
             self.assertEqual(c.regions, ())
+
+
+class PublicChannels(unittest.TestCase):
+    """Public channels: not authorized, kept apart, still https and never YouTube."""
+
+    def entry(self, **kw):
+        e = {"id": "pub-open-news", "name": "Open News", "country": "KE", "languages": ["English"],
+             "categories": ["News"], "stream": "https://example.org/live.m3u8", "website": "https://example.org",
+             "iptv_org_id": "OpenNews.ke"}
+        e.update(kw)
+        return e
+
+    def test_checks(self):
+        ok, why = vdl_live.check_public(self.entry())
+        self.assertIsNone(why)
+        self.assertTrue(ok.public)
+        self.assertFalse(ok.mine)
+        for bad, reason in ((dict(stream="http://example.org/a.m3u8"), "stream is not https"),
+                            (dict(stream="https://www.youtube.com/watch?v=x"), "YouTube is not allowed in Live TV"),
+                            (dict(website="https://youtu.be/x"), "YouTube is not allowed in Live TV"),
+                            (dict(id="open-news"), "bad id"),
+                            (dict(name=" "), "no name"),
+                            (dict(logo="http://example.org/l.png"), "website or logo is not https")):
+            self.assertEqual(vdl_live.check_public(self.entry(**bad)), (None, reason), bad)
+
+    def test_public_is_not_the_catalogue(self):
+        # a public entry has no evidence, so the authorized catalogue refuses it
+        self.assertEqual(vdl_live.check_channel(self.entry())[1], "not authorized for playback in VDL (class A)")
+
+    def test_blocked_channels_are_dropped(self):
+        data = {"channels": [self.entry(), self.entry(id="pub-other", name="Other", iptv_org_id="Other.ke")]}
+        lst = vdl_live.PublicChannels(data, blocked={"Other.ke"})
+        self.assertEqual([c.id for c in lst.channels], ["pub-open-news"])
+        self.assertEqual(lst.refused, [("pub-other", "blocked at the copyright holder's request")])
+
+    def test_shipped_public_list(self):
+        import vdl_public_channels
+        lst = vdl_live.load_public()
+        self.assertEqual(lst.refused, [])
+        self.assertEqual(len(lst), len(vdl_public_channels.PUBLIC["channels"]))
+        self.assertGreaterEqual(len(lst), 50)
+        catalogue = {c.id for c in vdl_live.load_bundled().channels}
+        streams = {c.stream for c in vdl_live.load_bundled().channels}
+        for c in lst.channels:
+            self.assertNotIn(c.id, catalogue)
+            self.assertNotIn(c.stream, streams)             # an authorized channel is never listed twice
+            self.assertIn(".m3u8", c.stream.lower())        # HLS, as the Android live player expects
+        # broadcasters whose terms explicitly forbid apps are never in the list
+        text = " ".join(c.stream + " " + c.name for c in lst.channels).lower()
+        for word in ("aljazeera", "getaj.net", "france24", "cgtn", "bloomberg", "bbc", "arte"):
+            self.assertNotIn(word, text)
+
+    def test_blocklist_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(vdl_live.read_blocklist(d), set())
+            self.assertTrue(vdl_live.blocklist_due(d))
+            rows = [{"channel": "A.ke", "reason": "dmca"}, {"channel": "B.ke", "reason": "nsfw"}, {"x": 1}]
+            got = vdl_live.update_blocklist(d, lambda url: json.dumps(rows).encode())
+            self.assertEqual(got, {"A.ke", "B.ke"})
+            self.assertEqual(vdl_live.read_blocklist(d), {"A.ke", "B.ke"})
+            self.assertFalse(vdl_live.blocklist_due(d))
+            self.assertTrue(vdl_live.blocklist_due(d, now=time.time() + 8 * 86400))
+            # a broken or empty answer never replaces the list we have
+            for bad in (b"[]", b"{}", b"not json"):
+                with self.assertRaises(ValueError):
+                    vdl_live.update_blocklist(d, lambda url, bad=bad: bad)
+            self.assertEqual(vdl_live.read_blocklist(d), {"A.ke", "B.ke"})
 
 
 class Store(unittest.TestCase):
