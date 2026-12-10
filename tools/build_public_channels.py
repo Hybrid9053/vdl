@@ -9,7 +9,8 @@ verified by VDL". Only streams that passed every check below are kept:
   * not on iptv-org's blocklist (copyright-holder requests, NSFW), not closed;
   * not marked Geo-blocked (VDL never works around regional limits);
   * the stream is served from the broadcaster's own website domain, OR it is one of the
-    broadcaster streams checked by hand in the research registry;
+    broadcaster streams checked by hand in the research registry, OR the channel is one of
+    the free (FAST) channels the owner picked by name (THEMED below);
   * it played on two separate test passes;
   * the broadcaster has NOT published terms that explicitly forbid apps (DENY below),
     and it is not a re-stream of someone else's shows.
@@ -38,6 +39,32 @@ DENY_HOSTS = ("smotrim.ru", "aljazeera", "getaj.net", "france24.com", "cgtn.com"
               "bbc.co.uk", "akamaized.net/x=4/i=urn:bbc", "arte.tv", "artesimulcast")
 # re-streams of other studios' shows or anonymous hosts (registry: rejected)
 QUESTIONABLE = ("CartoonCartoons", "NickOnline", "JapanimTV", "BTBInfo", "JTBSClassic", "Atlas")
+# Free ad-supported (FAST) channels picked by the owner on 2026-12-10: entertainment sports,
+# motorsport, fighting, animals & nature. Most streams are the copies a channel makes for
+# Samsung TV Plus / Xumo / Rakuten / Vizio, not its own website, so these channels pass the
+# "own domain" rule by name only. They still need both playback passes; the channel's own
+# stream is preferred when one plays. Value = the category shown in VDL.
+THEMED = {
+    "AmericanNinjaWarrior.us": "Sports", "StrongmanChampionsLeague.uk": "Sports",
+    "WorldofFreesports.de": "Sports", "OutsideTV.us": "Sports", "SportsGrid.us": "Sports",
+    "RedBullTV.at": "Motorsport", "RallyTV.us": "Motorsport", "RacerNetwork.us": "Motorsport",
+    "RacerSelect.us": "Motorsport", "FloRacing.us": "Motorsport", "SPEEDVISION.us": "Motorsport",
+    "Motorvision.de": "Motorsport", "MonsterJam.us": "Motorsport", "InTrouble.nl": "Motorsport",
+    "30AWeLoveCars.us": "Motorsport",
+    "GloryKickboxing.us": "Fighting", "PFLMMA.us": "Fighting", "FightNetwork.ca": "Fighting",
+    "TVSBoxing.us": "Fighting", "TNAWrestlingChannel.pl": "Fighting",
+    "AKCTV.us": "Animals & Nature", "LoveNature.ca": "Animals & Nature",
+    "NatureTime.ca": "Animals & Nature", "WildEarth.za": "Animals & Nature",
+    "RealWild.uk": "Animals & Nature", "TerraMaterWILD.de": "Animals & Nature",
+    "WaterBear.ch": "Animals & Nature", "ThePetCollective.us": "Animals & Nature",
+    "LovePets.ca": "Animals & Nature", "AdventureEarth.de": "Animals & Nature",
+    "HorseCountryTV.uk": "Animals & Nature",
+}
+# The owner's own stream host where it differs from the listed website (redbull.tv -> redbull.com).
+THEMED_OWNER_HOSTS = {"RedBullTV.at": "redbull.com", "AmericanNinjaWarrior.us": "nbcuni.com",
+                      "LoveNature.ca": "blueant"}
+# re-sellers that are not the channel or a platform it licensed
+THEMED_DENY_HOSTS = ("smartplaytv.in",)
 MAX_CHANNELS = 150
 LOGO_HOSTS = ("upload.wikimedia.org",)
 
@@ -89,8 +116,24 @@ def main(snap, registry_path, out_path):
                     and not r["terms_class"].startswith(("prohibited", "rejected", "excluded"))}
     approved = {r["stream_url"] for r in registry["channels"] if r["status"] == "approved"}
 
+    def own_host(s):
+        site = urlparse((chans.get(s.get("channel") or "") or {}).get("website") or "").hostname
+        return bool(site) and base(site) == base(urlparse(s["url"]).hostname)
+
+    streams = load("streams")
+    # themed channels: try the channel's own stream first (stable sort; other channels keep order)
+    def themed_rank(s):                     # 0 = owner's own stream, 1 = platform copy
+        cid = s.get("channel")
+        if cid not in THEMED:
+            return 0
+        hint = THEMED_OWNER_HOSTS.get(cid)
+        return 0 if own_host(s) or (hint and hint in (urlparse(s["url"]).hostname or "")) else 1
+
+    streams = [s for s in streams if not (s.get("channel") in THEMED
+                                          and any(h in s["url"] for h in THEMED_DENY_HOSTS))]
+    streams.sort(key=themed_rank)
     picked, seen_ids, seen_names = [], set(), set()
-    for s in load("streams"):
+    for s in streams:
         c = chans.get(s.get("channel") or "")
         u = s["url"]
         p = urlparse(u)
@@ -103,9 +146,8 @@ def main(snap, registry_path, out_path):
         if (c["id"].startswith(DENY_PREFIXES + QUESTIONABLE) or DENY_RE.match(c["id"])
                 or any(h in u for h in DENY_HOSTS)):
             continue
-        site = urlparse(c.get("website") or "").hostname
-        own = bool(site) and base(site) == base(p.hostname)
-        if not (own or u in hand_checked):
+        own = own_host(s)
+        if not (own or u in hand_checked or c["id"] in THEMED):
             continue
         r = runs.get(u, [])
         if len(r) < 2 or not all(r):                       # must have played on both passes
@@ -116,7 +158,8 @@ def main(snap, registry_path, out_path):
         seen_ids.add(c["id"]); seen_names.add(key)
         feed = feeds.get((c["id"], s.get("feed"))) or main_feed.get(c["id"]) or {}
         languages = [langs.get(code, code) for code in feed.get("languages", [])][:3]
-        cats = [x.capitalize() for x in (c.get("categories") or [])][:3] or ["General"]
+        cats = ([THEMED[c["id"]]] if c["id"] in THEMED
+                else [x.capitalize() for x in (c.get("categories") or [])][:3] or ["General"])
         picked.append({
             "id": "pub-" + slug(c["id"]), "name": c["name"], "country": c["country"],
             "languages": languages, "categories": cats, "stream": u,

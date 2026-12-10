@@ -188,6 +188,10 @@ class PublicChannels(unittest.TestCase):
         text = " ".join(c.stream + " " + c.name for c in lst.channels).lower()
         for word in ("aljazeera", "getaj.net", "france24", "cgtn", "bloomberg", "bbc", "arte"):
             self.assertNotIn(word, text)
+        # the owner-picked free sports / motorsport / fighting / nature channels (2026-12-10)
+        for cat in ("Sports", "Motorsport", "Fighting", "Animals & Nature"):
+            self.assertTrue(lst.find(category=cat), cat)
+        self.assertNotIn("smartplaytv", text)               # re-sellers are never the source
 
     def test_blocklist_file(self):
         with tempfile.TemporaryDirectory() as d:
