@@ -128,6 +128,15 @@ class Parse(unittest.TestCase):
         self.assertEqual(title, "A title")
         self.assertLessEqual(len(desc), vdl_epg.MAX_DESC)
 
+    def test_untitled_programme_still_ends_the_one_before(self):
+        # found in a real guide (EITB): short untitled slots between programmes
+        g = vdl_epg.parse(xmltv([("one.tz", "20261210180000", "", "First"),
+                                 ("one.tz", "20261210185500", "", ""),            # untitled, 5 minutes
+                                 ("one.tz", "20261210190000", "20261210200000", "Second")]), now=NOW)
+        h = lambda hour, minute=0: calendar.timegm((2026, 12, 10, hour, minute, 0, 0, 0, 0))  # noqa: E731
+        self.assertEqual([(p[3], p[1], p[2]) for p in g["programmes"]],
+                         [("First", h(18), h(18, 55)), ("Second", h(19), h(20))])
+
     def test_programme_without_title_or_time_is_skipped(self):
         g = vdl_epg.parse(xmltv([("one.tz", "20261210180000", "20261210190000", ""),
                                  ("one.tz", "soon", "20261210190000", "No time")]), now=NOW)

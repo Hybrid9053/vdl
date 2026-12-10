@@ -11,6 +11,7 @@ by guessing from names. When there is no guide, or it has nothing for the
 channel at this time, VDL shows nothing - programme information is never made
 up or filled in. A programme without an end time ends when the next one starts;
 the last one without an end time is dropped (VDL can't tell whether it is on).
+A programme without a title is not shown, but it still ends the one before it.
 
 Guide data lives in its own small database (epg.db): it is a cache, safe to
 delete, and never touches the history database, live.db or backups.
@@ -124,7 +125,8 @@ def parse(data, wanted=None, now=None):
                 if cid and (wanted is None or cid.lower() in wanted):
                     start = parse_time(el.get("start"))
                     title = _clean(_first_text(el, "title"), MAX_TITLE)
-                    if start is not None and title and start < high and count < MAX_PROGRAMMES:
+                    # (an untitled one is kept for now: it still ends the programme before it)
+                    if start is not None and start < high and count < MAX_PROGRAMMES:
                         stop = parse_time(el.get("stop"))
                         if stop is not None and stop <= start:
                             stop = None
@@ -142,6 +144,8 @@ def parse(data, wanted=None, now=None):
     for cid, items in by_channel.items():
         items.sort(key=lambda p: p[0])
         for i, (start, stop, title, desc) in enumerate(items):
+            if not title:
+                continue                                       # nothing to show for it
             if stop is None:
                 if i + 1 >= len(items):
                     continue                                   # last one, end unknown: drop
