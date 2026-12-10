@@ -19,7 +19,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Check syntax
-        run: python -m py_compile vdl.py vdl_core.py vdl_store.py vdl_net.py vdl_ui.py vdl_files.py vdl_sense.py vdl_collect.py vdl_player.py vdl_subtitles.py vdl_thumbs.py vdl_legacy.py vdl_text.py vdl_notices.py vdl_update.py vdl_android.py vdl_dialogs.py vdl_ctl_update.py vdl_ctl_subtitles.py vdl_ctl_collect.py vdl_ctl_downloads.py vdl_ctl_library.py vdl_ctl_storage.py vdl_plan.py vdl_ctl_plan.py vdl_backup.py vdl_storage.py vdl_i18n.py main.py tools/release_notes.py tools/extract_strings.py android_muxer.py vdl_torrent.py tools/split_apk.py tools/make_ytdlp_zip.py
+        run: python -m py_compile vdl.py vdl_core.py vdl_store.py vdl_net.py vdl_ui.py vdl_files.py vdl_sense.py vdl_collect.py vdl_player.py vdl_subtitles.py vdl_thumbs.py vdl_legacy.py vdl_text.py vdl_notices.py vdl_update.py vdl_android.py vdl_dialogs.py vdl_ctl_update.py vdl_ctl_subtitles.py vdl_ctl_collect.py vdl_ctl_downloads.py vdl_ctl_library.py vdl_ctl_storage.py vdl_plan.py vdl_ctl_plan.py vdl_backup.py vdl_storage.py vdl_i18n.py vdl_desktop.py vdl_live.py vdl_live_channels.py vdl_public_channels.py vdl_live_store.py vdl_live_ui.py vdl_live_player.py vdl_m3u.py vdl_sources.py vdl_epg.py main.py tools/release_notes.py tools/build_public_channels.py tools/extract_strings.py android_muxer.py vdl_torrent.py tools/split_apk.py tools/make_ytdlp_zip.py
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
       - name: CLI smoke test

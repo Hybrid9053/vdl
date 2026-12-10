@@ -26,7 +26,9 @@ EN_JSON = os.path.join(ROOT, "locale", "en.json")
 
 SCOPE = ["main.py", "vdl_ui.py", "vdl_dialogs.py", "vdl_ctl_update.py", "vdl_ctl_subtitles.py",
          "vdl_ctl_collect.py", "vdl_ctl_downloads.py", "vdl_ctl_library.py", "vdl_ctl_storage.py",
-         "vdl_ctl_plan.py"]
+         "vdl_ctl_plan.py", "vdl_live_ui.py", "vdl_live_player.py"]
+# (v3.1) KV rules of other modules whose texts are translated too
+EXTRA_KV = ["vdl_live_ui.py"]
 
 KV_RULE = re.compile(r"^(\s*)([a-z_][a-z_0-9]*):\s*(\S.*)$")
 
@@ -51,6 +53,15 @@ def kv_source():
     raise LookupError("vdl_ui.KV not found")
 
 
+def kv_source_of(name):
+    """The KV string of another module (v3.1), read from the source."""
+    for node in ast.parse(read(name)).body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "KV"):
+            return node.value.value
+    raise LookupError(f"{name}: KV not found")
+
+
 def kv_rules(kv=None):
     """(line number, property, parsed expression) for each one-line KV property rule."""
     out = []
@@ -72,7 +83,8 @@ def strings():
         for call in tr_calls(ast.parse(read(name))):
             if call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str):
                 found.add(call.args[0].value)
-    for _number, _prop, expr in kv_rules():
+    extra = [kv_source_of(name) for name in EXTRA_KV]
+    for _number, _prop, expr in kv_rules() + [r for kv in extra for r in kv_rules(kv)]:
         for call in tr_calls(expr):
             if call.args and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str):
                 found.add(call.args[0].value)

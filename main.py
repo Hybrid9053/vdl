@@ -12,6 +12,16 @@ import time
 os.environ.setdefault("KIVY_NO_ARGS", "1")
 os.environ.setdefault("KIVY_LOG_MODE", "PYTHON")
 
+# Desktop: a magnet link clicked in the browser starts VDL with the link. When VDL
+# is already open, hand the link to that window and quit before a second window
+# appears (Kivy opens the window on import, below).
+DESKTOP_LINKS = ""
+if __name__ == "__main__" and not (hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ):
+    import vdl_desktop
+    DESKTOP_LINKS = vdl_desktop.links_from_args(sys.argv[1:])
+    if DESKTOP_LINKS and vdl_desktop.send_to_running(DESKTOP_LINKS):
+        sys.exit(0)
+
 from kivy.app import App  # noqa: E402
 from kivy.clock import Clock, mainthread  # noqa: E402
 from kivy.core.clipboard import Clipboard  # noqa: E402
@@ -42,6 +52,7 @@ import vdl_thumbs  # noqa: E402
 import vdl_legacy  # noqa: E402
 import vdl_update  # noqa: E402
 import vdl_ui as ui  # noqa: E402
+import vdl_live_ui  # noqa: E402,F401  (v3.1: registers LiveView for the KV below)
 # Android glue (moved to vdl_android.py in v2.9.0; same names, same behaviour)
 from vdl_android import (SERVICE_WAIT_LIMIT, ServiceKeeper, _JAVA, android_abi,  # noqa: E402,F401
                          android_ask_notification_permission, android_background_service,
@@ -138,7 +149,7 @@ class AboutView(ModalView):
 ORDER = {core.WORKING: 0, core.MERGING: 0, core.QUEUED: 1, core.RETRY_WAIT: 2,
          core.WAITING_NETWORK: 2, core.PAUSED: 3, core.FAILED: 4, core.CANCELLED: 5}
 TITLES = {"collect": tr("Collect"), "activity": tr("Activity"), "library": tr("Library"),
-          "settings": tr("Settings"), "plan": tr("Plan")}
+          "settings": tr("Settings"), "plan": tr("Plan"), "live": tr("Live TV")}
 
 
 class RestoredBatch:
@@ -316,6 +327,8 @@ class Root(DialogsMixin, UpdateMixin, SubtitlesMixin, CollectMixin, DownloadsMix
             self._refresh_library()
         if name == "plan":                         # (v3.0 Phase 2)
             self.refresh_plan()
+        if name == "live":                         # (v3.1) Live TV keeps its own state
+            self.ids.live_view.refresh()
         if name in ("library", "plan"):            # (v3.0 Phase 3) files changed meanwhile?
             self.recheck_files()
 
@@ -589,6 +602,33 @@ class VDLApp(App):
             self._setup_android()
         return self.root_widget
 
+    def on_start(self):
+        if self.listen_for_links and not core.IS_ANDROID:
+            self._setup_desktop_links()
+
+    listen_for_links = False        # set when started as the desktop app (not in tests)
+    _link_listener = None
+
+    def _setup_desktop_links(self):
+        """Take magnet / web links from the browser (vdl_desktop.py)."""
+        import vdl_desktop
+        self._link_listener = vdl_desktop.LinkListener(self._on_desktop_links)
+        self._link_listener.start()
+        if DESKTOP_LINKS:                   # the link VDL was started with
+            Clock.schedule_once(lambda dt: self._on_desktop_links(DESKTOP_LINKS), 0.5)
+
+    @mainthread
+    def _on_desktop_links(self, text):
+        # Like a tapped link on Android: start right away (joining running downloads)
+        root = getattr(self, "root_widget", None)
+        if root is None:
+            return
+        try:
+            Window.raise_window()           # bring VDL in front of the browser
+        except Exception:
+            pass
+        root.add_links(text)
+
     def _setup_android(self):
         from android import activity
         from jnius import autoclass
@@ -632,6 +672,11 @@ class VDLApp(App):
         return False
 
     def on_stop(self):
+        live = getattr(getattr(self, "root_widget", None), "ids", {}).get("live_view")
+        if live is not None:
+            live.close()
+        if self._link_listener is not None:
+            self._link_listener.stop()
         scheduler = getattr(getattr(self, "root_widget", None), "scheduler", None)
         if scheduler:
             scheduler.stop()
@@ -740,6 +785,8 @@ def fit_desktop_window(width=1180, height=800, min_width=380, min_height=560):
 
 
 if __name__ == "__main__":
+    app = VDLApp()
     if not core.IS_ANDROID:
         fit_desktop_window()
-    VDLApp().run()
+        app.listen_for_links = True
+    app.run()

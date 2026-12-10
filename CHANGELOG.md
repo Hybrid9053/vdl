@@ -1,5 +1,58 @@
 # Changelog
 
+## 3.1.0 - Live TV
+A new **Live TV** tab for watching live channels, including your own
+playlists. Your Library, history, Plan, Spaces, subtitles and settings are
+kept: the history database is not changed (Live TV keeps its own small
+files next to it).
+
+**Highlights**
+- **Live TV** (new tab: Collect, Live TV, Plan, Activity, Library). VDL still
+  opens on Collect, and Back still leads to Collect.
+  - **Discover**: search and categories. **Following**: the channels you
+    follow. **Latest**: what you watched recently and what is new in VDL.
+  - Each channel has a sheet with **Watch live**, **Follow** and, when the
+    broadcaster limits where it can be watched, the countries it plays in.
+  - VDL lists only channels whose broadcasters allow it. The first three are
+    Washington DC's public channels **DCN, DCC and DKN** (Office of Cable
+    Television, Film, Music and Entertainment, CC BY 3.0).
+- **My Sources**: add your own channel playlists (M3U / M3U8) or a single
+  stream, from an address or a file, then update or remove them. Their
+  channels can be followed and played like any other. YouTube addresses are
+  not accepted.
+- **Programme guide**: when a playlist names a guide (XMLTV), a channel's sheet
+  shows what is on now and next, with a **Guide** page. Nothing is shown when
+  no guide is known.
+- **Live playback**
+  - On Android, live channels play in VDL's own player, always at the live
+    point.
+  - When the network drops, VDL shows **Reconnecting...** and tries again
+    (up to six times, waiting a little longer each time), then goes back to
+    live. On a computer this works in VLC and mpv.
+  - Clear messages when a broadcaster refuses the stream (often a country
+    limit), when an address no longer works, or when a stream is damaged.
+- **Desktop**: magnet and web links clicked in the browser now open in VDL.
+  When VDL is already open the link goes to that window.
+
+**Fixed**
+- Long channel names are shortened at the end, not in the
+  middle.
+
+**Known issues** (already in 3.0.0)
+- **Android:** after searching in the Library and closing the keyboard with
+  Back, the screen can look slightly dimmer until VDL is restarted.
+- **Some direct file links** (for example `.zip` files) are saved with the
+  extension `.unknown_video`. Rename the file to its real extension to open
+  it.
+- VDL is still in English only.
+
+**Details**
+- History database schema 4, unchanged from 3.0.0. Live TV keeps follows and
+  recently watched channels in `live.db`, and programme guides in `epg.db`.
+- A list of public channels is included but switched off until it has been
+  checked legally.
+- 725 automated tests (616 in 3.0.0).
+
 ## 3.0.0 - Plan, safer Library, better playback
 A new **Plan** tab for what to watch next, a backup of your Library, and
 fixes to downloading and playback. Your Library, history, Spaces,

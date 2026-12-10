@@ -32,7 +32,7 @@ import vdl_net
 import vdl_store
 import vdl_torrent
 
-__version__ = "3.0.0"
+__version__ = "3.1.0"
 AUTHOR = "Ibrahim Abdalla Sharif"
 GITHUB_URL = "https://github.com/Hybrid9053"
 LINKEDIN_URL = "https://www.linkedin.com/in/ibrahimabdallasharif/"

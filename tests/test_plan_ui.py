@@ -557,8 +557,9 @@ class RealApp(unittest.TestCase):
     def test_collect_is_still_the_start_and_plan_is_beside_it(self):
         start = self.steps["start"]
         self.assertEqual((start["tab"], start["title"], start["schema"]), ("collect", "Collect", 4))
-        self.assertEqual(start["tab_buttons"], ["Collect", "Plan", "Activity", "Library"])
-        self.assertEqual(start["side_nav"], ["Collect", "Plan", "Activity", "Library", "Settings"])
+        # (v3.1: Live TV is its own destination, between Collect and Plan)
+        self.assertEqual(start["tab_buttons"], ["Collect", "Live TV", "Plan", "Activity", "Library"])
+        self.assertEqual(start["side_nav"], ["Collect", "Live TV", "Plan", "Activity", "Library", "Settings"])
         self.assertEqual(self.out["back"], [True, "collect", False])         # Back still goes to Collect
 
     def test_journeys(self):
