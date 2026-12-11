@@ -605,6 +605,12 @@ class VDLApp(App):
     def on_start(self):
         if self.listen_for_links and not core.IS_ANDROID:
             self._setup_desktop_links()
+            # Like on the phone: one aria2 for the whole session, started now while
+            # idle, so torrents start with a warm DHT and keep their peers between
+            # batches (it used to be a cold aria2 per batch on the desktop)
+            core.SHARE_ARIA2 = True
+            core.prestart_aria2(self.root_widget.default_folder(),
+                                os.path.join(self.user_data_dir, "aria2"))
 
     listen_for_links = False        # set when started as the desktop app (not in tests)
     _link_listener = None
@@ -677,6 +683,8 @@ class VDLApp(App):
             live.close()
         if self._link_listener is not None:
             self._link_listener.stop()
+        if not core.IS_ANDROID:
+            core.stop_shared_aria2()
         scheduler = getattr(getattr(self, "root_widget", None), "scheduler", None)
         if scheduler:
             scheduler.stop()

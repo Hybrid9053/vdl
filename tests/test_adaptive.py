@@ -141,6 +141,43 @@ class Decisions(EngineCase):
         job = self.manager(process, wifi_only=True).run(["https://a/1"])[0]
         self.assertEqual((job.status, job.wait_reason), (core.WAITING_NETWORK, core.WAIT_WIFI_TEXT))
 
+    def test_failed_probe_while_data_flows_does_not_stop(self):
+        # Desktop: a busy torrent can make the connection probe time out. Data
+        # still arriving means the connection works - carry on.
+        def process(m, job):
+            m._check_network_while_downloading(job)
+            self.net.set(False)
+            for got in (1_000_000, 2_000_000):
+                job.downloaded = got
+                job._net_checked = 0
+                m._check_network_while_downloading(job)
+                self.assertFalse(job.stop_requested)
+        job = self.manager(process, wifi_only=True).run(["https://a/1"])[0]
+        self.assertEqual(job.status, core.DONE)
+
+    def test_offline_and_no_data_stops_and_waits(self):
+        def process(m, job):
+            m._check_network_while_downloading(job)     # remembers 0 bytes
+            self.net.set(False)
+            job._net_checked = 0
+            m._check_network_while_downloading(job)     # still 0 bytes: really offline
+            if m._stopped(job):
+                raise core.DownloadCancelled("stopped")
+        job = self.manager(process, wifi_only=True).run(["https://a/1"])[0]
+        self.assertEqual((job.status, job.wait_reason), (core.WAITING_NETWORK, core.WAIT_NETWORK_TEXT))
+
+    def test_mobile_data_stops_even_while_data_flows(self):
+        def process(m, job):
+            m._check_network_while_downloading(job)
+            self.net.set(True, metered=True)
+            job.downloaded = 5_000_000
+            job._net_checked = 0
+            m._check_network_while_downloading(job)
+            if m._stopped(job):
+                raise core.DownloadCancelled("stopped")
+        job = self.manager(process, wifi_only=True).run(["https://a/1"])[0]
+        self.assertEqual((job.status, job.wait_reason), (core.WAITING_NETWORK, core.WAIT_WIFI_TEXT))
+
     def test_storage_full_pauses_with_reason(self):
         job = self.manager(self.fail_with("not enough storage: need 300 MB, only 20 MB free")).run(["https://a/1"])[0]
         self.assertEqual(job.status, core.PAUSED)

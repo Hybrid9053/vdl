@@ -42,6 +42,10 @@ UPDATE_API = "https://api.github.com/repos/Hybrid9053/vdl/releases/latest"
 IS_ANDROID = hasattr(sys, "getandroidapilevel") or "ANDROID_ARGUMENT" in os.environ
 FFMPEG = None if IS_ANDROID or os.environ.get("VDL_NO_FFMPEG") else shutil.which("ffmpeg")
 ARIA2 = None if IS_ANDROID else shutil.which("aria2c")
+# One aria2 kept running for the whole app session (warm DHT and peer lists),
+# instead of a cold one per batch. Android always; the desktop app turns it on
+# at start (main.py). The command-line vdl keeps its own aria2 per run.
+SHARE_ARIA2 = IS_ANDROID
 JS_RUNTIME = None if IS_ANDROID else (shutil.which("deno") or shutil.which("node"))
 
 URL_RE = re.compile(r"(?:https?://|magnet:\?)[^\s<>\"']+|file://[^\s<>\"']+?\.torrent\b", re.I)
@@ -374,6 +378,7 @@ class Job:
         self.pause_reason = None # PAUSED by VDL itself (e.g. storage full)
         self.error_kind = None
         self._net_checked = 0.0
+        self._net_bytes = -1     # bytes at the last network check (data still flowing?)
 
     @classmethod
     def from_item(cls, item, idx=0):
@@ -669,7 +674,7 @@ class DownloadManager:
                 self._feeding -= 1
         for w in workers:
             w.join()
-        if self._aria2 and not IS_ANDROID:    # Android keeps one shared aria2 running
+        if self._aria2 and not SHARE_ARIA2:   # a shared aria2 stays for the app session
             self._aria2.stop()
         self._finished = True
         self.on_finish(self.all_jobs)
@@ -1074,14 +1079,23 @@ class DownloadManager:
         job.error = f"{job.error} (tried {job.attempts + 1} times)"
 
     def _check_network_while_downloading(self, job):
-        """Wi-Fi only: stop (and wait) when the phone switches to mobile data."""
+        """Wi-Fi only: stop (and wait) when the phone switches to mobile data,
+        or when the connection is gone (no data since the last check)."""
         if not (self.auto_retry and self.wifi_only):
             return
         now = time.time()
         if now - job._net_checked < NETWORK_CHECK_INTERVAL:
             return
         job._net_checked = now
+        flowing = job.downloaded > job._net_bytes >= 0
+        job._net_bytes = job.downloaded
         net = self.network()
+        if not net.online and flowing:
+            # Data arrived since the last check, so the connection works: the
+            # probe failed because the line is busy (desktop: a TCP test that a
+            # busy torrent can make time out). A real loss stops the data, and the
+            # next check without new data stops the download.
+            return
         if not net.allows(True):
             job.stop_as = WAITING_NETWORK
             job.wait_reason = WAIT_WIFI_TEXT if net.online else WAIT_NETWORK_TEXT
@@ -1303,7 +1317,7 @@ class DownloadManager:
     def _get_aria2(self):
         with self._aria2_lock:
             if self._aria2 is None:
-                if IS_ANDROID:
+                if SHARE_ARIA2:
                     # One aria2 for the whole app session, started when the app opens
                     self._aria2 = shared_aria2(self.output_dir, self.state_dir)
                 else:
@@ -1802,9 +1816,10 @@ _SHARED_ARIA2_LOCK = threading.Lock()
 
 def shared_aria2(output_dir, state_dir):
     """
-    Android: a single aria2 kept running for the app session. Starting a
-    process while downloads are busy can hang on Android, so it is started once
-    - ideally from prestart_aria2() when the app opens, before any download.
+    A single aria2 kept running for the app session (Android and the desktop
+    app). It keeps its DHT routing table and peers warm between batches, and on
+    Android starting a process while downloads are busy can hang, so it is
+    started once - ideally from prestart_aria2() when the app opens.
     """
     global _SHARED_ARIA2
     with _SHARED_ARIA2_LOCK:
@@ -1814,8 +1829,20 @@ def shared_aria2(output_dir, state_dir):
         return a
 
 
+def stop_shared_aria2():
+    """Stop the session's shared aria2 (desktop app closing). Never raises."""
+    global _SHARED_ARIA2
+    with _SHARED_ARIA2_LOCK:
+        a, _SHARED_ARIA2 = _SHARED_ARIA2, None
+    if a is not None:
+        try:
+            a.stop()
+        except Exception as e:
+            print("VDL: could not stop aria2:", e)
+
+
 def prestart_aria2(output_dir, state_dir):
-    """Start the shared aria2 in the background at app start (Android). Never raises."""
+    """Start the shared aria2 in the background at app start. Never raises."""
     def run():
         try:
             if vdl_torrent.find_aria2()[0]:

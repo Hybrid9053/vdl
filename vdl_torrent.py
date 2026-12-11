@@ -29,11 +29,17 @@ MIN_ANDROID_API = 28      # the official aria2 Android build needs Android 9+
 # Used when a magnet link has no trackers of its own: a DHT entry point so
 # peers can be found from a fresh start, plus a few large public trackers.
 DHT_ENTRY_POINT = "router.bittorrent.com:6881"
+# Checked answering on 2026-12-11 (UDP tracker handshake)
 PUBLIC_TRACKERS = [
     "udp://tracker.opentrackr.org:1337/announce",
     "udp://open.stealth.si:80/announce",
     "udp://tracker.torrent.eu.org:451/announce",
-    "udp://exodus.desync.com:6969/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://explodie.org:6969/announce",
+    "udp://tracker.dler.org:6969/announce",
+    "udp://open.tracker.cl:1337/announce",
+    "udp://tracker.qu.ax:6969/announce",
+    "udp://tracker.theoks.net:6969/announce",
 ]
 
 STATUS_KEYS = ["status", "totalLength", "completedLength", "downloadSpeed", "numSeeders",
@@ -215,7 +221,10 @@ class Aria2:
             "--follow-torrent=mem", "--follow-metalink=mem",
             "--continue=true", "--auto-file-renaming=true",
             "--file-allocation=none", "--max-concurrent-downloads=5",
-            "--bt-max-peers=80", "--enable-dht=true", "--enable-dht6=false",
+            "--bt-max-peers=80", "--enable-dht=true",
+            # aria2's default 50K stops looking for more peers once a torrent
+            # passes 50 KB/s - it then sits on a handful of peers
+            "--bt-request-peer-speed-limit=10M", "--enable-dht6=false",
             f"--dht-file-path={os.path.join(self.state_dir, 'dht.dat')}",
             f"--dht-entry-point={DHT_ENTRY_POINT}",
             f"--bt-tracker={','.join(PUBLIC_TRACKERS)}",
