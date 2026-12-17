@@ -263,10 +263,10 @@ def load_bundled():
     return Catalogue(vdl_live_channels.CATALOGUE)
 
 
-# Public channels are switched OFF until the legal advice arrives (owner decision
-# 2026-12-10, release 3.1.0). While off, none are shown and iptv-org's blocklist is not
-# fetched; turning them on is this one line.
-PUBLIC_CHANNELS_ON = False
+# Public channels: switched ON for release 3.1.0 by the owner (2026-12-17; on 2026-12-10
+# they were off until the legal advice). While off, none are shown and iptv-org's
+# blocklist is not fetched; switching them off again is this one line.
+PUBLIC_CHANNELS_ON = True
 
 
 def load_public(blocked=(), enabled=None):

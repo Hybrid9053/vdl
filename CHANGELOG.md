@@ -13,9 +13,15 @@ files next to it).
     follow. **Latest**: what you watched recently and what is new in VDL.
   - Each channel has a sheet with **Watch live**, **Follow** and, when the
     broadcaster limits where it can be watched, the countries it plays in.
-  - VDL lists only channels whose broadcasters allow it. The first three are
-    Washington DC's public channels **DCN, DCC and DKN** (Office of Cable
-    Television, Film, Music and Entertainment, CC BY 3.0).
+  - VDL's own list holds only channels whose broadcasters allow it. The first
+    three are Washington DC's public channels **DCN, DCC and DKN** (Office of
+    Cable Television, Film, Music and Entertainment, CC BY 3.0).
+  - **Public channels**: 129 free channels from the open iptv-org directory
+    (news, sports, motorsport, fighting, nature and more), in their own
+    section labelled **not verified by VDL**. Each stream played on two
+    checks before release. A channel that iptv-org removes at a copyright
+    holder's request disappears from VDL within a week; a broadcaster can ask
+    for removal on GitHub.
 - **My Sources**: add your own channel playlists (M3U / M3U8) or a single
   stream, from an address or a file, then update or remove them. Their
   channels can be followed and played like any other. YouTube addresses are
@@ -34,6 +40,18 @@ files next to it).
 - **Desktop**: magnet and web links clicked in the browser now open in VDL.
   When VDL is already open the link goes to that window.
 
+**Faster, steadier downloads on the desktop**
+- A large download no longer stops every few minutes with "Waiting for
+  connection" while the connection is fine (a busy line made the desktop's
+  connection test time out). It still waits when the connection is really
+  gone, and on Android it still stops when the phone switches to mobile data
+  with Wi-Fi only on.
+- The desktop app keeps one torrent engine running while it is open, like the
+  phone, so torrents keep their peers instead of starting cold after every
+  pause or batch.
+- Torrents find more peers on desktop and Android: VDL keeps looking for
+  peers while a torrent is slow and asks 9 public trackers instead of 4.
+
 **Fixed**
 - Long channel names are shortened at the end, not in the
   middle.
@@ -49,9 +67,9 @@ files next to it).
 **Details**
 - History database schema 4, unchanged from 3.0.0. Live TV keeps follows and
   recently watched channels in `live.db`, and programme guides in `epg.db`.
-- A list of public channels is included but switched off until it has been
-  checked legally.
-- 725 automated tests (616 in 3.0.0).
+- Public channels are switched on. The list was rebuilt on 2026-12-17 from
+  two new checks: 3 channels that no longer play were removed (132 -> 129).
+- 737 automated tests (616 in 3.0.0).
 
 ## 3.0.0 - Plan, safer Library, better playback
 A new **Plan** tab for what to watch next, a backup of your Library, and

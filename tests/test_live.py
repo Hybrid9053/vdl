@@ -193,11 +193,17 @@ class PublicChannels(unittest.TestCase):
             self.assertTrue(lst.find(category=cat), cat)
         self.assertNotIn("smartplaytv", text)               # re-sellers are never the source
 
-    def test_public_channels_are_off_in_this_release(self):
-        # owner decision 2026-12-10 (3.1.0): hidden until the legal advice arrives
-        self.assertFalse(vdl_live.PUBLIC_CHANNELS_ON)
-        self.assertEqual(len(vdl_live.load_public()), 0)
-        self.assertEqual(len(vdl_live.load_public({"X.ke"})), 0)
+    def test_public_channels_are_on_in_this_release(self):
+        # owner decision 2026-12-17 (3.1.0): shown, labelled "not verified by VDL"
+        import vdl_public_channels
+        self.assertTrue(vdl_live.PUBLIC_CHANNELS_ON)
+        shipped = len(vdl_public_channels.PUBLIC["channels"])
+        self.assertEqual(len(vdl_live.load_public()), shipped)
+        blocked = vdl_public_channels.PUBLIC["channels"][0]["iptv_org_id"]
+        self.assertEqual(len(vdl_live.load_public({blocked})), shipped - 1)   # blocklist still applies
+
+    def test_switch_off_hides_them(self):
+        self.assertEqual(len(vdl_live.load_public(enabled=False)), 0)
 
     def test_blocklist_file(self):
         with tempfile.TemporaryDirectory() as d:

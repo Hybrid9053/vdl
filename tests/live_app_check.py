@@ -50,7 +50,7 @@ vdl_public_channels.PUBLIC = {"schema": 1, "channels": []}     # only the --publ
 if EMPTY:
     vdl_live_channels.CATALOGUE = {"schema": 1, "channels": []}
 elif PUBLIC:
-    vdl_live.PUBLIC_CHANNELS_ON = True                        # off in releases; on for this run
+    vdl_live.PUBLIC_CHANNELS_ON = True                        # on in 3.1.0; set here so the check does not depend on it
     vdl_live_channels.CATALOGUE = {"schema": 1, "channels": [
         channel("habari-test", "Habari Test", ["News"], ["Swahili"], "2026-12-05")]}
 
