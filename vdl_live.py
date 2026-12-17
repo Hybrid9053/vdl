@@ -53,6 +53,9 @@ class Channel:
         self.categories = list(self.categories or [])
         self.regions = tuple(self.regions or ())
         self.public = bool(self.public)
+        # Kivy cannot draw SVG: such a logo would only log an error, so show the placeholder
+        logo = self.logo or ""
+        self.logo = "" if logo.lower().split("?")[0].split("#")[0].endswith(".svg") else logo
 
     def plays_in(self, region):
         """False when the broadcaster limits the stream to regions and `region` is not one."""

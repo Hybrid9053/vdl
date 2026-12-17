@@ -55,6 +55,8 @@ files next to it).
 **Fixed**
 - Long channel names are shortened at the end, not in the
   middle.
+- A channel whose logo is an SVG image shows the TV placeholder instead of
+  a failed logo (this also helps playlists in My Sources).
 
 **Known issues** (already in 3.0.0)
 - **Android:** after searching in the Library and closing the keyboard with
@@ -69,7 +71,7 @@ files next to it).
   recently watched channels in `live.db`, and programme guides in `epg.db`.
 - Public channels are switched on. The list was rebuilt on 2026-12-17 from
   two new checks: 3 channels that no longer play were removed (132 -> 129).
-- 737 automated tests (616 in 3.0.0).
+- 739 automated tests (616 in 3.0.0).
 
 ## 3.0.0 - Plan, safer Library, better playback
 A new **Plan** tab for what to watch next, a backup of your Library, and

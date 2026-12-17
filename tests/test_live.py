@@ -258,5 +258,21 @@ class Store(unittest.TestCase):
         self.assertEqual((self.store.following(), self.store.recent()), (["a"], ["a"]))
 
 
+class Logos(unittest.TestCase):
+    def test_svg_logo_shows_the_placeholder(self):
+        # Kivy has no SVG loader: an .svg logo would log a traceback and draw nothing
+        for url in ("https://x.org/a/logo.svg", "https://x.org/LOGO.SVG?v=2", "https://x.org/l.svg#a"):
+            self.assertEqual(vdl_live.Channel(id="c", logo=url).logo, "", url)
+        self.assertEqual(vdl_live.Channel(id="c", logo="https://x.org/logo.png").logo,
+                         "https://x.org/logo.png")
+        self.assertEqual(vdl_live.Channel(id="c").logo, "")
+
+    def test_shipped_lists_have_no_svg_logo_left(self):
+        chans = vdl_live.load_public(enabled=True).channels + vdl_live.load_bundled().channels
+        self.assertFalse([c.id for c in chans if c.logo.lower().split("?")[0].endswith(".svg")])
+        # Wikipedia's PNG renderings of an SVG (".../Logo.svg/512px-Logo.svg.png") are kept
+        self.assertTrue([c for c in chans if c.logo.lower().endswith(".svg.png")])
+
+
 if __name__ == "__main__":
     unittest.main()
