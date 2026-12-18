@@ -290,7 +290,8 @@ _BTIH = re.compile(r"xt=urn:btih:([0-9a-z]+)", re.I)
 def normalize_url(url):
     """
     Key used to recognise the same link written differently: trimmed, scheme and
-    host lower-case, no #fragment, no tracking parameters (utm_*, si, fbclid...).
+    host lower-case, no #fragment (except VDL's "#vdl-item=N"), no tracking
+    parameters (utm_*, si, fbclid...).
     Magnet links are keyed by their info-hash.
     """
     url = (url or "").strip()
@@ -305,8 +306,10 @@ def normalize_url(url):
         return url
     query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
              if not _TRACKING.match(k)]
+    # (3.1.1) "#vdl-item=N" is VDL's own mark for item N of a post: each item is its own download
+    item = parts.fragment if re.fullmatch(r"vdl-item=\d+", parts.fragment or "") else ""
     return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path,
-                       urlencode(query, doseq=True), ""))
+                       urlencode(query, doseq=True), item))
 
 
 def source_key(site, video_id):
@@ -554,7 +557,7 @@ class Store:
 
     # ----- Library
     LIBRARY_STATES = (DONE, MISSING)        # (skipped items are not kept - see vdl_core)
-    CATEGORIES = ("Video", "Audio", "Torrents", "Files")
+    CATEGORIES = ("Video", "Audio", "Torrents", "Files", "Photos")   # (3.1.1) Photos last: chip 5
 
     def library(self, query=None, category=None, limit=1000, space_id=None):
         """

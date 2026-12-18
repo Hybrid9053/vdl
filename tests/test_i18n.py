@@ -199,7 +199,10 @@ V30_PLAN_BEGIN = "# v3.0 Phase 2 (plan) - begin"
 V30_PLAN_END = "# v3.0 Phase 2 (plan) - end"
 V31_LIVE_BEGIN = "# v3.1 (live) - begin"
 V31_LIVE_END = "# v3.1 (live) - end"
-V30_MARKS = {V30_BEGIN: V30_END, V30_PLAN_BEGIN: V30_PLAN_END, V31_LIVE_BEGIN: V31_LIVE_END}
+V311_PHOTOS_BEGIN = "# v3.1.1 (photos) - begin"
+V311_PHOTOS_END = "# v3.1.1 (photos) - end"
+V30_MARKS = {V30_BEGIN: V30_END, V30_PLAN_BEGIN: V30_PLAN_END, V31_LIVE_BEGIN: V31_LIVE_END,
+             V311_PHOTOS_BEGIN: V311_PHOTOS_END}
 
 
 def without_v30_blocks(kv, only=None):
@@ -275,6 +278,12 @@ class V31LiveBlocks(unittest.TestCase):
         self.assertEqual(block_texts(extract_strings.kv_source(), V31_LIVE_BEGIN), [
             "text: tr('Live TV')",
             "text: tr('Live TV')"])
+
+
+class V311PhotoBlocks(unittest.TestCase):
+    def test_the_photo_block_holds_only_the_photos_chip(self):
+        self.assertEqual(block_texts(extract_strings.kv_source(), V311_PHOTOS_BEGIN), [
+            "text: root.chip_labels[5] if len(root.chip_labels) > 5 else tr('Photos')"])
 
 
 class KvSameAsV280(unittest.TestCase):

@@ -7,7 +7,8 @@ made once in the background and remembered in the history (library_thumb):
   1. the preview picture VDL already saved when the link was collected,
   2. the source's thumbnail (one small download),
   3. a frame from the video itself / an audio file's cover picture
-     (Android: MediaMetadataRetriever, desktop: ffmpeg when installed).
+     (Android: MediaMetadataRetriever, desktop: ffmpeg when installed);
+     a downloaded photo (3.1.1) is its own picture (JPEG/PNG up to 2 MB).
 
 When nothing works "-" is stored so VDL does not try again every time.
 """
@@ -22,6 +23,9 @@ import threading
 IS_ANDROID = hasattr(sys, "getandroidapilevel")
 NONE = "-"                     # tried, no picture
 WIDTH = 320
+# (3.1.1) Photos: a JPEG/PNG up to this size is used as its own Library picture
+PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".avif", ".bmp"}
+PHOTO_MAX_BYTES = 2 * 1024 * 1024
 
 
 def thumb_path(folder, item_id):
@@ -124,6 +128,15 @@ def make(item, folder, download=None, frame=None, network_ok=True):
     if network_ok and item.get("thumbnail_url") and download(item["thumbnail_url"], dest):
         return dest
     video = item.get("file_path")
+    ext = os.path.splitext(video or "")[1].lower()
+    if ext in PHOTO_EXTS and video and os.path.isfile(video):    # (3.1.1) a photo is its own picture
+        if ext in (".jpg", ".jpeg", ".png") and os.path.getsize(video) <= PHOTO_MAX_BYTES:
+            try:
+                if _copy(video, dest):
+                    return dest
+            except OSError:
+                pass
+        return None                                             # (not a video: no frame to take)
     if video and os.path.isfile(video):
         frame = frame or (android_frame if IS_ANDROID else ffmpeg_frame)
         try:
