@@ -40,6 +40,12 @@ history that is exactly "Gone video" (https://example.com/gone.mp4): its row
 button reads "Get again" (primary) instead of "Remove", and its menu lists
 "Download again" first. with_get_again() inserts exactly that; the golden
 file is unchanged.
+
+v3.1.1 (photos, owner's decision 2026-12-18): the Library gets a sixth filter,
+"Photos", after "Files". Once the Library has been refreshed (3_library,
+5_settings) its chip list ends with "Photos" (with its count when there are
+photos - none in the v2.8.0 history). with_photos_chip() adds exactly that;
+the golden file is unchanged.
 """
 
 import copy
@@ -134,6 +140,16 @@ def with_get_again(snapshot):
     return out
 
 
+def with_photos_chip(snapshot):
+    """v3.1.1: a refreshed Library chip list ends with "Photos" (see the docstring)."""
+    out = copy.deepcopy(snapshot)
+    for screen in out.values():
+        chips = screen.get("chip_labels") if isinstance(screen, dict) else None
+        if chips and any("  " in c for c in chips):         # refreshed: counts are shown
+            chips.append("Photos")
+    return out
+
+
 def _same_number(a, b):
     return (isinstance(a, (int, float)) and isinstance(b, (int, float))
             and not isinstance(a, bool) and not isinstance(b, bool) and a == b)
@@ -176,7 +192,7 @@ class GuiSmoke(unittest.TestCase):
                 now = json.load(f)
         with open(GOLDEN) as f:
             golden = json.load(f)
-        differences = _diff(expected(golden, current_version()), now)
+        differences = _diff(with_photos_chip(expected(golden, current_version())), now)   # (v3.1.1)
         self.assertFalse(differences, "screens differ from v2.8.0:\n" + "\n".join(differences[:60]))
 
 

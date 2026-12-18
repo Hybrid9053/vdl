@@ -29,10 +29,11 @@ import yt_dlp
 from yt_dlp.utils import DownloadCancelled, determine_ext, determine_protocol
 
 import vdl_net
+import vdl_photos
 import vdl_store
 import vdl_torrent
 
-__version__ = "3.1.0"
+__version__ = "3.1.1"
 AUTHOR = "Ibrahim Abdalla Sharif"
 GITHUB_URL = "https://github.com/Hybrid9053"
 LINKEDIN_URL = "https://www.linkedin.com/in/ibrahimabdallasharif/"
@@ -138,6 +139,22 @@ _NETWORK = re.compile(
     r"|failed to resolve|no route to host|network is down|errno 101|errno -3\b|errno 7\b", re.I)
 
 
+# A site that can't be reached while the device is online: often blocked on
+# this network (3.1.1). Matches yt-dlp / urllib3 connect and read timeouts.
+_UNREACHABLE = re.compile(
+    r"(?:Connection to|host=')(?:www\.|api\.|m\.)?([a-z0-9.-]+\.[a-z]{2,})'?[^\n]*?"
+    r"(?:timed out|connection refused|connection reset)", re.I)
+
+
+def unreachable_message(message):
+    """A readable message when a site's server could not be reached, else None."""
+    m = _UNREACHABLE.search(message or "")
+    if not m:
+        return None
+    return (f"VDL could not reach {m.group(1).lower()}. It may be blocked on this network - "
+            "try another connection or a VPN.")
+
+
 def classify_error(message):
     """
     'permanent'  - retrying won't help (removed, private, unsupported...)
@@ -169,9 +186,11 @@ METHOD_RESUMES = {
     "torrent": True,          # aria2 re-checks the pieces it already has
     "android-merge": True,    # the two parts resume as "ytdlp-turbo"/"ytdlp"; the merge restarts
     "live": False,            # live streams cannot continue where they stopped
+    "photo": False,           # (3.1.1) a picture is small: it simply starts again
 }
 VIDEO_EXTS = {"mp4", "mkv", "webm", "mov", "avi", "flv", "m4v", "3gp", "ts", "wmv", "mpg", "mpeg"}
 AUDIO_EXTS = {"mp3", "m4a", "aac", "opus", "ogg", "oga", "flac", "wav", "wma", "weba"}
+PHOTO_EXTS = vdl_photos.IMAGE_EXTS
 PROGRESS_SAVE_INTERVAL = 5.0  # seconds between progress writes to the history database
 
 
@@ -1056,6 +1075,7 @@ class DownloadManager:
         job.error_kind = kind
         if not self.auto_retry or kind in ("permanent", "user"):
             job.status = FAILED
+            job.error = unreachable_message(job.error) or job.error
             return
         if kind == "storage":
             job.status = PAUSED
@@ -1076,7 +1096,7 @@ class DownloadManager:
             job.status = RETRY_WAIT
             return
         job.status = FAILED
-        job.error = f"{job.error} (tried {job.attempts + 1} times)"
+        job.error = unreachable_message(job.error) or f"{job.error} (tried {job.attempts + 1} times)"
 
     def _check_network_while_downloading(self, job):
         """Wi-Fi only: stop (and wait) when the phone switches to mobile data,
@@ -1106,7 +1126,6 @@ class DownloadManager:
             "outtmpl": os.path.join(self.work_dir, "%(title).120B [%(id)s].%(ext)s"),
             "noplaylist": True,
             "concurrent_fragment_downloads": self.fragments,
-            "http_chunk_size": 10 * 1024 * 1024,   # 10 MB ranges avoid YouTube throttling
             "retries": 10,
             "fragment_retries": 10,
             # A piece that can't be fetched (e.g. the connection dropped) must stop the
@@ -1123,6 +1142,10 @@ class DownloadManager:
             "logger": _Logger(self, job),
             "progress_hooks": [lambda d: self._hook(job, d)],
         }
+        if YOUTUBE_RE.search(job.url or ""):
+            # 10 MB ranges avoid YouTube throttling. YouTube only (3.1.1): with them yt-dlp
+            # breaks HLS byte-range videos (Pinterest: "Conflicting range ... start > end")
+            opts["http_chunk_size"] = 10 * 1024 * 1024
         if not FFMPEG:
             opts["fixup"] = "never"
         if JS_RUNTIME:
@@ -1165,17 +1188,22 @@ class DownloadManager:
             base = self._base_opts(job)
             # Extract WITHOUT processing: an unprocessed result can be downloaded
             # later with any format (a processed one gets HTTP 403 from YouTube).
-            with yt_dlp.YoutubeDL(base) as ydl:
-                info = ydl.extract_info(job.url, download=False, process=False)
-                for _ in range(5):                       # follow redirects to the real video
-                    if info and info.get("_type") in ("url", "url_transparent"):
-                        info = ydl.extract_info(info["url"], download=False, process=False,
-                                                ie_key=info.get("ie_key"))
-                if not info:
-                    raise RuntimeError(job.error or "no video found at this link")
-                # cookies the site set while the video was read (TikTok refuses the
-                # video file without them): given to the download sessions below
-                job._site_cookies = list(ydl.cookiejar)
+            # (3.1.1) links yt-dlp misreads, and "#vdl-item=N" = item N of a post
+            post_url, item = vdl_photos.split_item(vdl_photos.fix_link(job.url))
+            try:
+                info, job._site_cookies = _read_post(base, post_url)
+            except yt_dlp.utils.DownloadError as e:
+                if not vdl_photos.NO_VIDEO_RE.search(str(e)):
+                    raise
+                # a post without a video (photo pin, photo post, photo tweet,
+                # Reddit gallery): read it again, keeping what it has
+                job.error = None
+                info, job._site_cookies = _read_post(dict(base, ignore_no_formats_error=True), post_url)
+            if item:
+                picked = vdl_photos.pick_item(info, item)
+                if picked is None:
+                    raise RuntimeError(f"this post has no item {item}")
+                info = vdl_photos.add_photo_format(picked)
             if self._stopped(job):
                 raise DownloadCancelled("cancelled by user")
             job.title = info.get("title") or job.url
@@ -1185,6 +1213,13 @@ class DownloadManager:
             job.duration = info.get("duration")
             job.thumbnail = info.get("thumbnail") or _first_thumbnail(info)
             job.uploader = info.get("uploader") or info.get("channel")
+            items = vdl_photos.item_links(info, post_url)         # (3.1.1) one card per item of a post
+            if items:                                             # (not a playlist: no Playlists needed)
+                for link in items:
+                    self._add_job(link)
+                job.status, job.error = SKIPPED, None
+                job.title = f"{job.title} ({len(items)} items - added each)"
+                return
             if info.get("_type") == "playlist" and not self.playlist:
                 raise RuntimeError(PLAYLIST_OFF_MESSAGE)
             if info.get("_type") in ("playlist", "multi_video"):   # e.g. a site we didn't recognise
@@ -1195,6 +1230,8 @@ class DownloadManager:
                 job.status, job.error = SKIPPED, None
                 job.title = f"{job.title} (playlist - added its videos)"
                 return
+            if vdl_photos.without_video(info):                  # a photo site's post, nothing in it
+                raise RuntimeError("no video or photo found at this link")
             if info.get("is_live") or info.get("live_status") in ("is_live", "is_upcoming"):
                 job.method = "live"
             if self.archive and not job.force and self._archive_has(info):
@@ -1210,7 +1247,10 @@ class DownloadManager:
             job.note = "Downloading with aria2c (16 connections)..." if job.external else "Starting download..."
             self.on_update(job)
 
-            if FFMPEG:
+            if vdl_photos.is_photo(info):                   # (3.1.1) the picture itself
+                job.method = "photo"
+                job.filepath = self._run_format(base, info, vdl_photos.PHOTO_FORMAT_ID, job=job)
+            elif FFMPEG:
                 job.filepath = self._download_with_ffmpeg(job, base, info)
             else:
                 job.filepath = self._download_without_ffmpeg(job, base, info)
@@ -1263,7 +1303,7 @@ class DownloadManager:
             path = self._download_file_with_aria2(job, opts, info)
             if path:
                 return path
-        if job is not None and job.method not in ("live", "android-merge"):
+        if job is not None and job.method not in ("live", "android-merge", "photo"):
             job.method = "ytdlp-turbo" if turbo else "ytdlp"
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
@@ -1523,6 +1563,45 @@ class DownloadManager:
             raise
 
 
+def _read_post(opts, url):
+    """Read a link without processing it (an unprocessed result can be downloaded
+    later with any format - a processed one gets HTTP 403 from YouTube), following
+    redirects to the real page. Returns (info, the cookies the site set: TikTok
+    refuses the file without them). (3.1.1) A post of a photo site without a
+    video gets its picture(s) as formats - for X and Reddit galleries they are
+    read from the post itself."""
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False, process=False)
+        for _ in range(5):
+            if info and info.get("_type") in ("url", "url_transparent"):
+                info = ydl.extract_info(info["url"], download=False, process=False,
+                                        ie_key=info.get("ie_key"))
+        if not info:
+            raise RuntimeError("no video found at this link")
+        if vdl_photos.without_video(info):
+            info = vdl_photos.add_photo_format(_post_pictures(ydl, info))
+        return info, list(ydl.cookiejar)
+
+
+def _post_pictures(ydl, info):
+    """X photo tweets and Reddit galleries: yt-dlp keeps their pictures out of
+    its result, so they are read from the post data with yt-dlp's own reader."""
+    site = info.get("extractor_key")
+    try:
+        if site == "Twitter":
+            status = ydl.get_info_extractor("Twitter")._extract_status(str(info.get("id")))
+            return vdl_photos.with_x_photos(info, status)
+        if site == "Reddit":
+            ie = ydl.get_info_extractor("Reddit")
+            data = ie._download_json(f"https://www.reddit.com/comments/{info.get('id')}/.json",
+                                     info.get("id"), note="Reading the gallery")
+            post = data[0]["data"]["children"][0]["data"]
+            return vdl_photos.with_pictures(info, vdl_photos.reddit_gallery(post))
+    except Exception as e:
+        print("VDL: could not read the post's pictures:", str(e).splitlines()[0][:200] if str(e) else e)
+    return info
+
+
 def _give_cookies(ydl, job):
     """A new yt-dlp session gets the cookies the site set while VDL read the
     video (job._site_cookies) - some sites (TikTok) refuse the file without them."""
@@ -1572,6 +1651,8 @@ def classify_file(path, torrent=False):
         return "video", "Video"
     if ext in AUDIO_EXTS:
         return "audio", "Audio"
+    if ext in PHOTO_EXTS:
+        return "photo", "Photos"
     return "file", "Files"
 
 
@@ -1732,7 +1813,12 @@ def make_format_ids_unique(formats):
     auto-dubs) list the same format_id more than once. yt-dlp renames those
     while processing, so an id like "140" would no longer exist. Give the
     duplicates unique ids ourselves ("140-0", "140-1") so they can be selected.
+    (3.1.1) yt-dlp also replaces spaces and selector characters in ids with "_"
+    (Pinterest: "...-Alternate Audio"); do the same so the id we ask for exists.
     """
+    for f in formats:
+        if f.get("format_id"):
+            f["format_id"] = re.sub(r"[\s,/+\[\]()]", "_", str(f["format_id"]))
     counts = {}
     for f in formats:
         counts[f.get("format_id")] = counts.get(f.get("format_id"), 0) + 1
@@ -1792,6 +1878,19 @@ def choose_formats(formats, quality, can_mux):
         return ("mux", best_avc["format_id"], best_m4a["format_id"])
     if best_prog:
         return ("single", best_prog["format_id"])
+    # (3.1.1) Only separate HLS video + audio (Pinterest video pins): yt-dlp joins each
+    # stream's pieces into one MP4, which Android merges like the pair above. Only when
+    # no stream may already hold both (acodec unknown counts as "may").
+    hls = ("m3u8", "m3u8_native")
+    videos = [f for f in formats if f.get("vcodec") not in (None, "none")]
+    if can_mux and videos and all(f.get("acodec") == "none" for f in videos):
+        hls_avc = [f for f in videos if str(f.get("vcodec")).startswith("avc1")
+                   and f.get("protocol") in hls and height(f) <= limit]
+        hls_audio = [f for f in formats if f.get("vcodec") == "none" and f.get("acodec") != "none"
+                     and f.get("protocol") in hls and f.get("ext") in ("mp4", "m4a")]
+        if hls_avc and hls_audio:
+            return ("mux", max(hls_avc, key=lambda f: (height(f), bitrate(f)))["format_id"],
+                    max(hls_audio, key=audio_rank)["format_id"])
     h = QUALITIES[quality][1]
     return ("single", f"best[height<={h}]/best" if h else "best")
 

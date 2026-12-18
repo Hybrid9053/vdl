@@ -17,6 +17,7 @@ import yt_dlp
 from yt_dlp.utils import determine_ext, determine_protocol
 
 import vdl_core as core
+import vdl_photos
 import vdl_subtitles
 import vdl_torrent
 
@@ -202,21 +203,39 @@ def probe(url):
     if vdl_torrent.is_torrent_link(url):
         return _torrent(url)
     logger = _Quiet()
+    post_url, item = vdl_photos.split_item(vdl_photos.fix_link(url))     # (3.1.1)
     try:
-        with yt_dlp.YoutubeDL(_opts(logger)) as ydl:
-            info = ydl.extract_info(url, download=False, process=False)
-            for _ in range(5):                       # follow redirects to the real page
-                if info and info.get("_type") in ("url", "url_transparent"):
-                    info = ydl.extract_info(info["url"], download=False, process=False,
-                                            ie_key=info.get("ie_key"))
+        try:
+            info, _ = core._read_post(_opts(logger), post_url)
+        except yt_dlp.utils.DownloadError as e:
+            if not vdl_photos.NO_VIDEO_RE.search(str(e)):
+                raise
+            # a post without a video: read it again for its picture(s)
+            logger.last_error = None
+            info, _ = core._read_post(dict(_opts(logger), ignore_no_formats_error=True), post_url)
+        if item and info:
+            info = vdl_photos.add_photo_format(vdl_photos.pick_item(info, item) or {})
     except Exception as e:
         msg = getattr(logger, "last_error", None) or str(e).replace("ERROR: ", "")
+        msg = core.unreachable_message(msg) or msg
         return {"kind": "video", "error": msg.split("\n")[0][:300]}
     if not info:
         return {"kind": "video", "error": "no video found at this link"}
     extractor = info.get("extractor_key") or info.get("ie_key") or info.get("extractor")
     base = {"title": info.get("title"), "site": site_name(extractor, url), "extractor": extractor, "uploader": info.get("uploader") or info.get("channel"),
             "thumbnail": pick_thumbnail(info), "video_id": info.get("id")}
+    if vdl_photos.is_photo(info):
+        photo = info["formats"][0]
+        return dict(base, kind="photo", thumbnail=pick_thumbnail(info) or photo["url"],
+                    qualities=[{"key": "best", "label": f"Photo ({photo['ext'].upper()})",
+                                "size": content_length(photo["url"]), "height": photo.get("height")}])
+    items = vdl_photos.item_links(info, post_url)
+    if items:                              # a post with several photos / videos: one card each
+        entries = [{"url": link, "title": f"{info.get('title') or 'Post'} ({n})",
+                    "duration": (e or {}).get("duration"), "thumbnail": pick_thumbnail(e or {}),
+                    "video_id": (e or {}).get("id")}
+                   for n, (link, e) in enumerate(zip(items, info.get("entries") or []), 1)]
+        return dict(base, kind="playlist", entries=entries, qualities=[])
     if info.get("_type") in ("playlist", "multi_video"):
         entries = []
         for entry in info.get("entries") or []:

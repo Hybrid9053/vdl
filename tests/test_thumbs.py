@@ -49,6 +49,19 @@ class Make(unittest.TestCase):
         self.assertTrue(vdl_thumbs.make(item, self.dir, download=download, frame=frame))
         self.assertEqual(calls, ["download", "frame"])
 
+    def test_a_photo_is_its_own_picture(self):           # (3.1.1)
+        photo = os.path.join(self.tmp.name, "Photo by x [A].jpg")
+        open(photo, "wb").write(JPEG)
+        item = {"id": 6, "meta": {}, "file_path": photo}
+        path = vdl_thumbs.make(item, self.dir, download=self.no_download, frame=self.no_download)
+        self.assertEqual(open(path, "rb").read(), JPEG)
+
+    def test_other_photos_are_not_read_as_video(self):     # (3.1.1) HEIC/WebP: no video frame
+        photo = os.path.join(self.tmp.name, "p.heic")
+        open(photo, "wb").write(b"h" * 500)
+        item = {"id": 7, "meta": {}, "file_path": photo}
+        self.assertIsNone(vdl_thumbs.make(item, self.dir, download=self.no_download, frame=self.no_download))
+
     def test_nothing_available(self):
         item = {"id": 5, "meta": {}, "file_path": "/gone.mp4"}
         self.assertIsNone(vdl_thumbs.make(item, self.dir, download=self.no_download,

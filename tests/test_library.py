@@ -65,7 +65,7 @@ class LibrarySearch(unittest.TestCase):
 
     def test_counts(self):
         self.assertEqual(self.store.library_counts(),
-                         {"All": 5, "Video": 1, "Audio": 1, "Torrents": 1, "Files": 2})
+                         {"All": 5, "Video": 1, "Audio": 1, "Photos": 0, "Torrents": 1, "Files": 2})
 
 
 class FileHelpers(unittest.TestCase):

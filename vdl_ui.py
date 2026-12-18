@@ -1599,6 +1599,15 @@ KV = """
                                     size_hint_x: None
                                     width: self.texture_size[0] + dp(22)
                                     on_release: root.set_library_category('Files')
+                                # v3.1.1 (photos) - begin
+                                FlatButton:
+                                    text: root.chip_labels[5] if len(root.chip_labels) > 5 else tr('Photos')
+                                    style: 'primary' if root.library_category == 'Photos' else 'ghost'
+                                    font_size: '12sp'
+                                    size_hint_x: None
+                                    width: self.texture_size[0] + dp(22)
+                                    on_release: root.set_library_category('Photos')
+                                # v3.1.1 (photos) - end
                         # Continue Watching (only when something is part-watched and no filter is on)
                         BoxLayout:
                             orientation: 'vertical'
