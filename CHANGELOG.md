@@ -1,5 +1,52 @@
 # Changelog
 
+## 3.1.1 - Photos, and Pinterest videos fixed
+Save photos from Pinterest, Instagram, X and Reddit, and Pinterest videos
+download again. Your Library, history, Plan, Spaces, subtitles, Live TV and
+settings are kept: the history database is not changed.
+
+**New**
+- **Photos.** A post without a video no longer fails with "no video found":
+  VDL saves its full-size picture. Works for Pinterest photo pins, Instagram
+  photo posts, photo tweets on X and Reddit galleries.
+- **Posts with several photos or videos** (an Instagram carousel, a tweet
+  with four photos, a Reddit gallery) become one card per item, so you can
+  get all of them or only the ones you want. The Playlists setting is not
+  needed for this.
+- **Photos in the Library**: a new **Photos** filter (after Files). A photo
+  shows itself as its Library picture and **Open** shows it in your gallery
+  app.
+- **Preview** shows a photo as "Photo (JPG)" with its size.
+
+**Fixed**
+- **Pinterest videos** stopped part-way with "Conflicting range" on most
+  pins. They now download with sound, on the phone and on the computer.
+- Pinterest links written as `pinterest.com/pin/--1234.../` failed with
+  "HTTP Error 404".
+- Links to one photo of a tweet (`x.com/.../status/123/photo/2`) now get that
+  photo.
+- When a site cannot be reached at all, VDL now says so - "VDL could not reach
+  x.com. It may be blocked on this network - try another connection or a
+  VPN." - instead of a long technical error.
+
+**Known issues**
+- **X and Reddit** could not be tested against the real sites before this
+  release (both were unreachable from the test network); their photo support
+  was checked with sample data only. Reddit videos may still need an account.
+- Opening a photo or video with another app does not work when VDL saves to
+  its own folder instead of Download/VDL (this happens after VDL was
+  uninstalled and installed again). Videos still play in VDL.
+- Titles made only of emoji show as a box.
+- Still from 3.0.0: the slightly dimmer Library screen after closing the
+  keyboard with Back; `.zip` links saved as `.unknown_video`; English only.
+
+**Details**
+- History database schema 4, unchanged from 3.1.0. Photos use the new Library
+  category "Photos"; nothing is migrated.
+- yt-dlp stays 2026.11.23.
+- 782 automated tests (739 in 3.1.0).
+- Plan and test results: docs/V3.1.1-PHOTOS-PLAN.md.
+
 ## 3.1.0 - Live TV
 A new **Live TV** tab for watching live channels, including your own
 playlists. Your Library, history, Plan, Spaces, subtitles and settings are
