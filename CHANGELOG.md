@@ -21,6 +21,8 @@ settings are kept: the history database is not changed.
 **Fixed**
 - **Pinterest videos** stopped part-way with "Conflicting range" on most
   pins. They now download with sound, on the phone and on the computer.
+- On the phone, some Pinterest videos failed with "Requested format is not
+  available" (their sound track has a space in its name).
 - Pinterest links written as `pinterest.com/pin/--1234.../` failed with
   "HTTP Error 404".
 - Links to one photo of a tweet (`x.com/.../status/123/photo/2`) now get that
@@ -44,7 +46,7 @@ settings are kept: the history database is not changed.
 - History database schema 4, unchanged from 3.1.0. Photos use the new Library
   category "Photos"; nothing is migrated.
 - yt-dlp stays 2026.11.23.
-- 782 automated tests (739 in 3.1.0).
+- 783 automated tests (739 in 3.1.0).
 - Plan and test results: docs/V3.1.1-PHOTOS-PLAN.md.
 
 ## 3.1.0 - Live TV

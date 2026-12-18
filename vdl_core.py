@@ -1813,7 +1813,12 @@ def make_format_ids_unique(formats):
     auto-dubs) list the same format_id more than once. yt-dlp renames those
     while processing, so an id like "140" would no longer exist. Give the
     duplicates unique ids ourselves ("140-0", "140-1") so they can be selected.
+    (3.1.1) yt-dlp also replaces spaces and selector characters in ids with "_"
+    (Pinterest: "...-Alternate Audio"); do the same so the id we ask for exists.
     """
+    for f in formats:
+        if f.get("format_id"):
+            f["format_id"] = re.sub(r"[\s,/+\[\]()]", "_", str(f["format_id"]))
     counts = {}
     for f in formats:
         counts[f.get("format_id")] = counts.get(f.get("format_id"), 0) + 1

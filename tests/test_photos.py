@@ -324,6 +324,19 @@ class AndroidHlsPair(unittest.TestCase):
             {"format_id": "a", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2", "protocol": "https"}]
         self.assertEqual(core.choose_formats(direct, "best", can_mux=True), ("mux", "v", "a"))
 
+    def test_ids_match_yt_dlps_after_processing(self):
+        # Pin 560627853626577913: the unprocessed audio id has a space, which
+        # yt-dlp turns into "_" while processing - asking for the raw id gave
+        # "Requested format is not available" on Android.
+        formats = [dict(f) for f in self.PINTEREST]
+        formats[0]["format_id"] = "V_HLSV3_MOBILE-program_audio_0-Alternate Audio"
+        formats.append({"format_id": "a,b/c+d[e](f)", "vcodec": "none", "acodec": "none"})
+        core.make_format_ids_unique(formats)
+        self.assertEqual(formats[0]["format_id"], "V_HLSV3_MOBILE-program_audio_0-Alternate_Audio")
+        self.assertEqual(formats[-1]["format_id"], "a_b_c_d_e__f_")
+        self.assertEqual(core.choose_formats(formats, "best", can_mux=True),
+                         ("mux", "V_HLSV3_MOBILE-1465", "V_HLSV3_MOBILE-program_audio_0-Alternate_Audio"))
+
 
 class ChunkSize(unittest.TestCase):
     """10 MB HTTP chunks are for YouTube only: with them yt-dlp breaks Pinterest's
